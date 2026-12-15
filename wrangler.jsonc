@@ -36,7 +36,7 @@
     "GEMINI_DAILY_LIMIT": "200",
     "MORNINGBRIEF_REPO": "Logic-Phantom/MorningBrief",
     "MORNINGBRIEF_PATH": "rang/latest.json.enc",
-    "RANG_WORKFLOWS": "[]",
+    "RANG_WORKFLOWS": "[{\"key\": \"jarvis\", \"label\": \"자비스\", \"repo\": \"Logic-Phantom/JARVIS\", \"workflow\": \"daily.yml\"}, {\"key\": \"fixedcost\", \"label\": \"고정비\", \"repo\": \"Logic-Phantom/FixedCost\", \"workflow\": \"daily.yml\"}, {\"key\": \"chiply\", \"label\": \"칩플리\", \"repo\": \"Logic-Phantom/CHIPLY\", \"workflow\": \"daily.yml\"}, {\"key\": \"cheongyak\", \"label\": \"청약\", \"repo\": \"Logic-Phantom/SubscriptionRadar\", \"workflow\": \"daily.yml\"}]",
     "VAPID_PUBLIC_KEY": "BPMn7ezp4nFs2xjs3V7FC95RndsnxZeObm0MOrVnO6gA0wyxWuhybmiG83CjzOG0ECK7IFwkoBCQVjrEHdtkheE"
   },
   "d1_databases": [
