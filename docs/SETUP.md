@@ -20,7 +20,7 @@ npx wrangler d1 create rang
 ## 3. 비밀 (이름만, 값은 직접 입력)
 | 이름 | 만드는 법 | 필수 |
 |---|---|---|
-| `ADMIN_PASSWORD_HASH` | `npm run secret:password` | 예 |
+| `ADMIN_PASSWORD_HASH` | `npm run secret:password:put` (입력→해시→등록 한 번에) | 예 |
 | `RANG_ENCRYPTION_KEY` | `npm run secret:keygen` | 예 |
 | `VAPID_PRIVATE_KEY` | `npm run secret:vapid` (공개키는 `wrangler.jsonc` vars `VAPID_PUBLIC_KEY`에) | 푸시 쓸 때 |
 | `GEMINI_API_KEY` | Google AI Studio | 일반 질문 쓸 때 |

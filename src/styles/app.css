@@ -486,9 +486,21 @@ a {
 .login form {
   position: absolute;
   z-index: 5;
-  left: 28px;
+  right: 28px;
   bottom: calc(28px + var(--safe-b));
   width: min(360px, calc(100% - 56px));
+}
+/* 좁은 화면: 큰 글자와 겹치지 않게 바탕을 깐 맨 아래 띠 */
+@media (max-width: 860px) {
+  .login form {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    padding: 16px 20px calc(16px + var(--safe-b));
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+  }
 }
 
 /* 카카오톡 등 내장 브라우저 안내 */

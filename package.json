@@ -19,6 +19,7 @@
     "db:migrate:local": "wrangler d1 migrations apply rang --local",
     "db:migrate:remote": "wrangler d1 migrations apply rang --remote",
     "secret:password": "node scripts/hash-password.mjs",
+    "secret:password:put": "node scripts/set-password.mjs",
     "secret:keygen": "node scripts/gen-key.mjs",
     "secret:vapid": "node scripts/gen-vapid.mjs",
     "deploy": "npm run build && wrangler d1 migrations apply rang --remote && wrangler deploy"

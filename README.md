@@ -54,12 +54,17 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 | 웨이크워드 오탐 | 규칙 기준 0/20, 정탐 8/8 |
 | fps | 헤드리스 SwiftShader + CPU 4배 감속에서 30fps(medium). **실기기 측정 아님** |
 
-## 사용자가 직접 할 일 (승인 필요, 아직 안 함)
-비밀은 **이름만** 적는다. 값은 `npx wrangler secret put <이름>`에 직접 입력. 상세는 [docs/SETUP.md](docs/SETUP.md).
-- [ ] `npx wrangler d1 create rang` → `wrangler.jsonc`의 `database_id` 채우기
-- [ ] 필수 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`
+## 배포 상태
+- 주소: https://rang.dlacoaud96.workers.dev (2026-12-15 배포, D1 `rang` 생성·마이그레이션 완료)
+- 등록된 비밀: `RANG_ENCRYPTION_KEY`
+- `/api/health` → `ready:false` — 관리자 비밀번호가 등록되기 전까지 로그인할 수 없다.
+
+## 사용자가 직접 할 일
+비밀은 **이름만** 적는다. 값은 직접 입력. 상세는 [docs/SETUP.md](docs/SETUP.md).
+- [x] D1 생성 · `database_id` 반영 · 배포
+- [x] `RANG_ENCRYPTION_KEY`
+- [ ] **관리자 비밀번호**: `npm run secret:password:put` (비밀번호를 두 번 입력하면 해시로 바꿔 바로 `ADMIN_PASSWORD_HASH`에 등록, 화면·파일에 남지 않음)
 - [ ] 선택 비밀: `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`(+ vars `VAPID_PUBLIC_KEY`), `RANG_READ_TOKEN`, `RANG_SHARE_KEY`, `RANG_LINK_SECRET`, `RANG_DISPATCH_TOKEN`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`
-- [ ] `npm run deploy`
 - [ ] MorningBrief에 랭 내보내기 추가: [integrations/morningbrief](integrations/morningbrief/README.md)
 - [ ] AutoMateHQ에 스냅샷 라우트 추가 + Service Binding: [integrations/automatehq](integrations/automatehq/README.md)
 - [ ] 카카오 개발자 콘솔에 **새 앱** 만들기(기존 앱 변경 금지)

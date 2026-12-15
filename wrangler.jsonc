@@ -44,7 +44,7 @@
       "binding": "DB",
       "database_name": "rang",
       // `wrangler d1 create rang` 결과로 바꾼다(체크포인트 3)
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "1e056082-b39e-49ea-aaa2-fc6fdec55fb6",
       "migrations_dir": "worker/migrations"
     }
   ],
