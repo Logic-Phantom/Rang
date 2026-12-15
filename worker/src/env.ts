@@ -1,0 +1,68 @@
+import type { Db } from './lib/db';
+
+export interface DurableNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): { fetch(input: string, init?: RequestInit): Promise<Response> };
+}
+
+/** Workers AI 바인딩에서 실제로 쓰는 부분 */
+export interface AiLike {
+  run(model: string, input: Record<string, unknown>): Promise<unknown>;
+}
+
+/** 다른 Worker로 가는 Service Binding */
+export interface ServiceLike {
+  fetch(input: string | Request, init?: RequestInit): Promise<Response>;
+}
+
+/** Worker 바인딩·환경 변수. 비밀 값은 모두 `wrangler secret put` 으로만 넣는다(이 파일·문서에는 이름만). */
+export interface Env {
+  DB: Db;
+  ASSETS?: { fetch(request: Request): Promise<Response> };
+  AI?: AiLike;
+  HQ?: ServiceLike;
+  AGENDA?: DurableNamespaceLike;
+  APP_MODE: 'live' | 'demo';
+  PUBLIC_BASE_URL?: string;
+  ALLOWED_ORIGINS?: string;
+  /** Workers AI 기본·대체 모델(벤치마크 후 확정, docs/DECISIONS.md D-04) */
+  AI_MODEL?: string;
+  AI_FALLBACK_MODEL?: string;
+  /** JARVIS와 같은 별칭과 대체 순서 */
+  GEMINI_MODEL?: string;
+  GEMINI_FALLBACK_MODEL?: string;
+  /** 하루 예산 */
+  NEURON_DAILY_LIMIT?: string;
+  GEMINI_DAILY_LIMIT?: string;
+  /** MorningBrief state 브랜치의 랭 내보내기 위치 */
+  MORNINGBRIEF_REPO?: string;
+  MORNINGBRIEF_PATH?: string;
+  /** 재실행을 허용할 워크플로 목록(JSON: [{key,label,repo,workflow,ref}]) */
+  RANG_WORKFLOWS?: string;
+  VAPID_PUBLIC_KEY?: string;
+
+  // ---- secrets ----
+  ADMIN_PASSWORD_HASH?: string;
+  RANG_ENCRYPTION_KEY?: string;
+  RANG_ENCRYPTION_KEY_PREVIOUS?: string;
+  RANG_READ_TOKEN?: string;
+  RANG_SHARE_KEY?: string;
+  RANG_LINK_SECRET?: string;
+  RANG_DISPATCH_TOKEN?: string;
+  GEMINI_API_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  KAKAO_REST_API_KEY?: string;
+  KAKAO_CLIENT_SECRET?: string;
+}
+
+export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface AppDeps {
+  fetch: FetchFn;
+  now: () => Date;
+}
+
+export const defaultDeps: AppDeps = {
+  fetch: (input, init) => fetch(input, init),
+  now: () => new Date(),
+};

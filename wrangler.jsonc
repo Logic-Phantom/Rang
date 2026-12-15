@@ -1,0 +1,82 @@
+// 랭 — Cloudflare Worker 설정
+// - 비밀 값(ADMIN_PASSWORD_HASH, RANG_ENCRYPTION_KEY, RANG_READ_TOKEN, RANG_SHARE_KEY, RANG_LINK_SECRET,
+//   RANG_DISPATCH_TOKEN, GEMINI_API_KEY, VAPID_PRIVATE_KEY, KAKAO_REST_API_KEY, KAKAO_CLIENT_SECRET)은
+//   `wrangler secret put` 으로만 넣는다. 이 파일에 적지 않는다.
+// - Cron 을 쓰지 않는다(무료 5개가 이미 다 쓰임). 예약 알림은 Durable Object 알람(Agenda).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rang",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "triggers": { "crons": [] },
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [{ "name": "AGENDA", "class_name": "Agenda" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Agenda"] }],
+  // HQ 읽기 전용 스냅샷. HQ 에 /api/v1/rang/snapshot 이 병합된 뒤 주석을 푼다(체크포인트 4).
+  // "services": [{ "binding": "HQ", "service": "automatehq" }],
+  "vars": {
+    "APP_MODE": "live",
+    "PUBLIC_BASE_URL": "https://rang.dlacoaud96.workers.dev",
+    "ALLOWED_ORIGINS": "",
+    "AI_MODEL": "@cf/zai-org/glm-4.7-flash",
+    "AI_FALLBACK_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+    "GEMINI_MODEL": "gemini-flash-lite-latest",
+    "GEMINI_FALLBACK_MODEL": "gemini-flash-latest",
+    "NEURON_DAILY_LIMIT": "10000",
+    "GEMINI_DAILY_LIMIT": "200",
+    "MORNINGBRIEF_REPO": "Logic-Phantom/MorningBrief",
+    "MORNINGBRIEF_PATH": "rang/latest.json.enc",
+    "RANG_WORKFLOWS": "[]",
+    "VAPID_PUBLIC_KEY": ""
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rang",
+      // `wrangler d1 create rang` 결과로 바꾼다(체크포인트 3)
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "worker/migrations"
+    }
+  ],
+  "env": {
+    // 로컬 데모 전용. 운영 DB 와 분리된 D1, 외부 호출 없음, 비밀번호 demo(로컬 접속만)
+    "demo": {
+      "name": "rang-demo",
+      // 데모는 Workers AI 를 붙이지 않는다(외부 호출·무료 한도 사용 없음). 규칙 경로와 대체 안내만 동작.
+      "durable_objects": { "bindings": [] },
+      "vars": {
+        "APP_MODE": "demo",
+        "PUBLIC_BASE_URL": "http://localhost:5173",
+        "ALLOWED_ORIGINS": "http://localhost:5173",
+        "AI_MODEL": "@cf/zai-org/glm-4.7-flash",
+        "AI_FALLBACK_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+        "NEURON_DAILY_LIMIT": "10000",
+        "GEMINI_DAILY_LIMIT": "200",
+        "GEMINI_MODEL": "gemini-flash-lite-latest",
+        "GEMINI_FALLBACK_MODEL": "gemini-flash-latest",
+        "MORNINGBRIEF_REPO": "Logic-Phantom/MorningBrief",
+        "MORNINGBRIEF_PATH": "rang/latest.json.enc",
+        "RANG_WORKFLOWS": "[{\"key\":\"chiply\",\"label\":\"칩플리\",\"repo\":\"Logic-Phantom/CHIPLY\",\"workflow\":\"daily.yml\"}]",
+        "VAPID_PUBLIC_KEY": ""
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "rang-demo",
+          "database_id": "00000000-0000-0000-0000-00000000de00",
+          "migrations_dir": "worker/migrations"
+        }
+      ]
+    }
+  }
+}

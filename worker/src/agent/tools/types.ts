@@ -1,0 +1,52 @@
+import type { z } from 'zod';
+import type { ChatEvent, Risk, SettingsDto, SourceChip } from '../../../../shared/types';
+import type { AppDeps, Env } from '../../env';
+import type { Json } from '../vault';
+
+export interface ToolContext {
+  env: Env;
+  deps: AppDeps;
+  settings: SettingsDto;
+  userText: string;
+}
+
+export interface ToolOutput {
+  /** 구조화된 결과(근거 검증·LLM 문장 생성에 쓴다). 민감 경로는 sensitive 로 표시한다 */
+  facts: Json;
+  sensitive: string[];
+  /** 규칙 기반 답(LLM 없이도 이 문장으로 답한다) */
+  text: string;
+  sources: SourceChip[];
+  events?: ChatEvent[];
+  /** 데이터가 오늘 것이 아니거나 장애가 있으면 true → 얼굴 alert */
+  alert?: boolean;
+}
+
+export interface ApprovalPlan {
+  title: string;
+  what: string;
+  where: string;
+  reversible: string;
+  dueAt?: string | null;
+}
+
+export interface ToolDef<A = Record<string, unknown>> {
+  name: string;
+  /** 얼굴 판독값에 보일 짧은 이름 */
+  label: string;
+  /** LLM 함수 호출용 설명 */
+  description: string;
+  risk: Risk;
+  /** 외부 실행 한도를 쓰는지(A1 승인 판단) */
+  external: boolean;
+  input: z.ZodType<A>;
+  /** LLM 함수 호출 스키마(JSON Schema) */
+  parameters: Record<string, unknown>;
+  /** 승인 카드 문구. 승인이 필요한 도구만 */
+  plan?: (ctx: ToolContext, args: A) => Promise<ApprovalPlan> | ApprovalPlan;
+  /** 승인 없이 바로 쓸 수 있는 경로(A0·A1 등) 또는 승인 후 실행 */
+  run: (ctx: ToolContext, args: A) => Promise<ToolOutput>;
+}
+
+/** 존댓말/반말 */
+export const say = (ctx: Pick<ToolContext, 'settings'>, formal: string, casual: string) => (ctx.settings.speech === 'casual' ? casual : formal);

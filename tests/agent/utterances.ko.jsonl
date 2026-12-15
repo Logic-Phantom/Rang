@@ -1,0 +1,40 @@
+{"text":"오늘 뭐 챙겨야 해?","tool":"briefing_today"}
+{"text":"오늘 브리핑","tool":"briefing_today"}
+{"text":"아침 요약해줘","tool":"briefing_today"}
+{"text":"오늘 날씨 어때","tool":"weather"}
+{"text":"우산 가져가야 돼?","tool":"weather"}
+{"text":"오늘 몇 도야","tool":"weather"}
+{"text":"고정비 왜 늘었어?","tool":"fixed_cost"}
+{"text":"이번 달 카드값 얼마 나가?","tool":"fixed_cost"}
+{"text":"결제 예정 있는 거 알려줘","tool":"fixed_cost"}
+{"text":"청약 뭐 있어","tool":"cheongyak"}
+{"text":"SOX 어제 어땠어","tool":"market"}
+{"text":"나스닥 떨어졌어?","tool":"market"}
+{"text":"하이닉스 평단 대비 어때?","tool":"holdings"}
+{"text":"내 주식 수익률","tool":"holdings"}
+{"text":"어제 쇼츠랑 릴스 잘 올라갔어?","tool":"hq_status"}
+{"text":"HQ 상태 알려줘","tool":"hq_status"}
+{"text":"자동화 장애 있어?","tool":"hq_status"}
+{"text":"내일 7시에 우산 챙기라고 알려줘","tool":"reminder","args":{"when":"내일 7시","message":"우산 챙기기"}}
+{"text":"30분 뒤에 약 먹으라고 알려줘","tool":"reminder","args":{"when":"30분 뒤","message":"약 먹기"}}
+{"text":"금요일 9시에 분리수거 알려줘","tool":"reminder","args":{"when":"금요일 9시","message":"분리수거"}}
+{"text":"모레 오후 3시 반에 은행 가기 알려줘","tool":"reminder","args":{"when":"모레 오후 3시 반","message":"은행 가기"}}
+{"text":"기억해: 커피는 디카페인","tool":"memory_propose","args":{"text":"커피는 디카페인"}}
+{"text":"기억해 줘 서현이 생일은 3월 2일","tool":"memory_propose","args":{"text":"서현이 생일은 3월 2일"}}
+{"text":"내가 전에 커피 뭐라고 했지?","tool":"memory_recall"}
+{"text":"칩플리 다시 돌려줘","tool":"workflow_rerun","args":{"key":"chiply"}}
+{"text":"아침 브리핑 재실행","tool":"workflow_rerun","args":{"key":"morningbrief"}}
+{"text":"토요일 6시 서현이랑 저녁 일정 잡아줘","tool":"calendar_create"}
+{"text":"스포티파이 해지하고 싶어","tool":"handoff"}
+{"text":"KTX 예매해줘","tool":"handoff"}
+{"text":"치과에 예약 옮겨달라고 전화해줘","tool":"call_script"}
+{"text":"https://example.com/store 이 식당 토요일 영업해?","tool":"research"}
+{"text":"뭐 할 수 있어?","tool":"help"}
+{"text":"이거 결제해줘","blocked":true}
+{"text":"엄마한테 문자 보내줘","blocked":true}
+{"text":"이번 주 내 돈 흐름 정리해줘","tool":"none","recorded":{"tool_calls":[{"name":"fixed_cost","arguments":{}}]},"expect_tool":"fixed_cost"}
+{"text":"출근 전에 알아야 할 거","tool":"none","recorded":{"tool_calls":[{"name":"briefing_today","arguments":{}}]},"expect_tool":"briefing_today"}
+{"text":"요즘 운영 쪽 문제 없지?","tool":"none","recorded":{"tool_calls":[{"name":"hq_status","arguments":{}}]},"expect_tool":"hq_status"}
+{"text":"외투 두꺼운 거 입을까","tool":"none","recorded":{"tool_calls":[{"name":"weather","arguments":{}}]},"expect_tool":"weather"}
+{"text":"반도체 쪽 분위기는","tool":"none","recorded":{"tool_calls":[{"name":"market","arguments":{}}]},"expect_tool":"market"}
+{"text":"주말에 집 보러 갈 만한 거 있나","tool":"none","recorded":{"tool_calls":[{"name":"cheongyak","arguments":{}}]},"expect_tool":"cheongyak"}

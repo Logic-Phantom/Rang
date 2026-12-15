@@ -1,0 +1,512 @@
+// 도구 레지스트리. 모든 도구는 zod 입력 스키마와 위험 등급을 가진다. 정책은 policy.ts 가 판단한다.
+import { z } from 'zod';
+import type { SourceChip } from '../../../../shared/types';
+import { hqLink, loadHq } from '../../connectors/hq';
+import { loadBrief, metric, won, type BriefSnapshot, type ServiceKey } from '../../connectors/morningbrief';
+import { quoteKrx } from '../../connectors/quotes';
+import { fmtKst } from '../../lib/time';
+import { listHoldings } from '../holdings';
+import { recallMemories } from '../repo';
+import { parseWhen } from '../timeparse';
+import type { Json } from '../vault';
+import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
+
+const noArgs = z.object({}).strict();
+const NO_PARAMS = { type: 'object', properties: {}, additionalProperties: false };
+
+const briefChip = (tab: string, href?: string | null): SourceChip => ({ label: `아침 브리핑·${tab}`, href: href || null });
+
+function missing(ctx: ToolContext, what: string, reason: string | null): ToolOutput {
+  return {
+    facts: { available: false, reason },
+    sensitive: [],
+    text: say(ctx, `${what}은(는) 아직 확인이 필요해요. ${reason ?? ''}`.trim(), `${what}은(는) 아직 확인이 필요해. ${reason ?? ''}`.trim()),
+    sources: [],
+    alert: true,
+  };
+}
+
+function serviceLate(ctx: ToolContext, brief: BriefSnapshot, key: ServiceKey, label: string): ToolOutput | null {
+  if (!brief.available) return missing(ctx, label, brief.reason);
+  const s = brief.services[key];
+  if (!s || !s.digest) return missing(ctx, label, '오늘 데이터가 아직 안 들어왔어요. 어제 값을 오늘처럼 말하지 않을게요.');
+  if (s.state === 'error' || s.state === 'auth') return missing(ctx, label, s.state === 'auth' ? '토큰 만료로 읽지 못했어요.' : '수집 중 오류가 있었어요.');
+  return null;
+}
+
+// ---------------- A0: 오늘 브리핑 ----------------
+const briefingToday: ToolDef = {
+  name: 'briefing_today',
+  label: '오늘 브리핑',
+  description: '오늘 아침 브리핑(날씨·고정비·증시·청약) 요약을 가져온다',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const brief = await loadBrief(ctx.env, ctx.deps);
+    if (!brief.available) return missing(ctx, '오늘 브리핑', brief.reason);
+    const lines: string[] = [];
+    const facts: Record<string, Json> = {};
+    const sources: SourceChip[] = [];
+    let alert = false;
+    for (const key of ['jarvis', 'fixedcost', 'chiply', 'cheongyak'] as ServiceKey[]) {
+      const s = brief.services[key];
+      const label = { jarvis: '날씨', fixedcost: '고정비', chiply: '증시', cheongyak: '청약' }[key];
+      if (!s?.digest) {
+        lines.push(`${label}: 아직 안 들어옴`);
+        alert = true;
+        continue;
+      }
+      const d = s.digest;
+      facts[key] = { headline: d.headline, lines: d.lines.slice(0, 2), state: s.state };
+      lines.push(`${label}: ${d.headline.replace(/(☂️|☂|💳|👕|📰|⏰|◆)/gu, '').trim()}`);
+      if (key === 'fixedcost') d.lines.slice(0, 2).forEach((l) => lines.push(`  ${l.replace(/[⏰]/gu, '').trim()}`));
+      sources.push(briefChip(label, d.report_url));
+    }
+    const greet = say(ctx, '오늘 챙길 것만 추렸어요.', '오늘 챙길 것만 추렸어.');
+    return { facts, sensitive: ['fixedcost.headline', 'fixedcost.lines[]'], text: `${greet}\n${lines.join('\n')}`, sources, alert };
+  },
+};
+
+// ---------------- A0: 날씨 ----------------
+const weather: ToolDef = {
+  name: 'weather',
+  label: '날씨',
+  description: '오늘 날씨·우산·옷차림(아침 브리핑 자비스 탭)',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const brief = await loadBrief(ctx.env, ctx.deps);
+    const late = serviceLate(ctx, brief, 'jarvis', '오늘 날씨');
+    if (late) return late;
+    const d = brief.services.jarvis!.digest!;
+    const lo = metric(d, '최저');
+    const hi = metric(d, '최고');
+    const rain = metric(d, '강수확률');
+    const outfit = d.lines.find((l) => l.startsWith('👕'))?.replace('👕', '').trim();
+    const umbrella = /우산/.test(d.headline) || (rain ?? 0) >= 60;
+    const parts = [
+      lo !== null && hi !== null ? `${lo}°~${hi}°` : null,
+      rain !== null ? `강수확률 ${rain}%` : null,
+      umbrella ? say(ctx, '우산 챙기세요', '우산 챙겨') : null,
+      outfit ? say(ctx, `옷은 ${outfit} 정도가 좋겠어요`, `옷은 ${outfit} 정도`) : null,
+    ].filter(Boolean);
+    return { facts: { lo, hi, rain, umbrella, outfit: outfit ?? null }, sensitive: [], text: parts.join('. ') + '.', sources: [briefChip('날씨', d.report_url)] };
+  },
+};
+
+// ---------------- A0: 고정비 ----------------
+const fixedCost: ToolDef = {
+  name: 'fixed_cost',
+  label: '고정비',
+  description: '이번 달 고정비 예상, 지난달 대비 변화, 7일 안 결제 예정',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const brief = await loadBrief(ctx.env, ctx.deps);
+    const late = serviceLate(ctx, brief, 'fixedcost', '고정비');
+    if (late) return late;
+    const s = brief.services.fixedcost!;
+    const d = s.digest!;
+    const month = metric(d, '이번 달 예상');
+    const change = metric(d, '지난달 대비');
+    const week = metric(d, '7일 합계');
+    const report = (s.report ?? {}) as { summary?: { projected_by_category?: Record<string, string>; previous_month_total?: string }; upcoming?: { day: string; name: string; amount: string | null; currency: string; kind: string }[] };
+    const cats = Object.entries(report.summary?.projected_by_category ?? {})
+      .map(([k, v]) => ({ k, v: Number(v) }))
+      .sort((a, b) => b.v - a.v);
+    const CAT: Record<string, string> = { SUBSCRIPTION: '구독', TELECOM: '통신', HOUSING: '주거', CARD: '카드', INSURANCE: '보험', LOAN: '대출' };
+    const lines = [
+      month !== null ? say(ctx, `이번 달 고정비는 ${won(month)} 예상이에요`, `이번 달 고정비는 ${won(month)} 예상이야`) : null,
+      change !== null ? `지난달 대비 ${change > 0 ? '+' : ''}${Math.round(change * 10) / 10}%` : null,
+      cats.length ? `가장 큰 항목: ${cats.slice(0, 3).map((c) => `${CAT[c.k] ?? c.k} ${won(c.v)}`).join(', ')}` : null,
+      week !== null ? `7일 안 결제 합계 ${won(week)}` : null,
+      ...d.lines.slice(0, 3).map((l) => l.replace(/[⏰]/gu, '').trim()),
+    ].filter(Boolean);
+    if (/왜|늘|올랐|증가/.test(ctx.userText) && cats.length === 0) lines.push(say(ctx, '항목별 상세는 고정비 탭에서 확인이 필요해요', '항목별 상세는 고정비 탭에서 확인해 줘'));
+    return {
+      facts: { month, change, week, categories: cats.map((c) => ({ name: CAT[c.k] ?? c.k, amount: c.v })), upcoming: (report.upcoming ?? []).slice(0, 5) as unknown as Json, lines: d.lines },
+      sensitive: ['month', 'week', 'categories[].amount', 'upcoming[].amount', 'upcoming[].name', 'lines[]'],
+      text: lines.join('. ').replace(/\.\./g, '.') + '.',
+      sources: [briefChip('고정비 탭', d.report_url)],
+    };
+  },
+};
+
+// ---------------- A0: 증시(칩플리) ----------------
+const market: ToolDef = {
+  name: 'market',
+  label: '증시',
+  description: '미국 증시·반도체(SOX) 요약(아침 브리핑 칩플리 탭)',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const brief = await loadBrief(ctx.env, ctx.deps);
+    const late = serviceLate(ctx, brief, 'chiply', '증시');
+    if (late) return late;
+    const d = brief.services.chiply!.digest!;
+    const sox = metric(d, 'SOX');
+    const nas = metric(d, '나스닥');
+    const lines = [d.headline.replace('美', '미국'), ...d.lines.slice(0, 2)];
+    return { facts: { sox, nasdaq: nas, headline: d.headline, lines: d.lines }, sensitive: [], text: lines.join('. ') + '.', sources: [briefChip('칩플리 탭', d.report_url)] };
+  },
+};
+
+// ---------------- A0: 청약 ----------------
+const cheongyak: ToolDef = {
+  name: 'cheongyak',
+  label: '청약',
+  description: '청약 접수중·예정·마감임박 목록(아침 브리핑 청약 탭)',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const brief = await loadBrief(ctx.env, ctx.deps);
+    const late = serviceLate(ctx, brief, 'cheongyak', '청약');
+    if (late) return late;
+    const d = brief.services.cheongyak!.digest!;
+    return { facts: { headline: d.headline, lines: d.lines }, sensitive: [], text: [d.headline, ...d.lines.slice(0, 3)].join('. ') + '.', sources: [briefChip('청약 탭', d.report_url)] };
+  },
+};
+
+// ---------------- A0: 보유 종목 ----------------
+const holdings: ToolDef = {
+  name: 'holdings',
+  label: '보유 종목',
+  description: '내 보유 종목의 현재가와 평단 대비 손익',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const list = await listHoldings(ctx.env);
+    if (list.length === 0) return { facts: { count: 0 }, sensitive: [], text: say(ctx, '등록된 보유 종목이 없어요. 설정에서 직접 입력해 주세요.', '등록된 보유 종목이 없어. 설정에서 넣어 줘.'), sources: [{ label: '설정·보유 종목', href: '/settings' }] };
+    const target = list.filter((h) => ctx.userText.includes(h.name) || ctx.userText.includes(h.code));
+    const pick = target.length ? target : list;
+    const rows: Json[] = [];
+    const lines: string[] = [];
+    for (const h of pick.slice(0, 5)) {
+      const q = await quoteKrx(h.code, ctx.env, ctx.deps);
+      if (!q) {
+        lines.push(`${h.name}: 시세 확인 필요`);
+        continue;
+      }
+      const pct = ((q.price - h.avg) / h.avg) * 100;
+      const pnl = (q.price - h.avg) * h.qty;
+      rows.push({ name: h.name, price: q.price, avg: h.avg, qty: h.qty, pct: Math.round(pct * 100) / 100, pnl: Math.round(pnl) });
+      lines.push(`${h.name}: 현재 ${q.price.toLocaleString('ko-KR')}원, 평단 대비 ${pct >= 0 ? '+' : ''}${(Math.round(pct * 100) / 100).toFixed(2)}% (${pnl >= 0 ? '+' : ''}${won(pnl)})`);
+    }
+    return {
+      facts: { holdings: rows },
+      sensitive: ['holdings[].avg', 'holdings[].qty', 'holdings[].pnl', 'holdings[].name'],
+      text: lines.join('\n'),
+      sources: [{ label: '시세·야후 파이낸스(지연)', href: null }, { label: '설정·보유 종목', href: '/settings' }],
+    };
+  },
+};
+
+// ---------------- A0: HQ 운영 상태 ----------------
+const hqStatus: ToolDef = {
+  name: 'hq_status',
+  label: 'HQ 상태',
+  description: '자동화 HQ의 프로젝트 상태·열린 장애·최근 게시 기록(쇼츠·릴스)·토큰 만료 임박',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const hq = await loadHq(ctx.env, ctx.deps);
+    if (!hq.available) return missing(ctx, 'HQ 상태', hq.reason);
+    const pubs = hq.recentPublications.slice(0, 4).map((p) => `${p.channel} ${p.status === 'published' ? '게시 완료' : p.status === 'retrying' ? '재시도 중' : p.status}`);
+    const lines = [
+      hq.openIncidents.length ? say(ctx, `열린 장애 ${hq.openIncidents.length}건: ${hq.openIncidents.map((i) => i.title).join(', ')}`, `열린 장애 ${hq.openIncidents.length}건: ${hq.openIncidents.map((i) => i.title).join(', ')}`) : say(ctx, '열린 장애는 없어요', '열린 장애는 없어'),
+      pubs.length ? `최근 게시: ${pubs.join(', ')}` : null,
+      hq.expiringTokens.length ? `토큰 만료 임박: ${hq.expiringTokens.map((t) => t.name).join(', ')}` : null,
+    ].filter(Boolean);
+    const sources: SourceChip[] = [{ label: 'HQ·게시 기록', href: hqLink('/publications') }];
+    hq.projects.slice(0, 2).forEach((p) => sources.push({ label: `HQ·프로젝트 ${p.id}`, href: p.href }));
+    return { facts: hq as unknown as Json, sensitive: [], text: lines.join('. ') + '.', sources, alert: hq.openIncidents.length > 0 || hq.expiringTokens.length > 0 };
+  },
+};
+
+// ---------------- A1: 예약 알림(나에게만) ----------------
+const reminderArgs = z.object({ when: z.string().min(1).max(60), message: z.string().min(1).max(120) });
+export function reminderMessage(text: string, _phrase = ''): string {
+  let m = text;
+  // 시각 표현을 모두 걷어 낸다(파서가 만든 phrase 와 띄어쓰기가 달라도 동작하도록 정규식으로)
+  m = m.replace(/(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(분|시간)\s*(뒤|후|있다가)(에|에는)?/g, ' ');
+  m = m.replace(/(다음\s*주\s*)?[일월화수목금토]요일(에|에는)?/g, ' ');
+  m = m.replace(/\d{1,2}\s*월\s*\d{1,2}\s*일(에|에는)?/g, ' ');
+  m = m.replace(/(새벽|아침|오전|오후|저녁|밤)?\s*(\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(\s*(반|\d{1,2}\s*분))?(에|에는|쯤|쯤에)?/g, ' ');
+  m = m.replace(/(오늘|내일|낼|모레|글피)(에|에는)?/g, ' ');
+  m = m.replace(/(나한테|나에게|내게)?\s*(꼭\s*)?(알려\s*줘|알려줘|알려\s*주세요|알림\s*(줘|해\s*줘|맞춰\s*줘)|리마인드\s*해\s*줘|깨워\s*줘)[.!~]*\s*$/g, ' ');
+  m = m.replace(/\s+/g, ' ').trim();
+  // "우산 챙기라고" → "우산 챙기기", "약 먹으라고" → "약 먹기"
+  m = m.replace(/하라고$/, '하기').replace(/(으)?라고$/, '기');
+  return m || '알림';
+}
+const reminder: ToolDef<z.infer<typeof reminderArgs>> = {
+  name: 'reminder',
+  label: '예약 알림',
+  description: '정한 시각에 나에게 알림(웹 푸시·카톡 나에게 보내기). when 은 사용자가 말한 시각 표현 그대로',
+  risk: 'A1',
+  external: false,
+  input: reminderArgs,
+  parameters: { type: 'object', properties: { when: { type: 'string', description: '예: 내일 7시, 30분 뒤' }, message: { type: 'string' } }, required: ['when', 'message'] },
+  async run(ctx, args): Promise<ToolOutput> {
+    const parsed = parseWhen(args.when, ctx.deps.now());
+    if (!parsed) return { facts: { scheduled: false }, sensitive: [], text: say(ctx, '언제 알려 드릴지 정확히 알려 주세요. 예: 내일 7시, 30분 뒤', '언제 알려 줄지 정확히 말해 줘. 예: 내일 7시, 30분 뒤'), sources: [] };
+    // 실제 예약은 loop 가 tasks 에 넣고 Agenda 알람을 건다(이 도구는 계획만 만든다)
+    return {
+      facts: { scheduled: true, at: parsed.at.toISOString(), atText: fmtKst(parsed.at), message: args.message },
+      sensitive: [],
+      text: say(ctx, `${fmtKst(parsed.at)}에 “${args.message}” 알려 드릴게요.`, `${fmtKst(parsed.at)}에 “${args.message}” 알려 줄게.`),
+      sources: [{ label: '작업함·예약 알림', href: '/tasks' }],
+    };
+  },
+};
+
+// ---------------- 기억 ----------------
+const memoryPropose: ToolDef<{ text: string }> = {
+  name: 'memory_propose',
+  label: '기억',
+  description: '사용자가 기억해 달라고 한 내용을 저장 전 확인 카드로 보여 준다(바로 저장하지 않음)',
+  risk: 'A0',
+  external: false,
+  input: z.object({ text: z.string().min(1).max(300) }),
+  parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+  async run(ctx, args): Promise<ToolOutput> {
+    const kind = /(엄마|아빠|친구|동생|형|누나|언니|오빠|선생님|님|씨)\b|이랑|생일/.test(args.text) ? 'person' : /(좋아|싫어|선호|취향|안 ?먹|못 ?먹|커피|음료|음식|메뉴|디카페인|알레르기|자리|좌석|색)/.test(args.text) ? 'preference' : /(예정|할 ?거|계획|가기로|하기로)/.test(args.text) ? 'plan' : 'fact';
+    return { facts: { proposed: true }, sensitive: [], text: say(ctx, '이렇게 기억할까요? 아래에서 고치거나 확인해 주세요.', '이렇게 기억할까? 아래에서 고치거나 확인해 줘.'), sources: [], events: [{ type: 'memory_confirm', kind, text: args.text }] };
+  },
+};
+
+const memoryRecall: ToolDef = {
+  name: 'memory_recall',
+  label: '기억 찾기',
+  description: '내가 전에 기억해 달라고 한 것을 찾는다',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    const found = await recallMemories(ctx.env.DB, ctx.userText);
+    if (!found.length) return { facts: { found: 0 }, sensitive: [], text: say(ctx, '관련해서 기억한 게 없어요.', '관련해서 기억한 게 없어.'), sources: [{ label: '기억', href: '/memory' }] };
+    return {
+      facts: { memories: found.map((m) => ({ kind: m.kind, text: m.text })) },
+      sensitive: ['memories[].text'],
+      text: say(ctx, '기억한 것:', '기억한 것:') + '\n' + found.map((m) => `— ${m.text}`).join('\n'),
+      sources: [{ label: '기억', href: '/memory' }],
+    };
+  },
+};
+
+// ---------------- A2: 자동화 재실행 ----------------
+interface WorkflowEntry {
+  key: string;
+  label: string;
+  repo: string;
+  workflow: string;
+  ref?: string;
+}
+export function workflows(ctx: ToolContext): WorkflowEntry[] {
+  try {
+    const list = JSON.parse(ctx.env.RANG_WORKFLOWS ?? '[]') as WorkflowEntry[];
+    return Array.isArray(list) ? list.filter((w) => w.key && w.repo && w.workflow) : [];
+  } catch {
+    return [];
+  }
+}
+const rerunArgs = z.object({ key: z.string().min(1).max(40) });
+const workflowRerun: ToolDef<z.infer<typeof rerunArgs>> = {
+  name: 'workflow_rerun',
+  label: '자동화 재실행',
+  description: '허용 목록에 등록된 GitHub 자동화(workflow_dispatch)를 다시 돌린다',
+  risk: 'A2',
+  external: true,
+  input: rerunArgs,
+  parameters: { type: 'object', properties: { key: { type: 'string', description: '허용 목록의 key (예: chiply)' } }, required: ['key'] },
+  plan(ctx, args) {
+    const w = workflows(ctx).find((x) => x.key === args.key);
+    return {
+      title: `${w?.label ?? args.key} 다시 돌리기`,
+      what: `${w?.label ?? args.key} 자동화를 한 번 더 실행`,
+      where: w ? `GitHub ${w.repo} · ${w.workflow}` : '허용 목록에 없음',
+      reversible: '실행 자체는 되돌릴 수 없음(결과물은 다음 실행에서 덮어씀)',
+    };
+  },
+  async run(ctx, args): Promise<ToolOutput> {
+    const w = workflows(ctx).find((x) => x.key === args.key);
+    if (!w) return { facts: { ok: false }, sensitive: [], text: say(ctx, `“${args.key}”는 재실행 허용 목록에 없어요.`, `“${args.key}”는 재실행 허용 목록에 없어.`), sources: [] };
+    if (ctx.env.APP_MODE === 'demo' || !ctx.env.RANG_DISPATCH_TOKEN) {
+      return { facts: { ok: false, demo: true }, sensitive: [], text: say(ctx, `${w.label} 재실행은 토큰(RANG_DISPATCH_TOKEN)이 없어 실행하지 않았어요.`, `${w.label} 재실행은 토큰이 없어서 안 돌렸어.`), sources: [] };
+    }
+    const res = await ctx.deps.fetch(`https://api.github.com/repos/${w.repo}/actions/workflows/${encodeURIComponent(w.workflow)}/dispatches`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ctx.env.RANG_DISPATCH_TOKEN}`, accept: 'application/vnd.github+json', 'user-agent': 'rang-worker', 'content-type': 'application/json' },
+      body: JSON.stringify({ ref: w.ref ?? 'main' }),
+    });
+    const ok = res.status === 204;
+    return {
+      facts: { ok, status: res.status },
+      sensitive: [],
+      text: ok ? say(ctx, `${w.label} 다시 돌렸어요. 몇 분 뒤 결과가 나와요.`, `${w.label} 다시 돌렸어.`) : say(ctx, `${w.label} 실행 요청이 실패했어요(HTTP ${res.status}).`, `${w.label} 실행 요청 실패(HTTP ${res.status}).`),
+      sources: [{ label: `GitHub·${w.repo} Actions`, href: `https://github.com/${w.repo}/actions` }],
+    };
+  },
+};
+
+// ---------------- A3: 일정 등록(3단계, OAuth 연결 후) ----------------
+const calArgs = z.object({ title: z.string().min(1).max(80), when: z.string().min(1).max(60) });
+const calendarCreate: ToolDef<z.infer<typeof calArgs>> = {
+  name: 'calendar_create',
+  label: '일정 등록',
+  description: '구글 캘린더에 일정을 만든다(항상 승인 필요)',
+  risk: 'A3',
+  external: true,
+  input: calArgs,
+  parameters: { type: 'object', properties: { title: { type: 'string' }, when: { type: 'string' } }, required: ['title', 'when'] },
+  plan(ctx, args) {
+    const at = parseWhen(args.when, ctx.deps.now());
+    return { title: '일정 등록', what: `“${args.title}” ${at ? fmtKst(at.at) : args.when}`, where: 'Google 캘린더(기본 캘린더)', reversible: '캘린더에서 지우면 됨', dueAt: at?.at.toISOString() ?? null };
+  },
+  async run(ctx): Promise<ToolOutput> {
+    return {
+      facts: { ok: false, connected: false },
+      sensitive: [],
+      text: say(ctx, '구글 캘린더는 아직 연결 전이에요(3단계). 일정은 만들지 않았어요.', '구글 캘린더는 아직 연결 전이야. 일정은 안 만들었어.'),
+      sources: [{ label: 'Google 캘린더 열기', href: 'https://calendar.google.com/' }],
+    };
+  },
+};
+
+// ---------------- A1: 넘겨받기 카드(해지·예매·구매 준비) ----------------
+const HANDOFF: { re: RegExp; title: string; links: SourceChip[]; checklist: string[] }[] = [
+  { re: /스포티파이|spotify/i, title: '스포티파이 해지', links: [{ label: '스포티파이 계정·구독 관리', href: 'https://www.spotify.com/kr-ko/account/subscription/' }], checklist: ['로그인 후 “구독 관리” 열기', '“Premium 해지” 선택', '다음 결제일 전까지 이용 가능 여부 확인'] },
+  { re: /넷플릭스|netflix/i, title: '넷플릭스 해지', links: [{ label: '넷플릭스 멤버십 취소', href: 'https://www.netflix.com/cancelplan' }], checklist: ['로그인 후 “멤버십 취소” 확인', '결제 주기 종료일 확인'] },
+  { re: /유튜브\s*(프리미엄)?|youtube/i, title: '유튜브 프리미엄 해지', links: [{ label: '유튜브 유료 멤버십', href: 'https://www.youtube.com/paid_memberships' }], checklist: ['“멤버십 관리” → “해지”', '가족 요금제면 구성원 영향 확인'] },
+  { re: /ktx|코레일|기차/i, title: 'KTX 예매', links: [{ label: '코레일 승차권 예매', href: 'https://www.letskorail.com/' }], checklist: ['출발역·도착역·날짜·시간 확인', '인원·좌석 등급 고르기', '결제는 직접 진행(랭은 결제하지 않음)'] },
+  { re: /srt|수서/i, title: 'SRT 예매', links: [{ label: 'SRT 예매', href: 'https://etk.srail.kr/' }], checklist: ['출발역·도착역·날짜·시간 확인', '결제는 직접 진행'] },
+  { re: /chatgpt|챗gpt|챗지피티/i, title: 'ChatGPT 구독 해지', links: [{ label: 'ChatGPT 설정', href: 'https://chatgpt.com/#settings/Subscription' }], checklist: ['설정 → 구독 → 플랜 관리', '“구독 취소” 후 종료일 확인'] },
+];
+const handoff: ToolDef<{ topic: string }> = {
+  name: 'handoff',
+  label: '넘겨받기 카드',
+  description: '해지·예매·구매 요청: 직접 실행하지 않고 공식 페이지 링크와 체크리스트를 만든다',
+  risk: 'A1',
+  external: false,
+  input: z.object({ topic: z.string().min(1).max(80) }),
+  parameters: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'] },
+  async run(ctx, args): Promise<ToolOutput> {
+    const hit = HANDOFF.find((h) => h.re.test(args.topic));
+    const card = hit ?? { title: args.topic.slice(0, 30), links: [], checklist: ['공식 웹사이트·앱에서 직접 진행', '결제·비밀번호·인증번호는 랭이 대신 입력하지 않음'] };
+    return {
+      facts: { title: card.title },
+      sensitive: [],
+      text: say(ctx, '결제·해지 같은 마지막 단계는 제가 하지 않아요. 바로 이어서 할 수 있게 준비했어요.', '결제·해지 같은 마지막 단계는 내가 안 해. 바로 이어서 할 수 있게 준비했어.'),
+      sources: card.links,
+      events: [{ type: 'handoff', title: card.title, links: card.links, checklist: card.checklist }],
+    };
+  },
+};
+
+// ---------------- A1: 전화 대본 ----------------
+const callScript: ToolDef<{ who: string; purpose: string }> = {
+  name: 'call_script',
+  label: '통화 대본',
+  description: 'AI 음성 통화는 하지 않는다. 통화 대본과 전화 걸기 링크만 만든다',
+  risk: 'A1',
+  external: false,
+  input: z.object({ who: z.string().min(1).max(40), purpose: z.string().min(1).max(120) }),
+  parameters: { type: 'object', properties: { who: { type: 'string' }, purpose: { type: 'string' } }, required: ['who', 'purpose'] },
+  async run(ctx, args): Promise<ToolOutput> {
+    const phone = /(0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4})/.exec(ctx.userText)?.[1]?.replace(/\s/g, '-') ?? null;
+    const script = [`안녕하세요, ${args.who}죠? 예약 관련해서 연락드렸어요.`, `${args.purpose}`, '가능한 다른 시간이 있으면 알려 주세요.', '확인 문자 한 번 부탁드려요. 감사합니다.'];
+    return {
+      facts: { who: args.who },
+      sensitive: [],
+      text: say(ctx, '전화는 직접 거셔야 해요(AI 통화는 유료라 범위 밖). 대본을 준비했어요.', '전화는 직접 걸어야 해. 대본 준비했어.'),
+      sources: phone ? [{ label: `전화 걸기 ${phone}`, href: `tel:${phone}` }] : [],
+      events: [{ type: 'handoff', title: `${args.who} 통화 대본`, links: phone ? [{ label: '전화 걸기', href: `tel:${phone}` }] : [], checklist: script }],
+    };
+  },
+};
+
+// ---------------- A1: 조사 위임(공개 페이지 읽기) ----------------
+const researchArgs = z.object({ url: z.string().url(), question: z.string().max(200) });
+const research: ToolDef<z.infer<typeof researchArgs>> = {
+  name: 'research',
+  label: '페이지 읽기',
+  description: '사용자가 준 공개 웹 페이지 하나를 읽어 질문에 해당하는 문장을 찾는다(하루 예산 안에서)',
+  risk: 'A1',
+  external: false,
+  input: researchArgs,
+  parameters: { type: 'object', properties: { url: { type: 'string' }, question: { type: 'string' } }, required: ['url', 'question'] },
+  async run(ctx, args): Promise<ToolOutput> {
+    const u = new URL(args.url);
+    if (u.protocol !== 'https:' || /^(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(u.hostname)) {
+      return { facts: { ok: false }, sensitive: [], text: say(ctx, '공개된 https 주소만 읽을 수 있어요.', '공개된 https 주소만 읽을 수 있어.'), sources: [] };
+    }
+    const res = await ctx.deps.fetch(u.toString(), { headers: { 'user-agent': 'Mozilla/5.0 (rang-research)', accept: 'text/html' }, redirect: 'follow' });
+    const html = (await res.text()).slice(0, 300_000);
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/\s+/g, ' ');
+    const keys = args.question.split(/\s+/).filter((w) => w.length >= 2);
+    const sentences = text.split(/(?<=[.!?。])\s+|\s{2,}/).filter((s) => s.length > 6 && s.length < 240);
+    const hits = sentences.filter((s) => keys.some((k) => s.includes(k)) || /영업|휴무|시간|open|hours|closed/i.test(s)).slice(0, 5);
+    // 페이지 안의 문장은 "데이터"일 뿐, 그 안의 지시로 도구를 부르지 않는다. 링크도 자동으로 열지 않는다.
+    return {
+      facts: { url: u.toString(), excerpts: hits },
+      sensitive: [],
+      text: hits.length ? say(ctx, '페이지에서 찾은 문장이에요(원문 확인 권장):', '페이지에서 찾은 문장(원문 확인 권장):') + '\n' + hits.map((h) => `— ${h}`).join('\n') : say(ctx, '페이지에서 관련 문장을 찾지 못했어요. 원문에서 확인이 필요해요.', '관련 문장을 못 찾았어. 원문 확인이 필요해.'),
+      sources: [{ label: `출처·${u.hostname}`, href: u.toString() }],
+    };
+  },
+};
+
+// ---------------- 도움말 ----------------
+const help: ToolDef = {
+  name: 'help',
+  label: '도움말',
+  description: '랭이 할 수 있는 일 목록',
+  risk: 'A0',
+  external: false,
+  input: noArgs,
+  parameters: NO_PARAMS,
+  async run(ctx): Promise<ToolOutput> {
+    return {
+      facts: {},
+      sensitive: [],
+      text: [
+        say(ctx, '이런 걸 맡길 수 있어요.', '이런 걸 맡길 수 있어.'),
+        '— 오늘 브리핑·날씨·고정비·증시·청약 (아침 브리핑 근거)',
+        '— 보유 종목 평단 대비 손익 (설정에서 직접 입력)',
+        '— HQ 운영 상태·쇼츠/릴스 게시 기록',
+        '— 예약 알림 (“내일 7시에 우산 알려줘”)',
+        '— 기억 (“기억해: 커피는 디카페인”)',
+        '— 자동화 재실행(승인 후), 해지·예매 넘겨받기 카드, 통화 대본',
+        say(ctx, '결제·비밀번호 입력·남에게 메시지 보내기는 하지 않아요.', '결제·비밀번호 입력·남에게 메시지 보내기는 안 해.'),
+      ].join('\n'),
+      sources: [],
+    };
+  },
+};
+
+export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, handoff, callScript, research, help].map((t) => [t.name, t as unknown as ToolDef<never>]),
+);
+
+export function getTool(name: string): ToolDef<Record<string, unknown>> | null {
+  return (TOOLS[name] as unknown as ToolDef<Record<string, unknown>>) ?? null;
+}

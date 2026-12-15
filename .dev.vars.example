@@ -1,0 +1,8 @@
+# 로컬 개발용 비밀 값 예시. 실제 값은 .dev.vars(커밋 안 됨)에 넣는다.
+RANG_ENCRYPTION_KEY=
+# ADMIN_PASSWORD_HASH=      ← npm run secret:password
+# RANG_READ_TOKEN=
+# RANG_SHARE_KEY=
+# RANG_LINK_SECRET=
+# GEMINI_API_KEY=
+# VAPID_PRIVATE_KEY=        ← npm run secret:vapid
