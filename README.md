@@ -37,7 +37,7 @@ src/voice     웨이크워드 · STT · TTS
 worker/src    Hono API · 에이전트 루프 · 정책 · 볼트 · 근거 검사 · Agenda(DO) · 커넥터
 shared        프론트·워커 공용 타입
 tests         단위 · 한국어 발화 40개 회귀 · D1 통합
-integrations  MorningBrief·AutoMateHQ에 "추가만" 할 코드 명세(미적용)
+integrations  MorningBrief·AutoMateHQ에 "추가만" 한 코드 명세(2026-12-15 둘 다 병합·적용)
 docs          ARCHITECTURE · DECISIONS · PRIVACY · SETUP · DESIGN_CHECK · shots
 ```
 자세한 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), 프롬프트와 달라진 결정은 [docs/DECISIONS.md](docs/DECISIONS.md).
@@ -58,22 +58,22 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 디자인 개편 기록: [docs/REDESIGN.md](docs/REDESIGN.md) · 점검표 [docs/DESIGN_CHECK.md](docs/DESIGN_CHECK.md) · 스크린샷 `docs/shots/layout/{before,after}`, `docs/shots/chrome`
 
 ## 배포 상태
-- 주소: https://rang.dlacoaud96.workers.dev (2026-12-15 배포, D1 `rang` 생성·마이그레이션 완료)
-- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값) → `/api/health`가 `ready:true`
+- 주소: https://rang.dlacoaud96.workers.dev (D1 `rang` 생성·마이그레이션 완료)
+- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값), `RANG_READ_TOKEN` → `/api/health`가 `ready:true`
 - HQ Service Binding 연결됨(`env.HQ` → automatehq)
 - Workers AI 기본·대체·후보 모델 3개 모두 이 계정에서 호출되고 한국어 질문에 맞는 도구를 고르는 것 확인([D-04](docs/DECISIONS.md))
 
-## 사용자가 직접 할 일
-비밀은 **이름만** 적는다. 값은 직접 입력. 상세는 [docs/SETUP.md](docs/SETUP.md).
-- [x] D1 생성 · `database_id` 반영 · 배포
-- [x] `RANG_ENCRYPTION_KEY`
-- [x] **관리자 비밀번호**: `npm run secret:password:put` (비밀번호를 두 번 입력하면 해시로 바꿔 바로 `ADMIN_PASSWORD_HASH`에 등록, 화면·파일에 남지 않음)
-- [x] 연동 열쇠: `RANG_SHARE_KEY`, `RANG_LINK_SECRET`
-- [ ] **`RANG_READ_TOKEN`**: GitHub fine-grained 토큰(저장소 MorningBrief 하나, Contents 읽기 전용)을 만들어 `node node_modules/wrangler/bin/wrangler.js secret put RANG_READ_TOKEN`
-- [ ] 선택 비밀: `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`(+ vars `VAPID_PUBLIC_KEY`), `RANG_DISPATCH_TOKEN`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`
-- [ ] MorningBrief PR 병합: https://github.com/Logic-Phantom/MorningBrief/pull/1 (랭 내보내기, 명세 [integrations/morningbrief](integrations/morningbrief/README.md))
-- [ ] AutoMateHQ PR 병합 + HQ 배포: https://github.com/Logic-Phantom/AutoMateHQ/pull/3 (읽기 스냅샷, 명세 [integrations/automatehq](integrations/automatehq/README.md))
-- [ ] 카카오 개발자 콘솔에 **새 앱** 만들기(기존 앱 변경 금지)
+### 배포 기록 (2026-12-15)
+| 순서 | 내용 | 결과 |
+|---|---|---|
+| 1 | 1단계 첫 배포 | 로그인·콘솔·API 동작, `ready:true` |
+| 2 | 디자인 개편 [PR #1](https://github.com/Logic-Phantom/Rang/pull/1) 병합 → 배포 `770896b4` | 흑백 화면·잡아 돌리기·픽셀 조립. 배포본에서 모델·글꼴·정지 이미지 200, PC·휴대폰 로그인 화면 정상, 서비스 워커 등록 |
+| 3 | [MorningBrief PR #1](https://github.com/Logic-Phantom/MorningBrief/pull/1) 병합 | `state` 브랜치에 `rang/latest.json.enc` 생성 확인(카톡 없이 강제 실행 1회) |
+| 4 | [AutoMateHQ PR #3](https://github.com/Logic-Phantom/AutoMateHQ/pull/3) 병합 → HQ 배포 `c746706c` | 랭 전용 스냅샷 `/api/v1/rang/snapshot`, 비밀값 없으면 404 |
+| 5 | `RANG_READ_TOKEN` 등록(fine-grained, MorningBrief 하나·Contents 읽기 전용·만료 없음) | 콘솔 판독값 5칸 모두 실제 값(날씨·고정비·SOX·청약·HQ) |
+| 6 | 파비콘 교체 → 배포 `7c1505dc` | 흑백 픽셀 R(`public/favicon.svg`·`.ico`, `scripts/favicon.mjs`), 서비스 워커 캐시 `rang-shell-v2`(지운 글꼴 경로 정리) |
+
+**배운 것**: PowerShell에서 `$값 | wrangler secret put`으로 넣으면 값 앞에 BOM(U+FEFF)이 붙어 GitHub 인증이 401로 실패한다. Git Bash에서 `printf '%s'`로 넣거나, `wrangler secret put` 실행 뒤 직접 붙여 넣는다. 확인 중 Worker 로그에 값이 찍혀 토큰을 재발급했다(이전 값 무효).
 
 ## 무료 한도 (추정)
 | 자원 | 무료 한도 | 랭 설정 |
@@ -94,6 +94,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - 휴대폰 실기기 fps, iOS 웹 푸시, 카카오 인앱 브라우저 동작, 휴대폰 키보드가 올라왔을 때 로그인 화면
 - Google Calendar 연동은 스텁(A3 승인 카드까지만)
 - 기억 200개 초과 시 임베딩 검색 미구현
+- 연동 토큰 `rang-read`는 만료 없음으로 만들었다(사용자 선택). 읽기 전용·저장소 하나라 위험은 작지만, 랭을 접으면 GitHub 설정에서 지운다
 - 이 저장소는 **공개**다. 개인 데이터를 커밋하지 않도록 주의([docs/PRIVACY.md](docs/PRIVACY.md))
 
 ## 라이선스

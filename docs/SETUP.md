@@ -1,6 +1,8 @@
 # 설치·배포 안내
 
 > 아래 단계 중 **D1 생성, 비밀 등록, 배포, 카카오·구글 앱 설정, 다른 저장소 변경**은 사용자가 직접 하거나 승인한 뒤에만 한다. 비밀 값은 터미널에서 바로 `wrangler secret put`에 붙여 넣고, 파일·채팅·커밋에 남기지 않는다.
+>
+> **주의(BOM)**: PowerShell 파이프(`$v | wrangler secret put ...`)는 값 앞에 BOM(U+FEFF)을 붙인다. 토큰이 401로 실패하는 원인이 된다. `wrangler secret put 이름`을 실행한 뒤 값을 직접 붙여 넣거나 Git Bash의 `printf '%s'`로 넘긴다.
 
 ## 1. 로컬 데모 (계정·비밀 없이)
 ```powershell
