@@ -28,8 +28,13 @@ function ask(prompt) {
 }
 
 const pw = await ask('관리자 비밀번호(10자 이상, 화면에 안 보임): ');
+if (/[\u3131-\u318E\uAC00-\uD7A3]/.test(pw)) {
+  console.error('한글이 입력됐어요. 한/영 키를 영문으로 바꾼 뒤 다시 실행하세요.');
+  process.exit(1);
+}
 if (!pw || pw.length < 10) {
-  console.error('비밀번호는 10자 이상이어야 합니다.');
+  // 내용은 보여 주지 않고 글자 수만 알려 준다
+  console.error(`비밀번호는 10자 이상이어야 합니다(받은 글자 수: ${pw ? pw.length : 0}).`);
   process.exit(1);
 }
 const again = await ask('한 번 더: ');
