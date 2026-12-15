@@ -73,7 +73,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 5 | `RANG_READ_TOKEN` 등록(fine-grained, MorningBrief 하나·Contents 읽기 전용·만료 없음) | 콘솔 판독값 5칸 모두 실제 값(날씨·고정비·SOX·청약·HQ) |
 | 6 | 파비콘 교체 → 배포 `7c1505dc` | 흑백 픽셀 R(`public/favicon.svg`·`.ico`, `scripts/favicon.mjs`), 서비스 워커 캐시 `rang-shell-v2`(지운 글꼴 경로 정리) |
 | 7 | 웹 푸시 VAPID 키 생성(개인키는 비밀, 공개키는 `wrangler.jsonc`) → 배포 | `/api/push/key`가 공개키를 준다. 휴대폰 실제 수신은 미확인 |
-| 8 | `GEMINI_API_KEY` 등록(사용자 백업의 기존 키 재사용) | 키 유효(모델 조회 200). 다른 프로젝트와 무료 한도를 같이 쓴다 |
+| 8 | `GEMINI_API_KEY` 등록(사용자 백업의 기존 키 재사용) | 키 유효, 랭 대화에서 일반 질문에 Gemini가 실제로 답함(provider gemini). 다른 프로젝트와 무료 한도를 같이 쓴다 |
 | 9 | `RANG_DISPATCH_TOKEN`(`rang-dispatch`, 저장소 4개 Actions 읽기·쓰기, 만료 없음) + 운영 재실행 대상 4개(자비스·고정비·칩플리·청약) → 배포 `2cb9a54e` | MorningBrief는 재실행 대상에서 뺌(기본값으로 돌리면 카톡이 다시 감). 실제 재실행은 미확인 |
 | 10 | 카카오 개발자 콘솔에 **새 앱 `랭`**(ID 1695728) 생성: 카카오 로그인 켬, Redirect URI `/api/kakao/callback`, `talk_message` 선택 동의 → 키 2개 등록 | 기존 앱 9개는 건드리지 않음 |
 | 11 | 카카오 콜백 401 수정(SameSite=Strict 쿠키가 교차 사이트 복귀에 안 실림 → 콜백은 1회용 state로 검증) → 배포 `2190e533` | 테스트 114개 통과(콜백 통합 테스트 2개 추가). 카카오 연결 `connected:true`, 리프레시 토큰 만료 2027-02-13 |
