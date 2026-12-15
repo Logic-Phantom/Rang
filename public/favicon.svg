@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- 랭 파비콘: 픽셀로 조립되는 R. 오른쪽 위 낱칸은 아직 붙는 중인 조각이다 -->
+  <rect width="16" height="16" fill="#000"/>
+  <path fill="#fff" d="M3 1h8v2H3zM3 3h2v12H3zM11 3h2v4h-2zM5 7h6v2H5zM7 9h2v2H7zM9 11h2v2H9zM11 13h2v2h-2z"/>
+  <path fill="#fff" fill-opacity=".55" d="M14 1h1v1h-1zM13 9h1v1h-1z"/>
+</svg>

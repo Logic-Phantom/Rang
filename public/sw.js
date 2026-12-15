@@ -1,6 +1,6 @@
 // 랭 서비스 워커: 앱 껍데기만 캐시한다. /api 응답(개인 데이터)은 절대 캐시하지 않는다.
-const SHELL = 'rang-shell-v1';
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/fonts/Pretendard-Black.subset.woff2', '/fonts/Pretendard-Medium.subset.woff2'];
+const SHELL = 'rang-shell-v2';
+const SHELL_URLS = ['/', '/manifest.webmanifest', '/favicon.svg', '/favicon.ico', '/icons/icon-192.png', '/fonts/Pretendard-Light.subset.woff2', '/fonts/Pretendard-Medium.subset.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_URLS)).then(() => self.skipWaiting()));

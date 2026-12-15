@@ -15,7 +15,7 @@
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "test": "vitest run",
-    "shots": "node scripts/shots-face.mjs && node scripts/shots-layout.mjs after && node scripts/icons.mjs",
+    "shots": "node scripts/shots-face.mjs && node scripts/shots-layout.mjs after && node scripts/icons.mjs && node scripts/favicon.mjs",
     "check:layout": "node scripts/check-layout.mjs",
     "db:migrate:local": "wrangler d1 migrations apply rang --local",
     "db:migrate:remote": "wrangler d1 migrations apply rang --remote",
