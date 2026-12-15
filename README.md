@@ -48,7 +48,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 ## 검증 결과 (2026-12-15, 로컬, 디자인 개편 후)
 | 항목 | 결과 |
 |---|---|
-| `npm test` (vitest) | 7개 파일, **112/112 통과** (디자인 규칙 10개: 대비·유채색·글자 크기·반경·이모지 포함) |
+| `npm test` (vitest) | 7개 파일, **114/114 통과** (디자인 규칙 10개: 대비·유채색·글자 크기·반경·이모지 포함) |
 | `tsc -b` · `eslint .` | 오류 0 |
 | `vite build` | 첫 화면 JS 87.2KB gzip(예산 120) · 3D 청크 164.2KB gzip(예산 200) · CSS 5.4KB gzip · 머리 모델 405KB |
 | `npm run check:layout` | 로그인·콘솔 × 360·768·1280: 얼굴-UI 겹침 0, 탭 순서 정상, 가로 넘침 없음 |
