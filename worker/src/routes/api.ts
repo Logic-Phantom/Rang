@@ -26,10 +26,11 @@ async function settingsOf(env: Env): Promise<SettingsDto> {
 export function apiRoutes(deps: AppDeps) {
   const app = new Hono<{ Bindings: Env; Variables: AppVars }>();
 
-  // 카카오 콜백은 외부(카카오)에서 돌아오는 GET 이라 CSRF 대신 state 로 검증한다. 세션은 여전히 필요.
+  // 카카오 콜백은 카카오에서 돌아오는 교차 사이트 GET 이라 SameSite=Strict 세션 쿠키가 실리지 않는다.
+  // 그래서 세션 대신 state 로 검증한다: state 는 로그인한 사용자만 /api/kakao/connect 로 만들 수 있고, 10분·1회용이다.
   app.use('/api/*', async (c, next) => {
     const p = new URL(c.req.url).pathname;
-    if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health') return next();
+    if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback') return next();
     return requireSession(deps.now)(c, next);
   });
 

@@ -190,3 +190,35 @@ describe('기억 API', () => {
     expect(h.db.count('memories')).toBe(0);
   });
 });
+
+describe('카카오 연결 콜백', () => {
+  const tokenFetch = mockFetch((call) =>
+    call.url.startsWith('https://kauth.kakao.com/oauth/token')
+      ? json({ access_token: 'a', expires_in: 3600, refresh_token: 'r', refresh_token_expires_in: 86400 })
+      : json({}, 404),
+  );
+  const env = { KAKAO_REST_API_KEY: 'test-rest', KAKAO_CLIENT_SECRET: 'test-secret' };
+
+  it('연결 시작은 로그인이 필요하다', async () => {
+    const h = await createHarness({ now: NOW, env });
+    expect((await h.request('GET', '/api/kakao/connect')).status).toBe(401);
+  });
+  it('콜백은 세션 쿠키 없이(카카오에서 돌아오는 교차 사이트 이동) state 로만 통과하고, state 는 1회용이다', async () => {
+    const h = await createHarness({ now: NOW, env, fetch: tokenFetch.fn });
+    await h.login();
+    const go = await h.request('GET', '/api/kakao/connect');
+    const state = new URL(go.headers.get('location') ?? '').searchParams.get('state') ?? '';
+    expect(state.length).toBeGreaterThan(10);
+    const noSession = { Cookie: '' };
+    const bad = await h.request('GET', `/api/kakao/callback?code=c&state=wrong`, undefined, noSession);
+    expect(bad.status).not.toBe(302);
+    expect(bad.status).not.toBe(401);
+    const ok = await h.request('GET', `/api/kakao/callback?code=c&state=${state}`, undefined, noSession);
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get('location')).toBe('/settings');
+    const again = await h.request('GET', `/api/kakao/callback?code=c&state=${state}`, undefined, noSession);
+    expect(again.status).not.toBe(302);
+    const st = (await (await h.request('GET', '/api/kakao/status')).json()) as { data: { connected: boolean } };
+    expect(st.data.connected).toBe(true);
+  });
+});

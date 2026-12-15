@@ -41,6 +41,8 @@ async function saveTokens(env: Env, deps: AppDeps, t: Tokens) {
 export async function kakaoCallback(env: Env, deps: AppDeps, code: string, state: string): Promise<void> {
   const saved = await getSetting<{ state: string; exp: number } | null>(env.DB, STATE_KEY, null);
   if (!saved || saved.state !== state || saved.exp < deps.now().getTime()) throw new Error('카카오 연결 요청이 만료됐습니다. 다시 시도하세요.');
+  // 1회용: 맞은 state 는 토큰 교환 전에 바로 지운다(재사용·재전송 방지)
+  await putSetting(env.DB, STATE_KEY, null, deps.now());
   const r = await tokenRequest(env, deps, { grant_type: 'authorization_code', redirect_uri: redirectUri(env), code });
   const now = deps.now().getTime();
   await saveTokens(env, deps, {
