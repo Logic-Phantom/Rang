@@ -80,6 +80,19 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 
 **배운 것**: PowerShell에서 `$값 | wrangler secret put`으로 넣으면 값 앞에 BOM(U+FEFF)이 붙어 GitHub 인증이 401로 실패한다. Git Bash에서 `printf '%s'`로 넣거나, `wrangler secret put` 실행 뒤 직접 붙여 넣는다. 확인 중 Worker 로그에 값이 찍혀 토큰을 재발급했다(이전 값 무효).
 
+## 사용자가 직접 할 일
+비밀은 **이름만** 적는다. 값은 직접 입력. 상세는 [docs/SETUP.md](docs/SETUP.md).
+- [x] D1 생성 · `database_id` 반영 · 배포
+- [x] `RANG_ENCRYPTION_KEY`
+- [x] **관리자 비밀번호**: `npm run secret:password:put` (비밀번호를 두 번 입력하면 해시로 바꿔 바로 `ADMIN_PASSWORD_HASH`에 등록, 화면·파일에 남지 않음)
+- [x] 연동 열쇠: `RANG_SHARE_KEY`, `RANG_LINK_SECRET`
+- [x] **`RANG_READ_TOKEN`**: GitHub fine-grained 토큰 `rang-read`(저장소 MorningBrief 하나, Contents 읽기 전용, 만료 없음 — 안 쓰게 되면 GitHub 설정에서 삭제)
+- [x] 선택 비밀: `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`(+ vars `VAPID_PUBLIC_KEY`), `RANG_DISPATCH_TOKEN`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`
+- [x] MorningBrief PR 병합: https://github.com/Logic-Phantom/MorningBrief/pull/1 (랭 내보내기, 명세 [integrations/morningbrief](integrations/morningbrief/README.md))
+- [x] AutoMateHQ PR 병합 + HQ 배포: https://github.com/Logic-Phantom/AutoMateHQ/pull/3 (읽기 스냅샷, 명세 [integrations/automatehq](integrations/automatehq/README.md))
+- [x] 카카오 개발자 콘솔에 **새 앱** 만들기(기존 앱 변경 금지) → 앱 `랭`, 랭 설정에서 연결 완료
+- [ ] 휴대폰에서 랭을 홈 화면에 추가하고 설정 → 알림 → 켜기(웹 푸시 구독은 기기에서만 할 수 있다)
+
 ## 무료 한도 (추정)
 | 자원 | 무료 한도 | 랭 설정 |
 |---|---|---|
