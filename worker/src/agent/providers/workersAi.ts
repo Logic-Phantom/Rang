@@ -16,7 +16,8 @@ export interface LlmTool {
 export interface LlmResult {
   text: string;
   toolCalls: { id: string; name: string; arguments: Record<string, unknown> }[];
-  usage: { input: number; output: number };
+  /** neurons: 응답이 알려 준 실제 사용량(있을 때만) */
+  usage: { input: number; output: number; neurons?: number };
   model: string;
 }
 
@@ -47,8 +48,12 @@ function parseArgs(a: unknown): Record<string, unknown> {
 
 export function readAiResponse(raw: unknown, model: string): LlmResult {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const usageRaw = (r.usage ?? {}) as { prompt_tokens?: number; completion_tokens?: number };
-  const usage = { input: usageRaw.prompt_tokens ?? 0, output: usageRaw.completion_tokens ?? 0 };
+  const usageRaw = (r.usage ?? {}) as { prompt_tokens?: number; completion_tokens?: number; neurons?: number };
+  const usage = {
+    input: usageRaw.prompt_tokens ?? 0,
+    output: usageRaw.completion_tokens ?? 0,
+    ...(typeof usageRaw.neurons === 'number' ? { neurons: usageRaw.neurons } : {}),
+  };
   // OpenAI 호환
   const choice = (r.choices as { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name: string; arguments: unknown } }[] } }[] | undefined)?.[0];
   if (choice?.message) {

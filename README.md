@@ -46,7 +46,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 ## 검증 결과 (2026-12-15, 로컬)
 | 항목 | 결과 |
 |---|---|
-| `npm test` (vitest) | 5개 파일, **99/99 통과** |
+| `npm test` (vitest) | 5개 파일, **100/100 통과** |
 | `tsc -b` · `eslint .` | 오류 0 |
 | `vite build` | 초기 JS 81.6KB gzip · 얼굴 청크 8.1KB gzip · CSS 2.8KB gzip |
 | `wrangler deploy --dry-run` | 번들 성공(배포 안 함) |
@@ -56,14 +56,14 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 
 ## 배포 상태
 - 주소: https://rang.dlacoaud96.workers.dev (2026-12-15 배포, D1 `rang` 생성·마이그레이션 완료)
-- 등록된 비밀: `RANG_ENCRYPTION_KEY`
-- `/api/health` → `ready:false` — 관리자 비밀번호가 등록되기 전까지 로그인할 수 없다.
+- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY` → `/api/health`가 `ready:true`
+- Workers AI 기본·대체·후보 모델 3개 모두 이 계정에서 호출되고 한국어 질문에 맞는 도구를 고르는 것 확인([D-04](docs/DECISIONS.md))
 
 ## 사용자가 직접 할 일
 비밀은 **이름만** 적는다. 값은 직접 입력. 상세는 [docs/SETUP.md](docs/SETUP.md).
 - [x] D1 생성 · `database_id` 반영 · 배포
 - [x] `RANG_ENCRYPTION_KEY`
-- [ ] **관리자 비밀번호**: `npm run secret:password:put` (비밀번호를 두 번 입력하면 해시로 바꿔 바로 `ADMIN_PASSWORD_HASH`에 등록, 화면·파일에 남지 않음)
+- [x] **관리자 비밀번호**: `npm run secret:password:put` (비밀번호를 두 번 입력하면 해시로 바꿔 바로 `ADMIN_PASSWORD_HASH`에 등록, 화면·파일에 남지 않음)
 - [ ] 선택 비밀: `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`(+ vars `VAPID_PUBLIC_KEY`), `RANG_READ_TOKEN`, `RANG_SHARE_KEY`, `RANG_LINK_SECRET`, `RANG_DISPATCH_TOKEN`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`
 - [ ] MorningBrief에 랭 내보내기 추가: [integrations/morningbrief](integrations/morningbrief/README.md)
 - [ ] AutoMateHQ에 스냅샷 라우트 추가 + Service Binding: [integrations/automatehq](integrations/automatehq/README.md)
@@ -84,7 +84,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 보라색 · 그라데이션 · 블러 유리 카드 · 반복되는 둥근 흰 카드 · 원형 게이지 · 장식 이모지 · 영어 UI · AI 반짝이 아이콘 · 지어낸 숫자 · 의미 없는 파티클 → **모두 없음**. 근거는 [docs/DESIGN_CHECK.md](docs/DESIGN_CHECK.md).
 
 ## 남은 위험 · 확인 안 한 것
-- Workers AI 모델(`glm-4.7-flash`, `gemma-4-26b-a4b-it`)이 무료 플랜에서 호출되는지, 한국어 함수 호출 품질 — 배포 후 벤치마크 필요
+- Workers AI 모델은 호출 확인됨. 도구 16개를 붙인 상태의 한국어 정확도는 아직 벤치마크 전
 - 실기기 fps, iOS 웹 푸시, 카카오 인앱 브라우저 동작
 - Google Calendar 연동은 스텁(A3 승인 카드까지만)
 - 기억 200개 초과 시 임베딩 검색 미구현

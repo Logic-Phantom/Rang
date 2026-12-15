@@ -99,5 +99,10 @@ describe('공급자', () => {
     const openai = readAiResponse({ choices: [{ message: { content: null, tool_calls: [{ id: 'c1', function: { name: 'fixed_cost', arguments: '{}' } }] } }] }, 'm');
     expect(openai.toolCalls[0]).toMatchObject({ id: 'c1', name: 'fixed_cost' });
   });
+  it('응답의 실제 뉴런 사용량을 읽는다', () => {
+    const r = readAiResponse({ choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'weather', arguments: '{"day": "tomorrow"}' } }] } }], usage: { prompt_tokens: 149, completion_tokens: 61, neurons: 4.37 } }, '@cf/openai/gpt-oss-20b');
+    expect(r.toolCalls).toEqual([{ id: 'c1', name: 'weather', arguments: { day: 'tomorrow' } }]);
+    expect(r.usage.neurons).toBeCloseTo(4.37);
+  });
   it('뉴런 추정은 양수', () => expect(estimateNeurons('@cf/zai-org/glm-4.7-flash', { input: 1500, output: 200 })).toBeGreaterThan(0));
 });

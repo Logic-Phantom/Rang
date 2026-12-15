@@ -14,10 +14,18 @@ Vite 8 + React 19 + TS 6 strict, Worker는 Hono 4 + zod 4 + D1, 테스트는 vit
 - 대가: 사실적인 얼굴보다는 조각상에 가깝다. CC0 머리 후보는 **조사하지 않았다**. 나중에 바꾸려면 `headScene.ts`만 메시 렌더로 교체하면 된다(출력 RGBA 규약 유지).
 - `public/models/`는 만들지 않았다.
 
-## D-04 Workers AI 모델 후보 (미검증)
-`wrangler ai models list`로 존재만 확인: 기본 `@cf/zai-org/glm-4.7-flash`, 대체 `@cf/google/gemma-4-26b-a4b-it`, 후보 `@cf/openai/gpt-oss-20b`. STT `@cf/openai/whisper-large-v3-turbo`.
-- **무료 플랜에서 호출 가능한지, 한국어 함수 호출 품질이 어떤지는 확인하지 않았다.** 배포 후 `tests/agent/utterances.ko.jsonl` 40문장으로 벤치마크해 확정한다.
-- 뉴런 추정(`estimateNeurons`)은 공개 단가 기반 근사치다. 실제 대시보드 값과 다를 수 있다.
+## D-04 Workers AI 모델 (호출 확인됨, 품질 벤치마크는 남음)
+2026-12-15 이 계정(무료 플랜)에서 임시 Worker로 같은 질문("내일 우산 챙겨야 해?" + `weather` 도구 1개)을 보내 확인했다.
+
+| 모델 | 호출 | 도구 선택 | 응답 시간(1회) |
+|---|---|---|---|
+| `@cf/zai-org/glm-4.7-flash` (기본) | 됨 | `weather(day=tomorrow)` + 한국어 안내 문장 | 0.8초 |
+| `@cf/google/gemma-4-26b-a4b-it` (대체) | 됨 | `weather(day=tomorrow)` | 4.2초 |
+| `@cf/openai/gpt-oss-20b` (후보) | 됨 | `weather(day=tomorrow)` | 0.5초 |
+
+- 세 모델 모두 OpenAI 호환 형식(`choices[].message.tool_calls`)으로 답하고, 랭의 `readAiResponse`가 이 형식을 읽는다.
+- 응답 `usage.neurons`에 실제 사용량이 온다(예: gpt-oss-20b 210토큰 ≈ 4.4뉴런). 이제 예산 계산은 이 값을 쓰고, 없을 때만 단가 추정으로 대신한다.
+- 한 문장·도구 1개 시험이다. 도구 16개를 붙인 상태의 정확도는 `tests/agent/utterances.ko.jsonl` 40문장으로 따로 재야 한다.
 
 ## D-05 웨이크워드는 앱이 열려 있을 때만
 브라우저는 백그라운드 마이크를 허용하지 않는다. "랭아"는 앱이 화면에 있고 설정에서 켰을 때만 듣는다. 잠금 화면·다른 앱에서는 동작하지 않는다(OS 제약).

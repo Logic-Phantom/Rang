@@ -195,7 +195,7 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
       // 마지막 방어선: 금고 원값이 공급자 요청에 섞이면 보내지 않는다
       if (leaksRaw(body, vault.rawValues()).length) throw new Error('VAULT_LEAK');
       const res = await workersAiChat(env, messages, i < 3 ? tools : null);
-      await addUsage(env.DB, deps.now(), { neurons: estimateNeurons(res.model, res.usage) });
+      await addUsage(env.DB, deps.now(), { neurons: Math.ceil(res.usage.neurons ?? estimateNeurons(res.model, res.usage)) });
       if (res.toolCalls.length === 0) {
         const answer = vault.unmask(res.text || say(ctx, '확인이 필요해요.', '확인이 필요해.'));
         const grounded = sources.length ? ground(answer, evidence.join(' ')).text : answer;
