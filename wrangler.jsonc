@@ -37,7 +37,7 @@
     "MORNINGBRIEF_REPO": "Logic-Phantom/MorningBrief",
     "MORNINGBRIEF_PATH": "rang/latest.json.enc",
     "RANG_WORKFLOWS": "[]",
-    "VAPID_PUBLIC_KEY": ""
+    "VAPID_PUBLIC_KEY": "BPMn7ezp4nFs2xjs3V7FC95RndsnxZeObm0MOrVnO6gA0wyxWuhybmiG83CjzOG0ECK7IFwkoBCQVjrEHdtkheE"
   },
   "d1_databases": [
     {
