@@ -5,9 +5,9 @@
 ```
 [브라우저 PWA]                         [Cloudflare Worker: rang]
  React 19 + Vite                         Hono 4 + zod 4
- ├ FaceStage (WebGL2 2패스)  ──SSE──►    /api/chat ─► agent/loop.ts
- │   headScene: SDF 머리 레이마칭             ├ parser.ts (규칙 파서, 0뉴런)
- │   asciiPass: 글리프/디더/혼합               ├ gemini.ts (일반 질문만, 원문 금지)
+ ├ FaceStage (three.js)      ──SSE──►    /api/chat ─► agent/loop.ts
+ │   FaceEngine: 크롬 두상 GLB               ├ parser.ts (규칙 파서, 0뉴런)
+ │   compositePass: 흑백·블룸·픽셀 조립        ├ gemini.ts (일반 질문만, 원문 금지)
  ├ Console / Tasks / Memory / Settings        ├ workersAi.ts (함수 호출 ≤4스텝)
  ├ voice: 웨이크워드·STT·TTS                   ├ policy.ts (A0~A4)
  └ sw.js (셸 캐시 + 페이로드 없는 푸시)         ├ vault.ts ({{v:key}} 자리표시자)
@@ -21,12 +21,15 @@
 
 ## 얼굴 렌더링
 
-- **패스 1 `headScene.ts`**: GLB 없이 SDF(부호 거리 함수)로 머리를 만든다. 두개골·얼굴·턱·광대·눈썹·눈두덩·눈·코·입술·귀·목을 smooth-union으로 합치고, 입 틈은 `uMouth`(TTS 경계 시뮬레이션)로 벌어진다. 스튜디오 환경 반사 + 스펙큘러 + AO, 마지막에 `smoothstep(0.06,0.92,lum)`으로 대비를 올린다. 출력 RGBA = (밝기, 마스크, 프레넬, 입 가중치). 저해상도 텍스처(`sceneDiv`)로 렌더한다.
-- **패스 2 `asciiPass.ts`**: 셀 단위로 밝기를 글리프 아틀라스 인덱스에 대응시킨다. 모드는 `ascii`, `dither`(Bayer 8×8), `mixed`(윤곽·어두운 곳은 글리프, 안쪽은 디더). 머리 마스크 밖은 투명이라 뒤의 큰 글자가 머리 "뒤로" 지나간다.
-- **상태 6종** `states.ts`: idle·listening·thinking·working·speaking·alert. 파라미터(ripple, scramble, scan, mouth, alert, flow, drift, exposure)를 τ=0.15s 지수 보간한다.
-- **품질 단계** `quality.ts`: high(60fps·셀 6) / medium(30fps·셀 8) / low(정지). 처음 2초 프레임 시간 중앙값으로 자동 강등. 탭 숨김·화면 밖이면 멈추고, `prefers-reduced-motion`이면 정지 화면.
-- **시선**: 포인터 또는 `DeviceOrientation`(iOS는 첫 터치에 권한 요청). 웨이크워드에 스프링 "돌아보기".
-- WebGL2가 없으면 `StaticFace`(정지 글리프)로 대체한다. 3D 청크는 `import()`로 지연 로드(약 8KB gzip).
+> 2026-12-15 디자인 개편으로 SDF 레이마칭 + ASCII 2패스에서 **three.js 크롬 두상**으로 바뀌었다(DECISIONS D-03, D-03b, D-03c). 자세한 설명은 [HANDOFF 5장](HANDOFF.md#5-두상face-엔진).
+
+- `FaceEngine.ts`: `public/models/LeePerrySmith.glb`(CC BY 3.0) + PMREM 스튜디오(`studio.ts`).
+- `chromeMaterial.ts`: 크롬 반사, 잉크 등고선, 펜 드로잉 인트로, 다시 그리기 띠, 경보 균열.
+- `compositePass.ts`: ACES → 흑백 → 블룸 → 그레인·비네트 → ASCII 띠 → 픽셀 조립.
+- **상태 6종** `states.ts`: idle·listening·thinking·working·speaking·alert.
+- **품질 단계** `quality.ts`: high(60fps) / medium(30fps) / low(정지), 자동 강등. 탭 숨김이면 멈춤, `prefers-reduced-motion`이면 정지.
+- **잡아 돌리기**: 마우스·손가락으로 회전, 놓으면 관성 후 정면 복귀. 시선은 포인터를 따라가고 웨이크워드에 돌아본다.
+- WebGL2가 없으면 `public/face-still.webp`. 3D 청크는 `import()`로 지연 로드(164KB gzip).
 
 ## 에이전트 루프 (`worker/src/agent/loop.ts`)
 
@@ -54,7 +57,9 @@
 ## 디렉터리
 
 ```
-src/face      얼굴 엔진(WebGL2) · 상태 · 품질 · 글리프 아틀라스
+src/face      얼굴 엔진(three.js 크롬 두상·합성 패스) · 상태 · 품질 · 글리프 아틀라스
+src/live      드래프트 레이어(커서 에이전트 연출)
+src/copy.ts   화면 문구 전부
 src/app       화면(App, FaceStage, Console, Tasks, Memory, Settings, Login)
 src/chat      SSE → 메시지/얼굴 상태, 승인·기억 카드
 src/voice     웨이크워드 · STT · TTS(입 모양 시뮬레이션)
@@ -62,7 +67,7 @@ src/pwa       푸시 구독
 shared        프론트·워커 공용 타입(zod 없음) / schemas.ts(워커 전용 zod)
 worker/src    app · routes · agent · agenda(DO) · connectors · security · migrations
 tests         unit · agent(한국어 발화 40개 회귀) · integration(D1 하니스)
-integrations  기존 저장소에 "추가만" 할 코드의 명세(아직 적용 안 함)
+integrations  기존 저장소에 "추가만" 한 코드의 명세(2026-12-15 병합·적용됨)
 ```
 
-`public/models/`는 쓰지 않는다(GLB 대신 SDF, DECISIONS D-03).
+`public/models/`의 머리 GLB를 쓴다(DECISIONS D-03). 운영·인수인계 전반은 [HANDOFF.md](HANDOFF.md).

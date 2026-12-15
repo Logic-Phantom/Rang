@@ -38,9 +38,9 @@ worker/src    Hono API · 에이전트 루프 · 정책 · 볼트 · 근거 검�
 shared        프론트·워커 공용 타입
 tests         단위 · 한국어 발화 40개 회귀 · D1 통합
 integrations  MorningBrief·AutoMateHQ에 "추가만" 한 코드 명세(2026-12-15 둘 다 병합·적용)
-docs          ARCHITECTURE · DECISIONS · PRIVACY · SETUP · DESIGN_CHECK · shots
+docs          HANDOFF · ARCHITECTURE · DECISIONS · PRIVACY · SETUP · DESIGN_CHECK · shots
 ```
-자세한 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), 프롬프트와 달라진 결정은 [docs/DECISIONS.md](docs/DECISIONS.md).
+**처음 보는 사람은 [docs/HANDOFF.md](docs/HANDOFF.md)부터**(구조·동작 원리·운영 런북·작업 기록·남은 일). 자세한 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), 프롬프트와 달라진 결정은 [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## 스택
 Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Workers(Hono 4, zod 4) · D1 · Durable Objects · Workers AI · Gemini(일반 질문만) · vitest. AutoMateHQ와 같은 뼈대.
