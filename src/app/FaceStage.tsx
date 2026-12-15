@@ -1,7 +1,10 @@
-// 얼굴 무대: 캔버스(지연 로딩된 FaceEngine) + 두상 뒤·앞을 지나는 큰 타이포 + 상태 낭독 영역.
+// 얼굴 무대: 캔버스(지연 로딩된 FaceEngine) + 상태 낭독 영역. 글자는 두상 위에 겹치지 않는다(글자는 각 화면이 그리드에 놓는다).
+// variant=icon: 작업함·기억·설정 오른쪽 위 64px 아이콘(같은 엔진, 중간 등급, 잡아 돌리기 없음).
 import { useEffect, useRef, useState } from 'react';
-import { FACE_STATES, FACE_STATE_LABEL, type FaceState } from '@shared/types';
+import { FACE_STATES, type FaceState } from '@shared/types';
+import { COPY } from '@/copy';
 import { face, useFaceState } from '@/face/controller';
+import { draft } from '@/live/draft';
 import type { FaceStats, RenderMode } from '@/face/FaceEngine';
 import type { QualityTier } from '@/face/quality';
 
@@ -9,15 +12,14 @@ const INTRO_KEY = 'rang.introSeen';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 interface Props {
-  back: string;
-  front: string;
-  sub?: string;
-  /** 두상 위치 [x, y, 배율] — 화면 높이 기준 */
+  /** 두상 위치 [x, y, 배율] — 캔버스 높이 기준 */
   frame?: [number, number, number];
-  corners?: boolean;
+  variant?: 'stage' | 'icon';
+  className?: string;
 }
 
-export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
+export function FaceStage({ frame, variant = 'stage', className }: Props) {
+  const icon = variant === 'icon';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   const [stats, setStats] = useState<FaceStats | null>(null);
@@ -30,7 +32,7 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
     if (!canvas) return;
     let disposed = false;
     let engine: import('@/face/FaceEngine').FaceEngine | null = null;
-    const intro = !localStorage.getItem(INTRO_KEY);
+    const intro = !icon && !localStorage.getItem(INTRO_KEY);
     const params = new URLSearchParams(location.search);
     import('@/face/FaceEngine')
       .then(({ FaceEngine }) => {
@@ -39,13 +41,15 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
           engine = new FaceEngine(canvas, {
             intro: intro && !params.has('nointro'),
             reducedMotion: reducedMotion() || params.has('still'),
-            frame: (params.get('frame')?.split(',').map(Number) as [number, number, number] | undefined) ?? frame ?? undefined,
-            tier: (params.get('tier') as QualityTier | null) ?? undefined,
+            frame: (params.get('frame')?.split(',').map(Number) as [number, number, number] | undefined) ?? (debug ? [0, 0, 0.8] : frame) ?? undefined,
+            tier: (params.get('tier') as QualityTier | null) ?? (icon ? 'medium' : undefined),
             mode: (params.get('mode') as RenderMode | null) ?? undefined,
             onStats: debug ? setStats : undefined,
+            onError: () => !disposed && setFailed(true),
           });
+          if ((debug || import.meta.env.DEV) && !icon) (window as unknown as { __rangFace?: unknown }).__rangFace = engine; // 스크린샷·겹침 검사 스크립트가 얼굴 경계 상자를 읽는다(개발 서버·디버그만)
           face.attach(engine);
-          localStorage.setItem(INTRO_KEY, '1');
+          if (!icon) localStorage.setItem(INTRO_KEY, '1');
         } catch (err) {
           console.warn('face_engine_unavailable', (err as Error).message);
           setFailed(true);
@@ -66,7 +70,13 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
     };
     // frame 은 문자열 키로 비교한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameKey, debug]);
+  }, [frameKey, debug, icon]);
+
+  // 디버그(체크포인트 1): 두상만 검은 무대 위에 보인다
+  useEffect(() => {
+    document.documentElement.classList.toggle('face-debug', debug);
+    return () => document.documentElement.classList.remove('face-debug');
+  }, [debug]);
 
   // 시선: PC는 커서, 휴대폰은 기기 기울기(iOS는 첫 터치 때 권한 요청, 거부하면 자동 시선)
   useEffect(() => {
@@ -98,6 +108,53 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
     };
   }, []);
 
+  // 잡아 돌리기: 두상(얼굴 상자를 넉넉히 넓힌 영역)을 누르고 끌면 같이 돈다. 놓으면 관성 후 제자리로.
+  // 휴대폰은 세로 스크롤을 막지 않게 가로로 끌 때만 돈다(touch-action: pan-y).
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c || icon) return;
+    let last: { x: number; y: number; id: number } | null = null;
+    const onHead = (e: PointerEvent) => {
+      const r = face.engine?.getFaceRect();
+      if (!r) return false;
+      const cr = c.getBoundingClientRect();
+      const x = e.clientX - cr.left;
+      const y = e.clientY - cr.top;
+      const w = r.right - r.left;
+      const h = r.bottom - r.top;
+      return x > r.left - w * 0.5 && x < r.right + w * 0.9 && y > r.top - h * 0.6 && y < r.bottom + h * 0.25;
+    };
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || !onHead(e) || !face.engine) return;
+      last = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      face.engine.grab();
+      c.setPointerCapture(e.pointerId);
+      c.classList.add('grabbing');
+    };
+    const move = (e: PointerEvent) => {
+      if (last && e.pointerId === last.id) {
+        face.engine?.drag(e.clientX - last.x, e.pointerType === 'touch' ? 0 : e.clientY - last.y);
+        last = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      } else if (e.pointerType !== 'touch') c.classList.toggle('grabbable', onHead(e));
+    };
+    const up = (e: PointerEvent) => {
+      if (!last || e.pointerId !== last.id) return;
+      last = null;
+      face.engine?.release();
+      c.classList.remove('grabbing');
+    };
+    c.addEventListener('pointerdown', down);
+    c.addEventListener('pointermove', move);
+    c.addEventListener('pointerup', up);
+    c.addEventListener('pointercancel', up);
+    return () => {
+      c.removeEventListener('pointerdown', down);
+      c.removeEventListener('pointermove', move);
+      c.removeEventListener('pointerup', up);
+      c.removeEventListener('pointercancel', up);
+    };
+  }, [failed, icon]);
+
   // 디버그: 1~6 상태, M 모드, G 글자 세트, W 호출 연출
   useEffect(() => {
     if (!debug) return;
@@ -119,32 +176,39 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [debug]);
 
-  const now = useClock();
+  // 디버그: 드래프트 레이어 데모 — 커서가 얼굴(눈~턱) 경계 상자를 긋고 상태 이름표를 단다
+  useEffect(() => {
+    if (!debug) return;
+    const faceBox = () => {
+      const eng = face.engine;
+      const c = canvasRef.current;
+      const r = eng?.getFaceRect();
+      if (!r || !c) return null;
+      const cr = c.getBoundingClientRect();
+      return { left: cr.left + r.left, top: cr.top + r.top, width: r.right - r.left, height: r.bottom - r.top };
+    };
+    let tries = 0;
+    const id = window.setInterval(() => {
+      if (faceBox() || ++tries > 40) {
+        clearInterval(id);
+        draft.unmark('face'); // 상태가 바뀔 때마다 커서가 상자를 새로 긋는다
+        draft.mark('face', faceBox, `FACE · ${state.toUpperCase()}`);
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [debug, state]);
+  useEffect(() => () => draft.unmark('face'), []);
 
   return (
-    <div className="stage" data-face-state={state}>
-      <div className="hero hero-back" aria-hidden="true">
-        {back}
-      </div>
+    <div className={`stage${icon ? ' stage-icon' : ''}${className ? ` ${className}` : ''}`} data-face-state={state}>
       {failed ? <StaticFace /> : <canvas ref={canvasRef} aria-hidden="true" />}
-      <div className="hero hero-front" aria-hidden="true">
-        {front}
-      </div>
-      {sub && <p className="hero-sub mono">{sub}</p>}
-      {corners && (
-        <>
-          <div className="corner tl mono">
-            랭 / {FACE_STATE_LABEL[state]}
-            {tool ? ` · ${tool}` : ''}
-          </div>
-          <div className="corner tr mono">{now}</div>
-        </>
+      {!icon && (
+        <p className="sr-only" aria-live="polite">
+          {COPY.stateSr[state]}
+          {tool ? `, ${tool}` : ''}
+        </p>
       )}
-      <p className="sr-only" aria-live="polite">
-        랭 상태: {FACE_STATE_LABEL[state]}
-        {tool ? `, ${tool} 실행 중` : ''}
-      </p>
-      {debug && <DebugPanel state={state} stats={stats} />}
+      {debug && !icon && <DebugPanel state={state} stats={stats} />}
     </div>
   );
 }
@@ -155,7 +219,7 @@ function DebugPanel({ state, stats }: { state: FaceState; stats: FaceStats | nul
       <div className="keys">
         {FACE_STATES.map((s, i) => (
           <button key={s} type="button" aria-pressed={s === state} onClick={() => face.set(s)}>
-            {i + 1} {FACE_STATE_LABEL[s]}
+            {i + 1} {COPY.state[s]}
           </button>
         ))}
       </div>
@@ -179,35 +243,11 @@ function DebugPanel({ state, stats }: { state: FaceState; stats: FaceStats | nul
   );
 }
 
-/** WebGL2가 없을 때: 정지된 글자 두상(낮은 등급과 같은 처리) */
+/** WebGL2가 없거나 모델을 읽지 못했을 때: 미리 렌더링한 흑백 두상(scripts/shots-face.mjs 가 만든 public/face-still.webp) */
 function StaticFace() {
   return (
     <div className="stage-fallback" aria-hidden="true">
-      {[
-        '      .:-=+**+=-:.      ',
-        '   .=#%@@@@@@@@@%#=.   ',
-        '  =%@@%#*+==+*#%@@%=  ',
-        ' +@@#=:.      .:=#@@+ ',
-        ' #@%: .=+-  -+=. :%@# ',
-        ' %@#  :#@*  *@#:  #@% ',
-        ' #@%.    .--.    .%@# ',
-        ' +@@=   :*##*:   =@@+ ',
-        '  =%@*: .-==-. :*@%=  ',
-        '   :*@%*=----=*%@*:   ',
-        '     .=*#%%%%#*=.     ',
-        '        :+##+:        ',
-      ].join('\n')}
+      <img src="/face-still.webp" alt="" width={900} height={900} decoding="async" />
     </div>
   );
-}
-
-function useClock() {
-  const fmt = () =>
-    new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
-  const [v, setV] = useState(fmt);
-  useEffect(() => {
-    const id = setInterval(() => setV(fmt()), 20_000);
-    return () => clearInterval(id);
-  }, []);
-  return v;
 }

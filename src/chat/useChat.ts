@@ -1,5 +1,5 @@
 // 대화 상태: SSE 이벤트를 메시지·얼굴 상태·승인 카드로 바꾼다.
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import type { ChatEvent, MemoryKind, SourceChip, TaskDto } from '@shared/types';
 import { face } from '@/face/controller';
 import { ApiError, streamChat } from '@/lib/api';
@@ -15,6 +15,26 @@ export interface ChatMessage {
   memory?: { kind: MemoryKind; text: string };
   handoff?: { title: string; links: SourceChip[]; checklist: string[] };
   pending?: boolean;
+  /** 만든 시각(ms) — 메시지 위 `RANG · 07:12` */
+  at: number;
+}
+
+// 절약 모드는 상단 바(ECO 태그)도 읽으므로 모듈 상태로 둔다
+let savingNow = false;
+const savingListeners = new Set<() => void>();
+const setSavingGlobal = (v: boolean) => {
+  if (savingNow === v) return;
+  savingNow = v;
+  savingListeners.forEach((l) => l());
+};
+export function useSavingMode() {
+  return useSyncExternalStore(
+    (cb) => {
+      savingListeners.add(cb);
+      return () => savingListeners.delete(cb);
+    },
+    () => savingNow,
+  );
 }
 
 let seq = 0;
@@ -23,7 +43,6 @@ const nextId = () => `m${Date.now().toString(36)}${(seq++).toString(36)}`;
 export function useChat(opts: { tts: boolean }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
-  const [saving, setSaving] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const patch = useCallback((id: string, fn: (m: ChatMessage) => ChatMessage) => {
@@ -39,9 +58,9 @@ export function useChat(opts: { tts: boolean }) {
       abortRef.current?.abort();
       const ac = new AbortController();
       abortRef.current = ac;
-      if (!opt.proactive) push({ id: nextId(), role: 'user', text: t, sources: [] });
+      if (!opt.proactive) push({ id: nextId(), role: 'user', text: t, sources: [], at: Date.now() });
       const rid = nextId();
-      push({ id: rid, role: 'rang', text: '', sources: [], pending: true });
+      push({ id: rid, role: 'rang', text: '', sources: [], pending: true, at: Date.now() });
       setBusy(true);
       face.set('thinking');
       let full = '';
@@ -72,7 +91,7 @@ export function useChat(opts: { tts: boolean }) {
                 patch(rid, (m) => ({ ...m, handoff: { title: e.title, links: e.links, checklist: e.checklist } }));
                 break;
               case 'budget':
-                setSaving(e.saving);
+                setSavingGlobal(e.saving);
                 break;
               case 'done':
                 patch(rid, (m) => ({ ...m, pending: false }));
@@ -98,5 +117,6 @@ export function useChat(opts: { tts: boolean }) {
   );
 
   const updateMessage = patch;
+  const saving = useSavingMode();
   return { messages, send, busy, saving, updateMessage };
 }

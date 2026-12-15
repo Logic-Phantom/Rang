@@ -1,9 +1,13 @@
-// 콘솔: 왼쪽(모바일은 위) 얼굴과 큰 타이포, 오른쪽(모바일은 아래 시트) 판독값·대화·입력.
+// 콘솔: 왼쪽 7열(인사 → 두상 → 판독값 한 줄), 오른쪽 5열 대화(입력창은 패널 맨 아래 고정).
+// 휴대폰: 인사 → 두상(40vh) → 판독값 가로 스크롤 → 대화 시트(기본은 최근 메시지 1개) → 하단 고정 입력.
 import { useEffect, useRef, useState } from 'react';
 import type { Readout } from '@shared/types';
+import { COPY } from '@/copy';
 import { Message } from '@/chat/Message';
 import { useChat } from '@/chat/useChat';
-import { face } from '@/face/controller';
+import { face, useFaceState } from '@/face/controller';
+import { draft } from '@/live/draft';
+import { kstHour } from '@/lib/time';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation } from '@/voice/speech';
@@ -15,9 +19,13 @@ const todayKst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul'
 
 export function Console({ session }: { session: SessionDto }) {
   const { settings } = session;
-  const { messages, send, busy, saving, updateMessage } = useChat({ tts: settings.tts });
+  const { messages, send, busy, updateMessage } = useChat({ tts: settings.tts });
   const [text, setText] = useState('');
-  const [readouts, setReadouts] = useState<Readout[]>([]);
+  const [readouts, setReadouts] = useState<Readout[] | null>(null);
+  const { state, tool } = useFaceState();
+  const greetRef = useRef<HTMLHeadingElement>(null);
+  const readoutsRef = useRef<HTMLDivElement>(null);
+  const runRef = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [listening, setListening] = useState(false);
   const [hint, setHint] = useState('');
@@ -51,7 +59,7 @@ export function Console({ session }: { session: SessionDto }) {
   useEffect(() => {
     if (!settings.wakeWord) return;
     const ok = startWakeWord((cmd) => void send(cmd, true));
-    if (!ok) setHint('이 브라우저는 호출어 듣기를 지원하지 않습니다. 마이크 버튼을 길게 누르세요.');
+    if (!ok) setHint(COPY.chat.noWake);
     return () => stopWakeWord();
   }, [settings.wakeWord, send]);
 
@@ -91,35 +99,82 @@ export function Console({ session }: { session: SessionDto }) {
     void send(t, false);
   };
 
+  // 살아 있는 화면: 인사는 글리프에서 풀려 나오고, 판독값은 커서가 한 칸씩 테두리를 그으며 놓는다
+  useEffect(() => {
+    if (greetRef.current) draft.decode(greetRef.current, greetRef.current.textContent ?? '', 640);
+  }, []);
+  useEffect(() => {
+    if (!readouts || !readoutsRef.current) return;
+    readoutsRef.current.querySelectorAll('.readout').forEach((el) => draft.build(el));
+  }, [readouts]);
+  useEffect(() => {
+    if (state === 'working' && tool && runRef.current) draft.mark('tool', runRef.current, COPY.chat.running(tool));
+    else draft.unmark('tool');
+  }, [state, tool]);
+  useEffect(() => () => draft.unmark('tool'), []);
+
+  const list = readouts ?? [];
+  const okCount = list.filter((r) => r.state === 'ok').length;
+  const headline = COPY.headline({ alerts: session.alerts.length, approvals: session.pendingApprovals, readoutsOk: okCount, readoutsTotal: list.length });
+  const latest = messages.length ? messages[messages.length - 1]!.id : null;
+
   return (
-    <main className="console">
-      <FaceStage back="오늘, 무엇을" front="대신할까요" sub={saving ? '절약 모드 — 규칙 기반 응답 우선' : '랭 — 나를 아는 비서'} />
-      <section className="panel" data-expanded={expanded} aria-label="랭과 대화">
-        <button className="grabber" type="button" aria-label={expanded ? '대화 접기' : '대화 펼치기'} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} />
-        <div className="readouts mono" aria-label="오늘 판독값">
-          {readouts.map((r) => (
-            <a key={r.key} className="readout" data-state={r.state} href={r.href ?? '#'} onClick={r.href?.startsWith('/') ? linkHandler : undefined} target={r.href && !r.href.startsWith('/') ? '_blank' : undefined} rel="noopener noreferrer">
-              <span>{r.label}</span>
-              <b>{r.value}</b>
-            </a>
-          ))}
-          {saving && (
-            <span className="readout">
-              <span>모드</span>
-              <b>절약</b>
+    <main className="console" data-expanded={expanded}>
+      <section className="console-left">
+        <div className="greet">
+          <h1 ref={greetRef} className="g1 rise" style={{ '--i': 0 } as React.CSSProperties}>
+            {COPY.greeting(kstHour())}
+          </h1>
+          <p className="g2 rise" style={{ '--i': 1 } as React.CSSProperties}>
+            {readouts === null ? '\u00a0' : headline}
+          </p>
+        </div>
+        <FaceStage className="console-face" frame={[0, 0.02, 1.08]} />
+        <div className="readouts mono" ref={readoutsRef} aria-label={COPY.chat.readouts}>
+          {state === 'working' && tool && (
+            <span className="readout readout-run" ref={runRef}>
+              <span className="r-label">RUNNING</span>
+              <b className="r-value">{tool}</b>
+              <span className="r-delta">{COPY.stateSr.working}</span>
             </span>
           )}
+          {list.map((r) => (
+            <a
+              key={r.key}
+              className="readout"
+              data-state={r.state}
+              href={r.href ?? '#'}
+              onClick={r.href?.startsWith('/') ? linkHandler : undefined}
+              target={r.href && !r.href.startsWith('/') ? '_blank' : undefined}
+              rel="noopener noreferrer"
+            >
+              <span className="r-label">{r.label}</span>
+              <b className="r-value">{r.value}</b>
+              <span className="r-delta">{COPY.readoutState[r.state]}</span>
+            </a>
+          ))}
         </div>
-        <div className="log" ref={logRef} aria-live="polite">
+      </section>
+      <section className="panel" aria-label={COPY.chat.panel}>
+        <button className="grabber" type="button" aria-label={expanded ? COPY.chat.sheetClose : COPY.chat.sheetOpen} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          <span aria-hidden="true" />
+        </button>
+        <div className="log" ref={logRef} aria-live="polite" aria-label={COPY.chat.log}>
           {messages.length === 0 && (
-            <p className="hint mono">
-              “오늘 뭐 챙겨야 해?” “고정비 왜 늘었어?” “내일 7시에 우산 챙기라고 알려줘” — 글로 쓰거나 마이크를 길게 누르세요.
-            </p>
+            <div className="examples">
+              <p className="mono label">{COPY.chat.examplesTitle}</p>
+              {COPY.chat.examples.map((q) => (
+                <button key={q} className="example" type="button" onClick={() => void send(q, false)}>
+                  {q} <span aria-hidden="true">↵</span>
+                </button>
+              ))}
+            </div>
           )}
           {messages.map((m) => (
             <Message
               key={m.id}
               m={m}
+              latest={m.id === latest}
               onUpdate={(fn) => updateMessage(m.id, fn)}
               onEdit={(t) => {
                 setText(t);
@@ -128,11 +183,16 @@ export function Console({ session }: { session: SessionDto }) {
             />
           ))}
         </div>
+        {hint && (
+          <p className="hint mono" role="status">
+            {hint}
+          </p>
+        )}
         <form className="composer" onSubmit={submit}>
           <button
             className="mic"
             type="button"
-            aria-label="누르고 있는 동안 말하기"
+            aria-label={COPY.chat.mic}
             aria-pressed={listening}
             disabled={!speechSupport.stt() && !speechSupport.record()}
             onPointerDown={(e) => {
@@ -152,20 +212,19 @@ export function Console({ session }: { session: SessionDto }) {
             }}
             onContextMenu={(e) => e.preventDefault()}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
               <rect x="9" y="3" width="6" height="11" />
               <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
             </svg>
           </button>
           <label className="sr-only" htmlFor="ask">
-            랭에게 묻기
+            {COPY.chat.ask}
           </label>
-          <input id="ask" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? '듣고 있어요…' : '랭에게 묻기'} autoComplete="off" enterKeyHint="send" />
-          <a className="mic tasks-shortcut" href="/tasks" onClick={linkHandler} aria-label={`작업함${session.pendingApprovals ? `, 승인 대기 ${session.pendingApprovals}건` : ''}`}>
-            <span className="mono">{session.pendingApprovals > 0 ? session.pendingApprovals : '작업'}</span>
-          </a>
+          <input id="ask" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? COPY.chat.askListening : COPY.chat.ask} autoComplete="off" enterKeyHint="send" />
+          <button className="send mono" type="submit" aria-label={COPY.chat.send} disabled={!text.trim() || busy}>
+            ↵
+          </button>
         </form>
-        {hint && <p className="hint mono" role="status">{hint}</p>}
       </section>
     </main>
   );

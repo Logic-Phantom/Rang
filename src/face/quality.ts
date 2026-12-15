@@ -9,15 +9,20 @@ export interface QualityProfile {
   cell: number;
   /** 디더 점 크기(CSS px) */
   ditherPx: number;
-  /** 장면(레이마칭) 해상도 = CSS 크기 / sceneDiv */
+  /** 장면 해상도 = CSS 크기 / sceneDiv (크롬은 1: 화면 해상도 그대로) */
   sceneDiv: number;
   maxDpr: number;
+  /** 하이라이트 블룸(높음 등급만) */
+  bloom: boolean;
+  /** 멀티샘플 안티앨리어싱 샘플 수 */
+  msaa: number;
 }
 
 export const PROFILES: Record<QualityTier, QualityProfile> = {
-  high: { tier: 'high', fps: 60, cell: 6, ditherPx: 2, sceneDiv: 2, maxDpr: 2 },
-  medium: { tier: 'medium', fps: 30, cell: 8, ditherPx: 2, sceneDiv: 3, maxDpr: 1.5 },
-  low: { tier: 'low', fps: 0, cell: 9, ditherPx: 3, sceneDiv: 3, maxDpr: 1 },
+  high: { tier: 'high', fps: 60, cell: 6, ditherPx: 2, sceneDiv: 1, maxDpr: 2, bloom: true, msaa: 4 },
+  medium: { tier: 'medium', fps: 30, cell: 8, ditherPx: 2, sceneDiv: 1, maxDpr: 1.5, bloom: false, msaa: 0 },
+  // 낮음: 움직이지 않는다(한 장만 그림). WebGL이 없으면 화면이 미리 렌더링한 정지 이미지로 대신한다.
+  low: { tier: 'low', fps: 0, cell: 9, ditherPx: 3, sceneDiv: 1, maxDpr: 1, bloom: false, msaa: 0 },
 };
 
 export interface DeviceHints {

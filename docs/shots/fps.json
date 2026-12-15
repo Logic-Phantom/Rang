@@ -1,7 +1,37 @@
 {
-  "at": "2026-12-15T02:42:35.133Z",
-  "viewport": "375x812",
-  "cpuThrottle": 4,
-  "gl": "SwiftShader(headless)",
-  "reading": "30fps · 렌더 0.5ms · medium"
+  "condition": {
+    "viewport": "375x812",
+    "cpuThrottle": 4,
+    "gl": "SwiftShader(headless)",
+    "tier": "medium",
+    "note": "실기기 측정 아님"
+  },
+  "before": {
+    "at": "2026-12-15T02:42:35.133Z",
+    "engine": "WebGL2 SDF + ASCII",
+    "reading": "30fps · 렌더 0.5ms · medium"
+  },
+  "after": {
+    "at": "2026-12-15T04:42:31.078Z",
+    "engine": "three.js 크롬 + 등고선",
+    "reading": "11fps · 렌더 9.3ms · medium"
+  },
+  "gpu": {
+    "at": "2026-12-15T04:46:27.111Z",
+    "note": "이 개발 PC의 실제 GPU(헤드리스 크롬). 휴대폰 실기기 아님",
+    "runs": [
+      {
+        "viewport": "1280x800@1x",
+        "tier": "high",
+        "gpu": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "reading": "60fps · 렌더 1.9ms · high"
+      },
+      {
+        "viewport": "375x812@2x",
+        "tier": "medium",
+        "gpu": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "reading": "30fps · 렌더 0.4ms · medium"
+      }
+    ]
+  }
 }

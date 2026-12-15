@@ -1,16 +1,16 @@
 # 랭 (Rang)
 
-나를 아는 개인 비서. 코발트 화면 위에서 ASCII·디더로 그려진 크롬 머리가 듣고, 생각하고, 일하고, 말한다.
+나를 아는 개인 비서. 검은 화면 위의 흑백 액체 크롬 두상이 듣고, 생각하고, 일하고, 말한다. 표면의 등고선이 계속 흐르고, 픽셀이 흩어졌다 다시 조립되며, 손으로 잡아 돌릴 수 있다.
 아침 브리핑·고정비·시세·청약·HQ 상태를 묻고, 리마인더를 맡기고, 위험한 일은 승인 카드로 확인받는다. **월 0원(무료 등급만)** 을 목표로 한다.
 
-![1280 생각 중](docs/shots/1280-thinking.png)
+![로그인 1280](docs/shots/layout/after/1280-login.png)
 
-| 대기 | 듣는 중 | 작업 중 | 경보 |
+| 콘솔 | 생각 중 | 잡아 돌리기 | 휴대폰 |
 |---|---|---|---|
-| ![](docs/shots/360-idle.png) | ![](docs/shots/360-listening.png) | ![](docs/shots/360-working.png) | ![](docs/shots/360-alert.png) |
+| ![](docs/shots/layout/after/1280-console.png) | ![](docs/shots/chrome/1280-thinking.png) | ![](docs/shots/chrome/drag-spin.png) | ![](docs/shots/layout/after/360-console.png) |
 
 ## 무엇을 하나
-- **얼굴 콘솔**: WebGL2로 그린 SDF 머리 + ASCII/디더/혼합 셰이더. 상태 6종(대기·듣는 중·생각 중·작업 중·말하는 중·경보), 시선 추적, "랭아" 부르면 돌아보기. 큰 한국어 글자가 머리 뒤·앞으로 겹친다.
+- **얼굴 콘솔**: three.js 크롬 두상(머리 스캔 CC BY 3.0) + 뒤통수·옆머리 등고선 + 픽셀 조립. 상태 6종(대기·듣는 중·생각 중·작업 중·말하는 중·경보), 시선 추적, "랭아" 부르면 돌아보기, 마우스·손가락으로 잡아 돌리기. 글자는 두상 위에 겹치지 않는다.
 - **대화**: 규칙 파서가 먼저 처리(0뉴런) → 일반 상식만 Gemini → 나머지는 Workers AI 함수 호출(최대 4스텝). 답변의 숫자·링크는 근거가 있어야 나간다.
 - **도구 16개**: 오늘 브리핑, 날씨, 고정비, 시세(SOX·보유 종목), 청약, HQ 상태, 리마인더, 기억 제안·회상, 워크플로 재실행(승인), 일정(스텁), 핸드오프, 통화 대본, 조사, 도움말.
 - **승인 정책 A0~A4**: 읽기는 바로, 재실행·외부 쓰기는 카드로 승인, 결제·비밀번호·인증번호·남에게 메시지는 항상 거절.
@@ -28,7 +28,9 @@ npm run dev:demo
 
 ## 구조
 ```
-src/face      얼굴 엔진(WebGL2 2패스), 상태·품질·글리프 아틀라스
+src/face      얼굴 엔진(three.js 크롬 재질·스튜디오·합성 패스), 상태·품질·글리프 아틀라스
+src/live      드래프트 레이어(커서 에이전트가 화면을 긋는다)
+src/copy.ts   화면 문구 전부
 src/app       화면: 콘솔 · 작업함 · 기억 · 설정 · 로그인
 src/chat      SSE 스트림 → 메시지·얼굴 상태, 승인·기억 카드
 src/voice     웨이크워드 · STT · TTS
@@ -41,18 +43,19 @@ docs          ARCHITECTURE · DECISIONS · PRIVACY · SETUP · DESIGN_CHECK · s
 자세한 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), 프롬프트와 달라진 결정은 [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## 스택
-Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) · D1 · Durable Objects · Workers AI · Gemini(일반 질문만) · vitest. AutoMateHQ와 같은 뼈대.
+Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Workers(Hono 4, zod 4) · D1 · Durable Objects · Workers AI · Gemini(일반 질문만) · vitest. AutoMateHQ와 같은 뼈대.
 
-## 검증 결과 (2026-12-15, 로컬)
+## 검증 결과 (2026-12-15, 로컬, 디자인 개편 후)
 | 항목 | 결과 |
 |---|---|
-| `npm test` (vitest) | 6개 파일, **102/102 통과** (MorningBrief Python 암호문 교차 복호화 포함) |
+| `npm test` (vitest) | 7개 파일, **112/112 통과** (디자인 규칙 10개: 대비·유채색·글자 크기·반경·이모지 포함) |
 | `tsc -b` · `eslint .` | 오류 0 |
-| `vite build` | 초기 JS 81.6KB gzip · 얼굴 청크 8.1KB gzip · CSS 2.8KB gzip |
-| `wrangler deploy --dry-run` | 번들 성공(배포 안 함) |
-| 데모 실행(브라우저) | 로그인, 브리핑 수치 표시, "칩플리 다시 돌려줘" → A2 승인 카드, "내일 7시에 우산 챙기라고 알려줘" → 12월 16일(수) 오전 7시 예약, 경보 상태, 375px 모바일 확인 |
-| 웨이크워드 오탐 | 규칙 기준 0/20, 정탐 8/8 |
-| fps | 헤드리스 SwiftShader + CPU 4배 감속에서 30fps(medium). **실기기 측정 아님** |
+| `vite build` | 첫 화면 JS 87.2KB gzip(예산 120) · 3D 청크 164.2KB gzip(예산 200) · CSS 5.4KB gzip · 머리 모델 405KB |
+| `npm run check:layout` | 로그인·콘솔 × 360·768·1280: 얼굴-UI 겹침 0, 탭 순서 정상, 가로 넘침 없음 |
+| fps | 실제 GPU(Intel Iris Xe 통합 그래픽): 높음 60fps·렌더 1.9ms, 중간 30fps(상한). SwiftShader+CPU 4배 감속은 9~11fps. **휴대폰 실기기 측정 아님** |
+| 화면 확인(브라우저) | 콘솔·작업함·기억·설정·로그인, 휴대폰 메뉴·대화 시트·예시 질문 전송, 화면 전환, 잡아 돌리기 |
+
+디자인 개편 기록: [docs/REDESIGN.md](docs/REDESIGN.md) · 점검표 [docs/DESIGN_CHECK.md](docs/DESIGN_CHECK.md) · 스크린샷 `docs/shots/layout/{before,after}`, `docs/shots/chrome`
 
 ## 배포 상태
 - 주소: https://rang.dlacoaud96.workers.dev (2026-12-15 배포, D1 `rang` 생성·마이그레이션 완료)
@@ -84,14 +87,16 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 뉴런 계산은 공개 단가로 근사한 값이라 실제와 다를 수 있다. 대부분의 질문은 규칙 파서가 받아서 뉴런을 쓰지 않는다.
 
 ## 디자인 금지 목록
-보라색 · 그라데이션 · 블러 유리 카드 · 반복되는 둥근 흰 카드 · 원형 게이지 · 장식 이모지 · 영어 UI · AI 반짝이 아이콘 · 지어낸 숫자 · 의미 없는 파티클 → **모두 없음**. 근거는 [docs/DESIGN_CHECK.md](docs/DESIGN_CHECK.md).
+유채색 · UI 그라디언트 · 블러 유리 · 둥근 카드 · 원형 게이지 · 이모지 · 네온 글로우 · 회전 스피너 · 두상 위 글자 · 회색 글자 비활성 버튼 · 근거 없는 숫자 · 의미 없는 파티클 · AI 반짝이 아이콘 → **모두 없음**. 근거는 [docs/DESIGN_CHECK.md](docs/DESIGN_CHECK.md). 영문은 상태·모노 라벨에만 쓴다(이유도 같은 문서).
 
 ## 남은 위험 · 확인 안 한 것
 - Workers AI 모델은 호출 확인됨. 도구 16개를 붙인 상태의 한국어 정확도는 아직 벤치마크 전
-- 실기기 fps, iOS 웹 푸시, 카카오 인앱 브라우저 동작
+- 휴대폰 실기기 fps, iOS 웹 푸시, 카카오 인앱 브라우저 동작, 휴대폰 키보드가 올라왔을 때 로그인 화면
 - Google Calendar 연동은 스텁(A3 승인 카드까지만)
 - 기억 200개 초과 시 임베딩 검색 미구현
 - 이 저장소는 **공개**다. 개인 데이터를 커밋하지 않도록 주의([docs/PRIVACY.md](docs/PRIVACY.md))
 
 ## 라이선스
-폰트: Pretendard (SIL OFL 1.1, `public/fonts/LICENSE-Pretendard.txt`).
+- 폰트: Pretendard (SIL OFL 1.1, `public/fonts/LICENSE-Pretendard.txt`), JetBrains Mono (SIL OFL 1.1, `public/fonts/JetBrainsMono-OFL.txt`).
+- 머리 스캔: Lee Perry-Smith, "Infinite, 3D Head Scan" (CC BY 3.0, `public/models/LICENSE.md`). 앱 설정 → 만든 사람들에도 표기.
+- three.js (MIT).
