@@ -46,7 +46,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 ## 검증 결과 (2026-12-15, 로컬)
 | 항목 | 결과 |
 |---|---|
-| `npm test` (vitest) | 5개 파일, **100/100 통과** |
+| `npm test` (vitest) | 6개 파일, **102/102 통과** (MorningBrief Python 암호문 교차 복호화 포함) |
 | `tsc -b` · `eslint .` | 오류 0 |
 | `vite build` | 초기 JS 81.6KB gzip · 얼굴 청크 8.1KB gzip · CSS 2.8KB gzip |
 | `wrangler deploy --dry-run` | 번들 성공(배포 안 함) |
@@ -56,7 +56,8 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 
 ## 배포 상태
 - 주소: https://rang.dlacoaud96.workers.dev (2026-12-15 배포, D1 `rang` 생성·마이그레이션 완료)
-- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY` → `/api/health`가 `ready:true`
+- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값) → `/api/health`가 `ready:true`
+- HQ Service Binding 연결됨(`env.HQ` → automatehq)
 - Workers AI 기본·대체·후보 모델 3개 모두 이 계정에서 호출되고 한국어 질문에 맞는 도구를 고르는 것 확인([D-04](docs/DECISIONS.md))
 
 ## 사용자가 직접 할 일
@@ -64,9 +65,11 @@ Vite 8 · React 19 · TypeScript 6(strict) · Cloudflare Workers(Hono 4, zod 4) 
 - [x] D1 생성 · `database_id` 반영 · 배포
 - [x] `RANG_ENCRYPTION_KEY`
 - [x] **관리자 비밀번호**: `npm run secret:password:put` (비밀번호를 두 번 입력하면 해시로 바꿔 바로 `ADMIN_PASSWORD_HASH`에 등록, 화면·파일에 남지 않음)
-- [ ] 선택 비밀: `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`(+ vars `VAPID_PUBLIC_KEY`), `RANG_READ_TOKEN`, `RANG_SHARE_KEY`, `RANG_LINK_SECRET`, `RANG_DISPATCH_TOKEN`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`
-- [ ] MorningBrief에 랭 내보내기 추가: [integrations/morningbrief](integrations/morningbrief/README.md)
-- [ ] AutoMateHQ에 스냅샷 라우트 추가 + Service Binding: [integrations/automatehq](integrations/automatehq/README.md)
+- [x] 연동 열쇠: `RANG_SHARE_KEY`, `RANG_LINK_SECRET`
+- [ ] **`RANG_READ_TOKEN`**: GitHub fine-grained 토큰(저장소 MorningBrief 하나, Contents 읽기 전용)을 만들어 `node node_modules/wrangler/bin/wrangler.js secret put RANG_READ_TOKEN`
+- [ ] 선택 비밀: `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`(+ vars `VAPID_PUBLIC_KEY`), `RANG_DISPATCH_TOKEN`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`
+- [ ] MorningBrief PR 병합: https://github.com/Logic-Phantom/MorningBrief/pull/1 (랭 내보내기, 명세 [integrations/morningbrief](integrations/morningbrief/README.md))
+- [ ] AutoMateHQ PR 병합 + HQ 배포: https://github.com/Logic-Phantom/AutoMateHQ/pull/3 (읽기 스냅샷, 명세 [integrations/automatehq](integrations/automatehq/README.md))
 - [ ] 카카오 개발자 콘솔에 **새 앱** 만들기(기존 앱 변경 금지)
 
 ## 무료 한도 (추정)

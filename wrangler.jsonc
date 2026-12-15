@@ -22,8 +22,8 @@
     "bindings": [{ "name": "AGENDA", "class_name": "Agenda" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Agenda"] }],
-  // HQ 읽기 전용 스냅샷. HQ 에 /api/v1/rang/snapshot 이 병합된 뒤 주석을 푼다(체크포인트 4).
-  // "services": [{ "binding": "HQ", "service": "automatehq" }],
+  // HQ 읽기 전용 스냅샷(AutoMateHQ /api/v1/rang/snapshot, RANG_LINK_SECRET). HQ 쪽 PR 병합·배포 전에는 404 → "HQ 스냅샷을 읽지 못했어요"
+  "services": [{ "binding": "HQ", "service": "automatehq" }],
   "vars": {
     "APP_MODE": "live",
     "PUBLIC_BASE_URL": "https://rang.dlacoaud96.workers.dev",
