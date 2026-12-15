@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { SettingsDto } from '@shared/types';
+import { COPY } from '@/copy';
 import { face } from '@/face/controller';
 import { api } from '@/lib/api';
 import { navigate } from '@/lib/router';
 import { pushState, subscribePush, unsubscribePush } from '@/pwa/push';
+import { PageHead } from './PageHead';
 import { patchSettings, refreshSession, type SessionDto } from './session';
 
 interface Holding {
@@ -19,7 +21,8 @@ export function SettingsPage({ session }: { session: SessionDto }) {
   const [msg, setMsg] = useState('');
   const [holdings, setHoldings] = useState<Holding[] | null>(null);
   const [h, setH] = useState({ code: '', name: '', qty: '', avg: '' });
-  const [push, setPush] = useState<string>('확인 중');
+  const [push, setPush] = useState<string>(COPY.settings.checking);
+  const [confirmAll, setConfirmAll] = useState(false);
 
   useEffect(() => {
     api<Holding[]>('/api/holdings')
@@ -34,158 +37,193 @@ export function SettingsPage({ session }: { session: SessionDto }) {
     if (patch.glyphSet) face.glyphs(patch.glyphSet);
     try {
       await api('/api/settings', { method: 'PUT', body: patch });
-      setMsg('저장했습니다');
+      setMsg(COPY.settings.saved);
     } catch (e) {
       setMsg((e as Error).message);
     }
   };
 
+  const holdingReady = !!(h.code && h.name && h.qty && h.avg);
   const addHolding = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!holdingReady) return;
     const created = await api<Holding>('/api/holdings', { method: 'POST', body: { code: h.code, name: h.name, qty: Number(h.qty), avg: Number(h.avg) } });
     setHoldings((xs) => [...(xs ?? []), created]);
     setH({ code: '', name: '', qty: '', avg: '' });
   };
 
+  const logout = async (all: boolean) => {
+    await api(all ? '/api/auth/logout-all' : '/api/auth/logout', { method: 'POST' });
+    await refreshSession();
+    navigate('/login', true);
+  };
+  const T = COPY.settings;
+
   return (
     <main className="page">
       <div className="page-inner">
-        <h1>설정</h1>
-        {msg && (
-          <p className="mono" role="status">
-            {msg}
-          </p>
-        )}
-        <section className="rows" aria-label="말투">
-          <div className="row">
-            <div className="mono">호칭</div>
-            <div className="field">
-              <label className="sr-only" htmlFor="hon">
-                랭이 나를 부르는 호칭
-              </label>
-              <input id="hon" defaultValue={s.honorific} placeholder="비워 두면 호칭 없이" maxLength={20} onBlur={(e) => void save({ honorific: e.target.value })} />
-            </div>
-            <span />
-          </div>
-          <div className="row">
-            <div className="mono">말투</div>
-            <div>
-              {(['formal', 'casual'] as const).map((v) => (
-                <label key={v} className="check">
-                  <input type="radio" name="speech" checked={s.speech === v} onChange={() => void save({ speech: v })} />
-                  {v === 'formal' ? '존댓말' : '반말'}
-                </label>
-              ))}
-            </div>
-            <span />
-          </div>
-          <div className="row">
-            <div className="mono">음성</div>
-            <div>
-              <label className="check">
-                <input type="checkbox" checked={s.wakeWord} onChange={(e) => void save({ wakeWord: e.target.checked })} />
-                호출어 “랭” 듣기 — 앱이 열려 있을 때만. 마이크를 계속 쓰므로 배터리를 더 씁니다.
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={s.tts} onChange={(e) => void save({ tts: e.target.checked })} />
-                음성으로 물으면 소리 내어 답하기
-              </label>
-            </div>
-            <span />
-          </div>
-          <div className="row">
-            <div className="mono">얼굴</div>
-            <div>
-              {(['mixed', 'ascii', 'dither'] as const).map((v) => (
-                <label key={v} className="check">
-                  <input type="radio" name="mode" checked={s.renderMode === v} onChange={() => void save({ renderMode: v })} />
-                  {v === 'mixed' ? '혼합(가장자리 글자)' : v === 'ascii' ? '글자' : '디더'}
-                </label>
-              ))}
-              {(['latin', 'hangul'] as const).map((v) => (
-                <label key={v} className="check">
-                  <input type="radio" name="glyph" checked={s.glyphSet === v} onChange={() => void save({ glyphSet: v })} />
-                  {v === 'latin' ? '라틴 기호' : '한글 자모'}
-                </label>
-              ))}
-            </div>
-            <span />
-          </div>
-          <div className="row">
-            <div className="mono">알림</div>
-            <div>
-              <p className="mono">웹 푸시: {push}</p>
-              <p className="mono">아이폰은 사파리에서 “홈 화면에 추가”한 앱에서만 알림을 받을 수 있습니다.</p>
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button className="btn" type="button" onClick={async () => setPush(await subscribePush())}>
-                켜기
-              </button>
-              <button className="btn" type="button" onClick={async () => setPush(await unsubscribePush())}>
-                끄기
-              </button>
-            </div>
-          </div>
-        </section>
+        <PageHead title={T.title} />
+        <p className="mono note status-line" role="status">
+          {msg}
+        </p>
 
-        <h2 style={{ fontWeight: 900, fontSize: 32, letterSpacing: '-0.03em', margin: '40px 0 8px' }}>보유 종목</h2>
-        <p className="mono">암호화(AES-256-GCM)해 저장합니다. AI 공급자에게는 수량·평단 원값 대신 자리표시자만 보냅니다.</p>
-        <form className="composer" onSubmit={addHolding} style={{ flexWrap: 'wrap' }}>
-          <input aria-label="종목코드" placeholder="종목코드(000660)" value={h.code} onChange={(e) => setH({ ...h, code: e.target.value })} required pattern="[0-9A-Za-z.]{1,12}" />
-          <input aria-label="종목명" placeholder="종목명" value={h.name} onChange={(e) => setH({ ...h, name: e.target.value })} required />
-          <input aria-label="수량" placeholder="수량" inputMode="decimal" value={h.qty} onChange={(e) => setH({ ...h, qty: e.target.value })} required />
-          <input aria-label="평균 단가" placeholder="평단(원)" inputMode="decimal" value={h.avg} onChange={(e) => setH({ ...h, avg: e.target.value })} required />
-          <button className="btn btn-solid" type="submit">
-            추가
-          </button>
-        </form>
-        <div className="rows" style={{ marginTop: 12 }}>
-          {holdings?.map((x) => (
-            <div key={x.id} className="row">
-              <div className="mono">{x.code}</div>
-              <div className="title">
-                {x.name} <span className="mono">{x.qty.toLocaleString('ko-KR')}주 · 평단 {x.avg.toLocaleString('ko-KR')}원</span>
+        <Section title={T.sections.voice}>
+          <div className="field">
+            <label className="mono label" htmlFor="hon">
+              {T.honorific}
+            </label>
+            <input id="hon" defaultValue={s.honorific} placeholder={T.honorificHint} maxLength={20} onBlur={(e) => void save({ honorific: e.target.value })} />
+          </div>
+          <Segmented name="speech" value={s.speech} options={[['formal', T.formal], ['casual', T.casual]]} onChange={(v) => void save({ speech: v })} />
+        </Section>
+
+        <Section title={T.sections.sound}>
+          <label className="check">
+            <input type="checkbox" checked={s.wakeWord} onChange={(e) => void save({ wakeWord: e.target.checked })} />
+            <span className="box" aria-hidden="true" />
+            <span>
+              {T.wake}
+              <small>{T.wakeHint}</small>
+            </span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={s.tts} onChange={(e) => void save({ tts: e.target.checked })} />
+            <span className="box" aria-hidden="true" />
+            {T.tts}
+          </label>
+        </Section>
+
+        <Section title={T.sections.face}>
+          <p className="mono label">{T.thinkingStyle}</p>
+          <Segmented name="mode" value={s.renderMode} options={[['mixed', T.modes.mixed], ['ascii', T.modes.ascii], ['dither', T.modes.dither]]} onChange={(v) => void save({ renderMode: v })} />
+          <Segmented name="glyph" value={s.glyphSet} options={[['latin', T.glyphs.latin], ['hangul', T.glyphs.hangul]]} onChange={(v) => void save({ glyphSet: v })} />
+        </Section>
+
+        <Section title={T.sections.push}>
+          <p className="mono">{T.pushState(push)}</p>
+          <p className="note">{T.pushIos}</p>
+          <div className="actions">
+            <button className="btn" type="button" onClick={async () => setPush(await subscribePush())}>
+              {T.pushOn}
+            </button>
+            <button className="btn" type="button" onClick={async () => setPush(await unsubscribePush())}>
+              {T.pushOff}
+            </button>
+          </div>
+        </Section>
+
+        <Section title={T.sections.holdings}>
+          <p className="note">{T.holdingsLead}</p>
+          <form className="holding-form" onSubmit={addHolding} noValidate>
+            {(['code', 'name', 'qty', 'avg'] as const).map((k) => (
+              <div key={k} className="field">
+                <label className="mono label" htmlFor={`h-${k}`}>
+                  {T.holdingFields[k]}
+                </label>
+                <input
+                  id={`h-${k}`}
+                  value={h[k]}
+                  onChange={(e) => setH({ ...h, [k]: e.target.value })}
+                  inputMode={k === 'qty' || k === 'avg' ? 'decimal' : undefined}
+                  pattern={k === 'code' ? '[0-9A-Za-z.]{1,12}' : undefined}
+                />
               </div>
-              <button
-                className="btn"
-                type="button"
-                onClick={async () => {
-                  await api(`/api/holdings/${x.id}`, { method: 'DELETE' });
-                  setHoldings((xs) => xs?.filter((y) => y.id !== x.id) ?? null);
-                }}
-              >
-                삭제
+            ))}
+            <div className="field-action">
+              <button className="btn btn-primary" type="submit" disabled={!holdingReady}>
+                {T.holdingAdd}
               </button>
+              <p className="reason mono">{holdingReady ? '' : T.holdingNeed}</p>
             </div>
-          ))}
-        </div>
+          </form>
+          <ul className="lines">
+            {holdings?.map((x) => (
+              <li key={x.id} className="line line-flat">
+                <div className="line-main">
+                  <span>{x.name}</span>
+                  <span className="line-meta mono">
+                    {x.code} · {T.holdingLine(x.qty.toLocaleString('ko-KR'), x.avg.toLocaleString('ko-KR'))}
+                  </span>
+                </div>
+                <div className="line-actions">
+                  <button
+                    className="btn btn-sm"
+                    type="button"
+                    onClick={async () => {
+                      await api(`/api/holdings/${x.id}`, { method: 'DELETE' });
+                      setHoldings((xs) => xs?.filter((y) => y.id !== x.id) ?? null);
+                    }}
+                  >
+                    {T.remove}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Section>
 
-        <div style={{ display: 'flex', gap: 8, marginTop: 40 }}>
-          <button
-            className="btn"
-            type="button"
-            onClick={async () => {
-              await api('/api/auth/logout', { method: 'POST' });
-              await refreshSession();
-              navigate('/login', true);
-            }}
-          >
-            로그아웃
-          </button>
-          <button
-            className="btn"
-            type="button"
-            onClick={async () => {
-              if (!confirm('모든 기기에서 로그아웃할까요?')) return;
-              await api('/api/auth/logout-all', { method: 'POST' });
-              await refreshSession();
-              navigate('/login', true);
-            }}
-          >
-            모든 기기 로그아웃
-          </button>
-        </div>
+        <Section title={T.sections.account}>
+          <div className="actions">
+            <button className="btn" type="button" onClick={() => void logout(false)}>
+              {T.logout}
+            </button>
+            {confirmAll ? (
+              <>
+                <span className="mono note">{T.logoutAllConfirm}</span>
+                <button className="btn btn-primary" type="button" onClick={() => void logout(true)}>
+                  {T.logoutAll}
+                </button>
+                <button className="btn" type="button" onClick={() => setConfirmAll(false)}>
+                  {COPY.memory.confirmNo}
+                </button>
+              </>
+            ) : (
+              <button className="btn" type="button" onClick={() => setConfirmAll(true)}>
+                {T.logoutAll}
+              </button>
+            )}
+          </div>
+        </Section>
+
+        <Section title={T.sections.credits}>
+          <dl className="credits">
+            {T.credits.map((c) => (
+              <div key={c.what}>
+                <dt className="mono label">{c.what}</dt>
+                <dd>
+                  {c.who} ·{' '}
+                  <a href={c.href} target="_blank" rel="noopener noreferrer">
+                    {c.license} ↗
+                  </a>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Section>
       </div>
     </main>
+  );
+}
+
+/** 섹션: 왼쪽 3열 제목, 오른쪽 9열 컨트롤 */
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="set-section" aria-label={title}>
+      <h2 className="set-title">{title}</h2>
+      <div className="set-body">{children}</div>
+    </section>
+  );
+}
+
+function Segmented<V extends string>({ name, value, options, onChange }: { name: string; value: V; options: [V, string][]; onChange: (v: V) => void }) {
+  return (
+    <div className="segmented" role="radiogroup">
+      {options.map(([v, label]) => (
+        <label key={v}>
+          <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />
+          <span>{label}</span>
+        </label>
+      ))}
+    </div>
   );
 }

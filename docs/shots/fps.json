@@ -12,8 +12,8 @@
     "reading": "30fps · 렌더 0.5ms · medium"
   },
   "after": {
-    "at": "2026-12-15T04:18:34.663Z",
+    "at": "2026-12-15T04:42:31.078Z",
     "engine": "three.js 크롬 + 등고선",
-    "reading": "9fps · 렌더 1.5ms · medium"
+    "reading": "11fps · 렌더 9.3ms · medium"
   }
 }

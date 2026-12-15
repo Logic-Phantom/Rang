@@ -1,0 +1,170 @@
+{
+  "at": "2026-12-15T04:43:45.397Z",
+  "results": [
+    {
+      "screen": "login",
+      "width": 360,
+      "ok": true,
+      "face": {
+        "left": 97.31824101305641,
+        "top": 208.45436774216995,
+        "right": 186.00491140306522,
+        "bottom": 321.9994127252125
+      },
+      "overlaps": [],
+      "overflowX": false,
+      "tabOrder": [
+        "checkbox",
+        "submit",
+        "pw",
+        "checkbox",
+        "submit",
+        "pw",
+        "checkbox",
+        "submit",
+        "pw"
+      ],
+      "tabOk": true,
+      "hiddenFocus": []
+    },
+    {
+      "screen": "console",
+      "width": 360,
+      "ok": true,
+      "face": {
+        "left": 94.71577142313225,
+        "top": 262.8151188712313,
+        "right": 186.69811586937058,
+        "bottom": 379.1331019815629
+      },
+      "overlaps": [],
+      "overflowX": false,
+      "tabOrder": [
+        "랭 콘솔로",
+        "메뉴 열기",
+        "날씨8°/9° 우산오늘",
+        "고정비43.8만원오늘",
+        "SOX▼3.96%오늘",
+        "청약접수중 0 · 예정",
+        "HQ장애 1오늘",
+        "대화 펼치기",
+        "오늘 뭐 챙겨야 해? ",
+        "고정비 왜 늘었어? ↵",
+        "내일 7시에 우산 챙기",
+        "누르고 있는 동안 말하기"
+      ],
+      "tabOk": true,
+      "hiddenFocus": []
+    },
+    {
+      "screen": "login",
+      "width": 768,
+      "ok": true,
+      "face": {
+        "left": 268.8195293038461,
+        "top": 259.7910410261552,
+        "right": 393.69902748550913,
+        "bottom": 419.40736490785474
+      },
+      "overlaps": [],
+      "overflowX": false,
+      "tabOrder": [
+        "checkbox",
+        "submit",
+        "pw",
+        "checkbox",
+        "submit",
+        "pw",
+        "checkbox",
+        "submit",
+        "pw"
+      ],
+      "tabOk": true,
+      "hiddenFocus": []
+    },
+    {
+      "screen": "console",
+      "width": 768,
+      "ok": true,
+      "face": {
+        "left": 226.41906509844904,
+        "top": 366.4339006798514,
+        "right": 396.511277509028,
+        "bottom": 581.5989461883676
+      },
+      "overlaps": [],
+      "overflowX": false,
+      "tabOrder": [
+        "랭 콘솔로",
+        "메뉴 열기",
+        "날씨8°/9° 우산오늘",
+        "고정비43.8만원오늘",
+        "SOX▼3.96%오늘",
+        "청약접수중 0 · 예정",
+        "HQ장애 1오늘",
+        "대화 펼치기",
+        "오늘 뭐 챙겨야 해? ",
+        "고정비 왜 늘었어? ↵",
+        "내일 7시에 우산 챙기",
+        "누르고 있는 동안 말하기"
+      ],
+      "tabOk": true,
+      "hiddenFocus": []
+    },
+    {
+      "screen": "login",
+      "width": 1280,
+      "ok": true,
+      "face": {
+        "left": 442.255076691327,
+        "top": 371.57376797616337,
+        "right": 654.3517620845439,
+        "bottom": 642.5072369040635
+      },
+      "overlaps": [],
+      "overflowX": false,
+      "tabOrder": [
+        "checkbox",
+        "submit",
+        "pw",
+        "checkbox",
+        "submit",
+        "pw",
+        "checkbox",
+        "submit",
+        "pw"
+      ],
+      "tabOk": true,
+      "hiddenFocus": []
+    },
+    {
+      "screen": "console",
+      "width": 1280,
+      "ok": true,
+      "face": {
+        "left": 247.7462448501701,
+        "top": 412.5760860925333,
+        "right": 399.0354648473128,
+        "bottom": 603.9046130951144
+      },
+      "overlaps": [],
+      "overflowX": false,
+      "tabOrder": [
+        "랭 콘솔로",
+        "콘솔",
+        "작업함(1)",
+        "기억",
+        "설정",
+        "날씨8°/9° 우산오늘",
+        "고정비43.8만원오늘",
+        "SOX▼3.96%오늘",
+        "청약접수중 0 · 예정",
+        "HQ장애 1오늘",
+        "오늘 뭐 챙겨야 해? ",
+        "고정비 왜 늘었어? ↵"
+      ],
+      "tabOk": true,
+      "hiddenFocus": []
+    }
+  ]
+}

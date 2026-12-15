@@ -132,6 +132,15 @@ export class FaceEngine {
   private sweepStart = -1;
   private nextSweep = performance.now() + 6000;
   private introStart = -1;
+  /** 잡아 돌리기: 끌어서 더한 회전(라디안)과 관성, 마지막으로 끈 시각 */
+  private dragYaw = 0;
+  private dragPitch = 0;
+  private dragVelYaw = 0;
+  private dragVelPitch = 0;
+  private dragging = false;
+  private lastDragAt = -1e9;
+  /** 픽셀 조립량: 상태 변화·회전 속도에서 생기고 천천히 줄어든다 */
+  private buildPulse = 0;
   private cssW = 1;
   private cssH = 1;
 
@@ -199,6 +208,8 @@ export class FaceEngine {
       uExposure: { value: 1 },
       uDitherPx: { value: 2 },
       uMode: { value: 0 },
+      uBuild: { value: 0 },
+      uIdleBuild: { value: 0 },
     });
     this.compMat = this.quad.material as ShaderMaterial;
     this.post.add(this.quad);
@@ -223,7 +234,10 @@ export class FaceEngine {
   // ---------------- 공개 API ----------------
   setState(state: FaceState) {
     if (state === 'alert' && this.state !== 'alert' && this.animated) this.invertUntil = performance.now() + 200;
-    if (state !== this.state && this.animated) this.sweepStart = performance.now();
+    if (state !== this.state && this.animated) {
+      this.sweepStart = performance.now();
+      this.buildPulse = Math.max(this.buildPulse, 0.35);
+    }
     this.state = state;
     this.kick();
   }
@@ -238,6 +252,31 @@ export class FaceEngine {
   setGaze(x: number, y: number) {
     this.gaze.x = Math.max(-1, Math.min(1, x));
     this.gaze.y = Math.max(-1, Math.min(1, y));
+  }
+  /** 잡아 돌리기 시작(포인터 누름) */
+  grab() {
+    this.dragging = true;
+    this.dragVelYaw = 0;
+    this.dragVelPitch = 0;
+    this.kick();
+  }
+  /** 끄는 중: 화면 px 이동량. 가로는 한 바퀴 이상도 돈다, 세로는 ±30°까지 */
+  drag(dxPx: number, dyPx: number) {
+    if (!this.dragging) return;
+    const k = 0.0085;
+    this.dragYaw += dxPx * k;
+    this.dragPitch = Math.max(-0.52, Math.min(0.52, this.dragPitch + dyPx * k * 0.6));
+    this.dragVelYaw = dxPx * k * 60;
+    this.dragVelPitch = dyPx * k * 36;
+    this.lastDragAt = performance.now();
+  }
+  /** 놓기: 관성으로 조금 더 돌다가 2초쯤 뒤 원래 3/4 측면으로 돌아온다 */
+  release() {
+    this.dragging = false;
+    this.lastDragAt = performance.now();
+  }
+  isDragging() {
+    return this.dragging;
   }
   /** 호출어를 들은 순간: 고개를 정면으로 돌린다(스프링, 약간 넘쳤다 돌아옴) */
   wake() {
@@ -283,6 +322,9 @@ export class FaceEngine {
   /** 얼굴(눈~턱) 경계 상자를 캔버스 기준 CSS 픽셀로 돌려준다. 모델이 아직 없으면 null */
   getFaceRect(): FaceRect | null {
     if (!this.head || this.faceSamples.length === 0) return null;
+    // 아직 한 장도 그리지 않았으면(백그라운드 탭·첫 프레임 전) 카메라가 원점에 있어 값이 터진다: 배치를 먼저 맞춘다
+    if (!this.placed) this.place(0);
+    this.camera.updateMatrixWorld();
     this.pivot.updateMatrixWorld(true);
     const v = new Vector3();
     let left = Infinity,
@@ -438,6 +480,24 @@ export class FaceEngine {
     this.pitchVel += ((targetPitch - this.pitch) * k - this.pitchVel * c) * dt;
     this.yaw += this.yawVel * dt;
     this.pitch += this.pitchVel * dt;
+    // 잡아 돌리기: 끄는 동안은 손을 따라가고, 놓으면 관성 → 1.6초 머문 뒤 스프링으로 가장 가까운 정면 바퀴로 돌아온다
+    if (!this.dragging) {
+      const damp = Math.exp(-dt * 3.2);
+      this.dragVelYaw *= damp;
+      this.dragVelPitch *= damp;
+      this.dragYaw += this.dragVelYaw * dt;
+      this.dragPitch = Math.max(-0.52, Math.min(0.52, this.dragPitch + this.dragVelPitch * dt));
+      if (now - this.lastDragAt > 1600) {
+        const home = Math.round(this.dragYaw / (Math.PI * 2)) * Math.PI * 2;
+        const s = 1 - Math.exp(-dt * 2.4);
+        this.dragYaw += (home - this.dragYaw) * s;
+        this.dragPitch += (0 - this.dragPitch) * s;
+        if (Math.abs(home - this.dragYaw) < 1e-3) this.dragYaw = this.dragYaw - home; // 바퀴 수 정리
+      }
+    }
+    // 회전 속도만큼 픽셀이 흩어졌다 다시 조립된다
+    const spin = Math.min(1, Math.abs(this.dragVelYaw) * 0.18 + Math.abs(this.dragVelPitch) * 0.2);
+    this.buildPulse = Math.max(this.buildPulse * Math.exp(-dt * 1.6), spin * 0.55);
     if (this.introStart >= 0) {
       const u = Math.min(1, (now - this.introStart) / 1800); // 펜으로 등고선 그리기 → 반사가 차오름(1.8초 이하)
       this.reveal = u;
@@ -445,7 +505,9 @@ export class FaceEngine {
     }
   }
 
+  private placed = false;
   private place(t: number) {
+    this.placed = true;
     const [fx, fy, fs] = this.frame;
     const aspect = this.cssW / this.cssH;
     this.camera.aspect = aspect;
@@ -460,7 +522,7 @@ export class FaceEngine {
     const pxToWorld = visH / Math.max(1, this.cssH);
     const breathe = this.animated ? Math.sin(t * ((2 * Math.PI) / 5.2)) * 1.5 * pxToWorld : 0;
     this.pivot.position.set(fx * visH, -fy * visH + breathe, 0);
-    this.pivot.rotation.set(this.pitch, BASE_YAW + this.yaw, 0, 'YXZ');
+    this.pivot.rotation.set(this.pitch + this.dragPitch, BASE_YAW + this.yaw + this.dragYaw, 0, 'YXZ');
   }
 
   private draw(now: number) {
@@ -543,6 +605,10 @@ export class FaceEngine {
     u.uInvert!.value = now < this.invertUntil ? 1 : 0;
     u.uExposure!.value = p.exposure;
     u.uMode!.value = MODE_INDEX[this.mode];
+    // 첫 진입: 큰 픽셀 블록에서 고운 픽셀로 조립(앞 65%) → 크롬. 이후 상태 변화·회전·대기 조각
+    const introBuild = this.reveal < 1 ? Math.max(0, 1 - this.reveal / 0.65) : 0;
+    u.uBuild!.value = this.animated ? Math.min(1, introBuild + this.buildPulse) : 0;
+    u.uIdleBuild!.value = this.animated && this.reveal >= 1 ? (this.state === 'alert' ? 0 : 0.42) : 0;
     r.setRenderTarget(null);
     r.setClearColor(0x000000, 0);
     r.clear();

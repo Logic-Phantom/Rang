@@ -1,5 +1,6 @@
 // 아주 작은 라우터: 화면 5개뿐이라 라이브러리 없이 History API만 쓴다(첫 화면 JS 예산 120KB).
 import { useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 
 export const ROUTES = ['/', '/tasks', '/memory', '/settings', '/login'] as const;
 export type Route = (typeof ROUTES)[number];
@@ -8,11 +9,19 @@ const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 window.addEventListener('popstate', notify);
 
+type VTDocument = Document & { startViewTransition?: (cb: () => void) => unknown };
+
+/** 화면 이동. View Transitions API가 있으면 두상(view-transition-name: rang-face)이 큰 무대와 작은 아이콘 사이를 이어서 움직인다 */
 export function navigate(to: string, replace = false) {
   if (to === location.pathname + location.search) return;
-  if (replace) history.replaceState(null, '', to);
-  else history.pushState(null, '', to);
-  notify();
+  const go = () => {
+    if (replace) history.replaceState(null, '', to);
+    else history.pushState(null, '', to);
+    flushSync(notify);
+  };
+  const doc = document as VTDocument;
+  if (!replace && doc.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) doc.startViewTransition(go);
+  else go();
 }
 
 function current(): Route {

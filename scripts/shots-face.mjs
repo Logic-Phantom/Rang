@@ -87,6 +87,27 @@ await still({ width: 375, height: 812 }, 'still-mobile.png', { mobile: true, fra
   await ctx.close();
 }
 
+// 2-2) 잡아 돌리기: 끄는 중(픽셀로 흩어짐) → 놓은 뒤 다시 조립
+{
+  const { ctx, page } = await loggedInPage({ width: 1280, height: 800 });
+  await page.goto(`${BASE}/?nointro&debug=face&tier=high`);
+  await ready(page);
+  await hideUi(page);
+  await page.keyboard.press('1');
+  await page.waitForTimeout(1500);
+  const r = await page.evaluate(() => window.__rangFace.getFaceRect());
+  const x = (r.left + r.right) / 2,
+    y = (r.top + r.bottom) / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(x + i * 22, y + i * 2);
+  await page.screenshot({ path: `${OUT}/drag-spin.png` });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: `${OUT}/drag-rebuild.png` });
+  await ctx.close();
+}
+
 // 3) fps: 바꾸기 전과 같은 조건(375px, CPU 4배 감속, SwiftShader, 중간 등급)
 {
   const { ctx, page } = await loggedInPage({ width: 375, height: 812 }, { isMobile: true, hasTouch: true });

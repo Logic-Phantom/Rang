@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { useSavingMode } from '@/chat/useChat';
+import { COPY } from '@/copy';
 import { face } from '@/face/controller';
 import { navigate, useRoute } from '@/lib/router';
 import { Console } from './Console';
@@ -15,6 +17,7 @@ export function App() {
   const route = useRoute();
   const status = useSession();
   const session = status.kind === 'ready' ? status.session : null;
+  const saving = useSavingMode();
 
   useEffect(() => {
     if (session && !session.authenticated && route !== '/login') navigate('/login', true);
@@ -36,10 +39,12 @@ export function App() {
     return (
       <div className="page">
         <div className="page-inner">
-          <h1>연결 끊김</h1>
-          <p>{status.message}</p>
-          <button className="btn" type="button" onClick={() => location.reload()}>
-            다시 시도
+          <h1>{COPY.offline.title}</h1>
+          <p className="alert-line" role="alert">
+            <span className="mono">!</span> {status.message}
+          </p>
+          <button className="btn btn-primary" type="button" onClick={() => location.reload()}>
+            {COPY.offline.retry}
           </button>
         </div>
       </div>
@@ -50,10 +55,10 @@ export function App() {
     <>
       {inApp && (
         <div className="inapp" role="alert">
-          카카오톡·인스타그램 안의 브라우저에서는 음성과 알림이 동작하지 않습니다. 오른쪽 위 메뉴에서 <b>다른 브라우저로 열기</b>를 눌러 주세요.
+          {COPY.inApp}
         </div>
       )}
-      {session?.authenticated && route !== '/login' && <TopBar session={session} />}
+      {session?.authenticated && route !== '/login' && <TopBar session={session} saving={saving} />}
       {route === '/login' || !session?.authenticated ? (
         <Login demo={session?.mode === 'demo'} />
       ) : route === '/tasks' ? (
