@@ -1530,3 +1530,15 @@ html.face-debug .stage {
 .stage canvas.grabbing {
   cursor: grabbing;
 }
+
+/* 설정 · 알림: 웹 푸시 아래 카카오 연결 상태 */
+.kakao {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  width: 100%;
+  max-width: 640px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}

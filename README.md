@@ -78,6 +78,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 10 | 카카오 개발자 콘솔에 **새 앱 `랭`**(ID 1695728) 생성: 카카오 로그인 켬, Redirect URI `/api/kakao/callback`, `talk_message` 선택 동의 → 키 2개 등록 | 기존 앱 9개는 건드리지 않음 |
 | 11 | 카카오 콜백 401 수정(SameSite=Strict 쿠키가 교차 사이트 복귀에 안 실림 → 콜백은 1회용 state로 검증) → 배포 `2190e533` | 테스트 114개 통과(콜백 통합 테스트 2개 추가). 카카오 연결 `connected:true`, 리프레시 토큰 만료 2027-02-13 |
 | 12 | 카카오 실제 발송 시험(1분 뒤 리마인더) → 배포 `51bd455d` | 첫 연결은 동의 화면에서 선택 항목 `talk_message`가 빠져 `-402 insufficient scopes`. 다시 연결해 동의 후 **카톡 수신 확인**(작업 상태 done). 마지막 발송 오류를 `/api/kakao/status`의 `lastError`로 남기게 함. 알림 문구 "테스트라고"→"테스트기" 오류 수정(명사 인용은 "라고"만 뗌) |
+| 13 | 설정 → 알림에 카카오 연결 상태 추가 → 배포 `6726dd13` | 연결 여부·유지 날짜·마지막 실패 코드·다시 연결 버튼. 데모에서 PC·휴대폰 화면, 연결됨+`-402` 오류 상태까지 확인 |
 
 **배운 것**: PowerShell에서 `$값 | wrangler secret put`으로 넣으면 값 앞에 BOM(U+FEFF)이 붙어 GitHub 인증이 401로 실패한다. Git Bash에서 `printf '%s'`로 넣거나, `wrangler secret put` 실행 뒤 직접 붙여 넣는다. 확인 중 Worker 로그에 값이 찍혀 토큰을 재발급했다(이전 값 무효).
 

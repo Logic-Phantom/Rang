@@ -46,7 +46,7 @@ src/                      프론트엔드
     Console.tsx           메인: 인사·두상·판독값 5칸·대화 패널(휴대폰은 시트)
     TasksPage.tsx         작업함(승인 대기·진행 중·완료, 펼치면 타임라인)
     MemoryPage.tsx        기억(종류별 탭, 고정·수정·삭제)
-    SettingsPage.tsx      말투·음성·두상·알림(웹 푸시)·보유 종목·계정·만든 사람들
+    SettingsPage.tsx      말투·음성·두상·알림(웹 푸시·카카오 연결 상태)·보유 종목·계정·만든 사람들
     PageHead.tsx          하위 페이지 머리(제목 + 작은 살아 있는 두상 아이콘)
     FaceStage.tsx         FaceEngine을 붙이는 컴포넌트(stage/icon 두 가지)
   face/                   두상 엔진(아래 5장)
@@ -203,7 +203,7 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 | 판독값이 전부 "확인 필요" | `/api/health` 확인 → 로그인 후 `/api/readouts`. MorningBrief면 `state` 브랜치에 `rang/latest.json.enc`가 오늘 것인지, 토큰이 401인지(`wrangler tail rang`) |
 | GitHub 토큰 교체 | GitHub → Settings → Fine-grained tokens → `rang-read` 또는 `rang-dispatch` → Regenerate → `wrangler secret put RANG_READ_TOKEN`(또는 `RANG_DISPATCH_TOKEN`)을 실행하고 **직접 붙여 넣기** |
 | 비밀 넣을 때 401 | PowerShell 파이프는 값 앞에 BOM(U+FEFF)을 붙인다. 직접 붙여 넣거나 Git Bash `printf '%s' 값 \| npx wrangler secret put 이름` |
-| 카카오 발송 실패 | `/api/kakao/status`의 `lastError`. `-402 insufficient scopes`면 설정에서 다시 연결하고 동의 화면에서 "카카오톡 메시지 전송"이 체크됐는지 확인 |
+| 카카오 발송 실패 | 설정 → 알림 → 카카오톡에 마지막 실패가 반전 줄로 보인다(API로는 `/api/kakao/status`의 `lastError`). `-402 insufficient scopes`면 설정에서 다시 연결하고 동의 화면에서 "카카오톡 메시지 전송"이 체크됐는지 확인 |
 | 카카오 연결 만료 | 리프레시 토큰 약 60일. 그 안에 한 번이라도 보내면 자동 연장. 끊기면 `/api/kakao/connect`로 다시 연결 |
 | 카카오 Client Secret 교체 | 카카오 콘솔 → 앱 `랭` → 플랫폼 키 → REST API 키 → 클라이언트 시크릿 `코드 재발급` → `wrangler secret put KAKAO_CLIENT_SECRET` |
 | 웹 푸시가 0대 | 휴대폰에서 홈 화면에 추가 → 설정 → 알림 → 켜기(iOS는 홈 화면 앱에서만) |
@@ -236,6 +236,7 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 10. **문제**: 카카오 발송 `-402 insufficient scopes`(첫 동의 때 메시지 권한 빠짐) → 재연결. 실패 원인을 `lastError`로 남기게 함. **카톡 실제 수신 확인**.
 11. **문제**: 알림 문구 "테스트라고" → "테스트기" → 명사 인용 처리 수정.
 12. 시험용 리마인더 4개·알림 4개 D1에서 삭제.
+13. 설정 → 알림에 **카카오 연결 상태** 추가: 연결 여부, 연결 유지 날짜, 마지막 발송 실패(코드), `-402`면 다시 연결 안내, 연결/다시 연결 버튼.
 
 모든 단계의 배포 버전은 README "배포 기록" 표에 있다.
 
@@ -247,7 +248,6 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 - [ ] 도구 16개를 붙인 상태의 Workers AI 한국어 정확도 벤치마크.
 - [ ] Google Calendar 연동은 스텁(A3 승인 카드까지만).
 - [ ] 기억 200개 초과 시 임베딩 검색 미구현(지금은 키워드).
-- [ ] 설정 화면에 카카오 연결 상태·`lastError` 표시(지금은 API로만 확인).
 - 토큰 `rang-read`·`rang-dispatch`는 **만료 없음**(사용자 선택). 랭을 접으면 GitHub에서 삭제.
 - 카카오 Client Secret이 설정 중 화면에 표시됐다. 필요하면 재발급(10장).
 

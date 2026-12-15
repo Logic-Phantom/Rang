@@ -23,12 +23,16 @@ export function SettingsPage({ session }: { session: SessionDto }) {
   const [h, setH] = useState({ code: '', name: '', qty: '', avg: '' });
   const [push, setPush] = useState<string>(COPY.settings.checking);
   const [confirmAll, setConfirmAll] = useState(false);
+  const [kakao, setKakao] = useState<KakaoStatus | null>(null);
 
   useEffect(() => {
     api<Holding[]>('/api/holdings')
       .then(setHoldings)
       .catch(() => setHoldings([]));
     void pushState().then(setPush);
+    api<KakaoStatus>('/api/kakao/status')
+      .then(setKakao)
+      .catch(() => setKakao({ connected: false, refreshExp: null, lastError: null }));
   }, []);
 
   const save = async (patch: Partial<SettingsDto>) => {
@@ -109,6 +113,27 @@ export function SettingsPage({ session }: { session: SessionDto }) {
             <button className="btn" type="button" onClick={async () => setPush(await unsubscribePush())}>
               {T.pushOff}
             </button>
+          </div>
+
+          <div className="kakao">
+            <p className="mono">{T.kakaoState(kakao ? (kakao.connected ? T.kakaoOn : T.kakaoOff) : T.checking)}</p>
+            <p className="note">{kakao?.connected && kakao.refreshExp ? T.kakaoUntil(kstDate(kakao.refreshExp)) : T.kakaoLead}</p>
+            {kakao?.lastError && (
+              <>
+                <p className="alert-line" role="status">
+                  <span className="mono">!</span>
+                  {T.kakaoError(kstDate(kakao.lastError.at, true), kakaoCode(kakao.lastError.detail, kakao.lastError.status))}
+                </p>
+                {kakaoCode(kakao.lastError.detail, kakao.lastError.status).startsWith('-402') && <p className="note">{T.kakaoScope}</p>}
+              </>
+            )}
+            {kakao && (
+              <div className="actions">
+                <a className="btn" href="/api/kakao/connect">
+                  {kakao.connected ? T.kakaoReconnect : T.kakaoConnect}
+                </a>
+              </div>
+            )}
           </div>
         </Section>
 
@@ -226,4 +251,27 @@ function Segmented<V extends string>({ name, value, options, onChange }: { name:
       ))}
     </div>
   );
+}
+
+interface KakaoStatus {
+  connected: boolean;
+  refreshExp: string | null;
+  lastError: { at: string; status: number; detail: string } | null;
+}
+
+/** ISO → "2월 13일"(KST). withTime 이면 "12월 15일 17:25" */
+function kstDate(iso: string, withTime = false): string {
+  const opts: Intl.DateTimeFormatOptions = { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', ...(withTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}) };
+  return new Intl.DateTimeFormat('ko-KR', opts).format(new Date(iso));
+}
+
+/** 카카오 오류 본문({"msg","code"})에서 "-402 insufficient scopes." 만 꺼낸다 */
+function kakaoCode(detail: string, status: number): string {
+  try {
+    const j = JSON.parse(detail) as { code?: number; msg?: string };
+    if (j.code !== undefined) return `${j.code} ${j.msg ?? ''}`.trim();
+  } catch {
+    /* 본문이 JSON 이 아니면 HTTP 상태만 */
+  }
+  return `HTTP ${status}`;
 }
