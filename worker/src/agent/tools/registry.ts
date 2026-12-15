@@ -250,7 +250,12 @@ export function reminderMessage(text: string, _phrase = ''): string {
   m = m.replace(/(나한테|나에게|내게)?\s*(꼭\s*)?(알려\s*줘|알려줘|알려\s*주세요|알림\s*(줘|해\s*줘|맞춰\s*줘)|리마인드\s*해\s*줘|깨워\s*줘)[.!~]*\s*$/g, ' ');
   m = m.replace(/\s+/g, ' ').trim();
   // "우산 챙기라고" → "우산 챙기기", "약 먹으라고" → "약 먹기"
-  m = m.replace(/하라고$/, '하기').replace(/(으)?라고$/, '기');
+  // 명사 인용은 "라고"만 뗀다: "카톡 테스트라고" → "카톡 테스트", "회의라고" → "회의"
+  m = m
+    .replace(/하라고$/, '하기')
+    .replace(/으라고$/, '기')
+    .replace(/(기|리|시|지|치|가|나|다|사|자|타|파|오|보|소|와|서|어|켜|꺼|써|두|주|추|우|내|래|해|쉬|뛰|끄|쓰)라고$/, '$1기')
+    .replace(/라고$/, '');
   return m || '알림';
 }
 const reminder: ToolDef<z.infer<typeof reminderArgs>> = {

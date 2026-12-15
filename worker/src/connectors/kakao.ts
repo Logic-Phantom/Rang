@@ -7,6 +7,7 @@ import { redact } from '../security/redact';
 
 const TOKEN_KEY = 'kakao.tokens';
 const STATE_KEY = 'kakao.oauth_state';
+const ERROR_KEY = 'kakao.last_error';
 
 interface Tokens {
   access: string;
@@ -53,15 +54,23 @@ export async function kakaoCallback(env: Env, deps: AppDeps, code: string, state
   });
 }
 
-export async function kakaoConnected(env: Env): Promise<{ connected: boolean; refreshExp: string | null }> {
+type LastError = { at: string; status: number; detail: string } | null;
+
+export async function kakaoConnected(env: Env): Promise<{ connected: boolean; refreshExp: string | null; lastError: LastError }> {
+  const lastError = await getSetting<LastError>(env.DB, ERROR_KEY, null);
   const enc = await getSetting<string | null>(env.DB, TOKEN_KEY, null);
-  if (!enc || !env.RANG_ENCRYPTION_KEY) return { connected: false, refreshExp: null };
+  if (!enc || !env.RANG_ENCRYPTION_KEY) return { connected: false, refreshExp: null, lastError };
   try {
     const t = JSON.parse(await decryptSecret(ring(env), enc)) as Tokens;
-    return { connected: true, refreshExp: t.refreshExp };
+    return { connected: true, refreshExp: t.refreshExp, lastError };
   } catch {
-    return { connected: false, refreshExp: null };
+    return { connected: false, refreshExp: null, lastError };
   }
+}
+
+/** 마지막 발송 실패를 남긴다(카카오 오류 본문은 code·msg 뿐이라 토큰이 섞이지 않는다). 성공하면 지운다. */
+async function noteError(env: Env, deps: AppDeps, status: number, detail: string) {
+  await putSetting(env.DB, ERROR_KEY, status === 0 && !detail ? null : { at: deps.now().toISOString(), status, detail: redact(detail).slice(0, 300) }, deps.now());
 }
 
 /** 나에게 보내기. 연결 안 됐으면 false(웹 푸시만 간다). */
@@ -90,9 +99,15 @@ export async function sendKakaoToMe(env: Env, deps: AppDeps, text: string, url: 
       headers: { authorization: `Bearer ${t.access}`, 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },
       body: new URLSearchParams({ template_object: JSON.stringify(template) }).toString(),
     });
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 300);
+      console.error('kakao_send_http', res.status, redact(detail));
+      await noteError(env, deps, res.status, detail);
+    } else await noteError(env, deps, 0, '');
     return res.ok;
   } catch (err) {
     console.error('kakao_send_failed', redact((err as Error).message));
+    await noteError(env, deps, -1, (err as Error).message);
     return false;
   }
 }

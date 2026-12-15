@@ -77,6 +77,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 9 | `RANG_DISPATCH_TOKEN`(`rang-dispatch`, 저장소 4개 Actions 읽기·쓰기, 만료 없음) + 운영 재실행 대상 4개(자비스·고정비·칩플리·청약) → 배포 `2cb9a54e` | MorningBrief는 재실행 대상에서 뺌(기본값으로 돌리면 카톡이 다시 감). 실제 재실행은 미확인 |
 | 10 | 카카오 개발자 콘솔에 **새 앱 `랭`**(ID 1695728) 생성: 카카오 로그인 켬, Redirect URI `/api/kakao/callback`, `talk_message` 선택 동의 → 키 2개 등록 | 기존 앱 9개는 건드리지 않음 |
 | 11 | 카카오 콜백 401 수정(SameSite=Strict 쿠키가 교차 사이트 복귀에 안 실림 → 콜백은 1회용 state로 검증) → 배포 `2190e533` | 테스트 114개 통과(콜백 통합 테스트 2개 추가). 카카오 연결 `connected:true`, 리프레시 토큰 만료 2027-02-13 |
+| 12 | 카카오 실제 발송 시험(1분 뒤 리마인더) → 배포 `51bd455d` | 첫 연결은 동의 화면에서 선택 항목 `talk_message`가 빠져 `-402 insufficient scopes`. 다시 연결해 동의 후 **카톡 수신 확인**(작업 상태 done). 마지막 발송 오류를 `/api/kakao/status`의 `lastError`로 남기게 함. 알림 문구 "테스트라고"→"테스트기" 오류 수정(명사 인용은 "라고"만 뗌) |
 
 **배운 것**: PowerShell에서 `$값 | wrangler secret put`으로 넣으면 값 앞에 BOM(U+FEFF)이 붙어 GitHub 인증이 401로 실패한다. Git Bash에서 `printf '%s'`로 넣거나, `wrangler secret put` 실행 뒤 직접 붙여 넣는다. 확인 중 Worker 로그에 값이 찍혀 토큰을 재발급했다(이전 값 무효).
 
@@ -109,9 +110,10 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 
 ## 남은 위험 · 확인 안 한 것
 - Workers AI 모델은 호출 확인됨. 도구 16개를 붙인 상태의 한국어 정확도는 아직 벤치마크 전
-- 휴대폰 실기기 fps, iOS 웹 푸시 실제 수신, 카카오 "나에게 보내기" 실제 발송, 워크플로 재실행 실제 실행, 카카오 인앱 브라우저 동작, 휴대폰 키보드가 올라왔을 때 로그인 화면
+- 휴대폰 실기기 fps, iOS 웹 푸시 실제 수신, 워크플로 재실행 실제 실행, 카카오 인앱 브라우저 동작, 휴대폰 키보드가 올라왔을 때 로그인 화면
 - Google Calendar 연동은 스텁(A3 승인 카드까지만)
 - 기억 200개 초과 시 임베딩 검색 미구현
+- 카카오 재연결 시 동의 화면의 "카카오톡 메시지 전송"이 체크돼 있어야 한다. 빠지면 발송이 `-402`로 실패하고 `/api/kakao/status`의 `lastError`에 남는다
 - 카카오 리프레시 토큰은 약 60일 유효(2027-02-13). 그 안에 랭이 한 번이라도 카카오를 쓰면 자동 연장되고, 끊기면 설정에서 다시 연결한다
 - 카카오 Client Secret은 설정 중 화면에 표시됐다. 걱정되면 카카오 콘솔에서 `코드 재발급` 후 `wrangler secret put KAKAO_CLIENT_SECRET`
 - 연동 토큰 `rang-read`·`rang-dispatch`는 만료 없음으로 만들었다(사용자 선택). 권한을 최소로 줬지만, 랭을 접으면 GitHub 설정에서 지운다
