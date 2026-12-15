@@ -59,7 +59,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 
 ## 배포 상태
 - 주소: https://rang.dlacoaud96.workers.dev (D1 `rang` 생성·마이그레이션 완료)
-- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값), `RANG_READ_TOKEN` → `/api/health`가 `ready:true`
+- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값), `RANG_READ_TOKEN`, `RANG_DISPATCH_TOKEN`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` → `/api/health`가 `ready:true`
 - HQ Service Binding 연결됨(`env.HQ` → automatehq)
 - Workers AI 기본·대체·후보 모델 3개 모두 이 계정에서 호출되고 한국어 질문에 맞는 도구를 고르는 것 확인([D-04](docs/DECISIONS.md))
 
@@ -72,6 +72,11 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 4 | [AutoMateHQ PR #3](https://github.com/Logic-Phantom/AutoMateHQ/pull/3) 병합 → HQ 배포 `c746706c` | 랭 전용 스냅샷 `/api/v1/rang/snapshot`, 비밀값 없으면 404 |
 | 5 | `RANG_READ_TOKEN` 등록(fine-grained, MorningBrief 하나·Contents 읽기 전용·만료 없음) | 콘솔 판독값 5칸 모두 실제 값(날씨·고정비·SOX·청약·HQ) |
 | 6 | 파비콘 교체 → 배포 `7c1505dc` | 흑백 픽셀 R(`public/favicon.svg`·`.ico`, `scripts/favicon.mjs`), 서비스 워커 캐시 `rang-shell-v2`(지운 글꼴 경로 정리) |
+| 7 | 웹 푸시 VAPID 키 생성(개인키는 비밀, 공개키는 `wrangler.jsonc`) → 배포 | `/api/push/key`가 공개키를 준다. 휴대폰 실제 수신은 미확인 |
+| 8 | `GEMINI_API_KEY` 등록(사용자 백업의 기존 키 재사용) | 키 유효(모델 조회 200). 다른 프로젝트와 무료 한도를 같이 쓴다 |
+| 9 | `RANG_DISPATCH_TOKEN`(`rang-dispatch`, 저장소 4개 Actions 읽기·쓰기, 만료 없음) + 운영 재실행 대상 4개(자비스·고정비·칩플리·청약) → 배포 `2cb9a54e` | MorningBrief는 재실행 대상에서 뺌(기본값으로 돌리면 카톡이 다시 감). 실제 재실행은 미확인 |
+| 10 | 카카오 개발자 콘솔에 **새 앱 `랭`**(ID 1695728) 생성: 카카오 로그인 켬, Redirect URI `/api/kakao/callback`, `talk_message` 선택 동의 → 키 2개 등록 | 기존 앱 9개는 건드리지 않음 |
+| 11 | 카카오 콜백 401 수정(SameSite=Strict 쿠키가 교차 사이트 복귀에 안 실림 → 콜백은 1회용 state로 검증) → 배포 `2190e533` | 테스트 114개 통과(콜백 통합 테스트 2개 추가). 카카오 연결 `connected:true`, 리프레시 토큰 만료 2027-02-13 |
 
 **배운 것**: PowerShell에서 `$값 | wrangler secret put`으로 넣으면 값 앞에 BOM(U+FEFF)이 붙어 GitHub 인증이 401로 실패한다. Git Bash에서 `printf '%s'`로 넣거나, `wrangler secret put` 실행 뒤 직접 붙여 넣는다. 확인 중 Worker 로그에 값이 찍혀 토큰을 재발급했다(이전 값 무효).
 
@@ -91,10 +96,12 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 
 ## 남은 위험 · 확인 안 한 것
 - Workers AI 모델은 호출 확인됨. 도구 16개를 붙인 상태의 한국어 정확도는 아직 벤치마크 전
-- 휴대폰 실기기 fps, iOS 웹 푸시, 카카오 인앱 브라우저 동작, 휴대폰 키보드가 올라왔을 때 로그인 화면
+- 휴대폰 실기기 fps, iOS 웹 푸시 실제 수신, 카카오 "나에게 보내기" 실제 발송, 워크플로 재실행 실제 실행, 카카오 인앱 브라우저 동작, 휴대폰 키보드가 올라왔을 때 로그인 화면
 - Google Calendar 연동은 스텁(A3 승인 카드까지만)
 - 기억 200개 초과 시 임베딩 검색 미구현
-- 연동 토큰 `rang-read`는 만료 없음으로 만들었다(사용자 선택). 읽기 전용·저장소 하나라 위험은 작지만, 랭을 접으면 GitHub 설정에서 지운다
+- 카카오 리프레시 토큰은 약 60일 유효(2027-02-13). 그 안에 랭이 한 번이라도 카카오를 쓰면 자동 연장되고, 끊기면 설정에서 다시 연결한다
+- 카카오 Client Secret은 설정 중 화면에 표시됐다. 걱정되면 카카오 콘솔에서 `코드 재발급` 후 `wrangler secret put KAKAO_CLIENT_SECRET`
+- 연동 토큰 `rang-read`·`rang-dispatch`는 만료 없음으로 만들었다(사용자 선택). 권한을 최소로 줬지만, 랭을 접으면 GitHub 설정에서 지운다
 - 이 저장소는 **공개**다. 개인 데이터를 커밋하지 않도록 주의([docs/PRIVACY.md](docs/PRIVACY.md))
 
 ## 라이선스
