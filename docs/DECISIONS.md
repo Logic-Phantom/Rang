@@ -13,7 +13,7 @@ Vite 8 + React 19 + TS 6 strict, Worker는 Hono 4 + zod 4 + D1, 테스트는 vit
 - 모델: `public/models/LeePerrySmith.glb`(CC BY 3.0, 405KB, 정점 9,279, 텍스처 없음). 출처는 `public/models/LICENSE.md`. meshopt 압축은 아직 하지 않았다(예산 450KB 안).
 - 렌더: three.js 0.187 `MeshStandardMaterial`(metalness 1, roughness 0.06) + 코드로 만든 스튜디오(소프트박스 2·바닥 반사판, PMREM 베이크, 외부 HDRI 없음) + `onBeforeCompile` 등고선(뒤통수·옆머리만). 후처리 1패스에서 ACES·흑백·ASCII 분해 띠·그레인·비네트·반전, 높음 등급만 블룸.
 - 숫자(vite build): FaceEngine 청크 638.5KB, **162.9KB gzip**(예산 200KB). 첫 화면 JS 83.3KB gzip(예산 120KB). 이전 3D 청크는 8KB gzip.
-- fps(`docs/shots/fps.json`, 375px·CPU 4배 감속·SwiftShader 소프트웨어 GL·중간 등급, 실기기 아님): 이전 30fps(렌더 0.5ms) → 이후 9~11fps(세 번 측정, 렌더 1.5~9.3ms로 흔들림). 소프트웨어 GL 조건이라 실기기 숫자가 아니다. 실기기 측정은 체크포인트 3에서 한다. 엔진은 첫 2초 프레임 시간을 재서 등급을 자동으로 낮춘다.
+- fps(`docs/shots/fps.json`, 375px·CPU 4배 감속·SwiftShader 소프트웨어 GL·중간 등급, 실기기 아님): 이전 30fps(렌더 0.5ms) → 이후 9~11fps(세 번 측정, 렌더 1.5~9.3ms로 흔들림). 소프트웨어 GL 조건이라 실기기 숫자가 아니다. 실제 GPU(이 개발 PC, Intel Iris Xe 통합 그래픽, 헤드리스 크롬, `scripts/fps-gpu.mjs`): 1280×800 높음 등급 **60fps·렌더 1.9ms**, 375×812@2x 중간 등급 **30fps(상한)·렌더 0.4ms**. 휴대폰 실기기는 아직 재지 않았다. 엔진은 첫 2초 프레임 시간을 재서 등급을 자동으로 낮춘다.
 - 대가: 3D 청크가 약 20배 커졌다(지연 로드라 첫 화면에는 영향 없음). 모델을 못 읽거나 WebGL2가 없으면 `public/face-still.webp`(37KB) 정지 이미지를 보인다.
 
 ## D-03b 살아 있는 화면(사용자 요청 반영, 2026-12-15)

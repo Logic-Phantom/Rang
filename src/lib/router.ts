@@ -14,14 +14,19 @@ type VTDocument = Document & { startViewTransition?: (cb: () => void) => unknown
 /** 화면 이동. View Transitions API가 있으면 두상(view-transition-name: rang-face)이 큰 무대와 작은 아이콘 사이를 이어서 움직인다 */
 export function navigate(to: string, replace = false) {
   if (to === location.pathname + location.search) return;
-  const go = () => {
-    if (replace) history.replaceState(null, '', to);
-    else history.pushState(null, '', to);
-    flushSync(notify);
-  };
   const doc = document as VTDocument;
-  if (!replace && doc.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) doc.startViewTransition(go);
-  else go();
+  if (!replace && doc.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // 전환 콜백 안에서 DOM이 바뀌어야 새 화면을 찍을 수 있어 동기로 그린다(클릭 핸들러에서만 온다)
+    doc.startViewTransition(() => {
+      history.pushState(null, '', to);
+      flushSync(notify);
+    });
+    return;
+  }
+  // 리다이렉트(replace)는 렌더·이펙트 안에서도 불리므로 flushSync 없이 알린다
+  if (replace) history.replaceState(null, '', to);
+  else history.pushState(null, '', to);
+  notify();
 }
 
 function current(): Route {

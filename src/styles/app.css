@@ -1075,6 +1075,10 @@ a.readout:hover .r-value {
     margin-right: 80px;
     width: auto;
   }
+  /* 작아진 두상 아이콘(64px) 아래부터 대화가 시작된다 */
+  .console[data-expanded='true'] .log {
+    padding-top: 56px;
+  }
   .composer {
     padding: 12px 0 calc(12px + var(--safe-b));
   }

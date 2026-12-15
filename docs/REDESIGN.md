@@ -27,5 +27,5 @@
 
 ## 2. 진행
 - [x] 체크포인트 1 — 크롬 두상(`docs/shots/chrome/`). 승인받음(2026-12-15), 승인 때 요청: 잡아 돌리기·픽셀 조립(D-03c)
-- [x] 체크포인트 2 — 레이아웃(`docs/shots/layout/before`·`after`, 360·768·1280 × 화면 5개). 점검 결과 `docs/DESIGN_CHECK.md`
-- [ ] 체크포인트 3 — 검증 후 배포
+- [x] 체크포인트 2 — 레이아웃 (승인받음)(`docs/shots/layout/before`·`after`, 360·768·1280 × 화면 5개). 점검 결과 `docs/DESIGN_CHECK.md`
+- [x] 체크포인트 3 — 검증 후 배포(승인받음, 2026-12-15)
