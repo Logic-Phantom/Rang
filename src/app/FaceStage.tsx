@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FACE_STATES, FACE_STATE_LABEL, type FaceState } from '@shared/types';
 import { face, useFaceState } from '@/face/controller';
+import { draft } from '@/live/draft';
 import type { FaceStats, RenderMode } from '@/face/FaceEngine';
 import type { QualityTier } from '@/face/quality';
 
@@ -39,11 +40,13 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
           engine = new FaceEngine(canvas, {
             intro: intro && !params.has('nointro'),
             reducedMotion: reducedMotion() || params.has('still'),
-            frame: (params.get('frame')?.split(',').map(Number) as [number, number, number] | undefined) ?? frame ?? undefined,
+            frame: (params.get('frame')?.split(',').map(Number) as [number, number, number] | undefined) ?? (debug ? [0, 0, 0.8] : frame) ?? undefined,
             tier: (params.get('tier') as QualityTier | null) ?? undefined,
             mode: (params.get('mode') as RenderMode | null) ?? undefined,
             onStats: debug ? setStats : undefined,
+            onError: () => !disposed && setFailed(true),
           });
+          if (debug) (window as unknown as { __rangFace?: unknown }).__rangFace = engine; // 스크린샷 스크립트가 얼굴 경계 상자를 읽는다
           face.attach(engine);
           localStorage.setItem(INTRO_KEY, '1');
         } catch (err) {
@@ -67,6 +70,12 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
     // frame 은 문자열 키로 비교한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frameKey, debug]);
+
+  // 디버그(체크포인트 1): 두상만 검은 무대 위에 보인다
+  useEffect(() => {
+    document.documentElement.classList.toggle('face-debug', debug);
+    return () => document.documentElement.classList.remove('face-debug');
+  }, [debug]);
 
   // 시선: PC는 커서, 휴대폰은 기기 기울기(iOS는 첫 터치 때 권한 요청, 거부하면 자동 시선)
   useEffect(() => {
@@ -118,6 +127,29 @@ export function FaceStage({ back, front, sub, frame, corners = true }: Props) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [debug]);
+
+  // 디버그: 드래프트 레이어 데모 — 커서가 얼굴(눈~턱) 경계 상자를 긋고 상태 이름표를 단다
+  useEffect(() => {
+    if (!debug) return;
+    const faceBox = () => {
+      const eng = face.engine;
+      const c = canvasRef.current;
+      const r = eng?.getFaceRect();
+      if (!r || !c) return null;
+      const cr = c.getBoundingClientRect();
+      return { left: cr.left + r.left, top: cr.top + r.top, width: r.right - r.left, height: r.bottom - r.top };
+    };
+    let tries = 0;
+    const id = window.setInterval(() => {
+      if (faceBox() || ++tries > 40) {
+        clearInterval(id);
+        draft.unmark('face'); // 상태가 바뀔 때마다 커서가 상자를 새로 긋는다
+        draft.mark('face', faceBox, `FACE · ${state.toUpperCase()}`);
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [debug, state]);
+  useEffect(() => () => draft.unmark('face'), []);
 
   const now = useClock();
 
@@ -179,24 +211,11 @@ function DebugPanel({ state, stats }: { state: FaceState; stats: FaceStats | nul
   );
 }
 
-/** WebGL2가 없을 때: 정지된 글자 두상(낮은 등급과 같은 처리) */
+/** WebGL2가 없거나 모델을 읽지 못했을 때: 미리 렌더링한 흑백 두상(scripts/shots-face.mjs 가 만든 public/face-still.webp) */
 function StaticFace() {
   return (
     <div className="stage-fallback" aria-hidden="true">
-      {[
-        '      .:-=+**+=-:.      ',
-        '   .=#%@@@@@@@@@%#=.   ',
-        '  =%@@%#*+==+*#%@@%=  ',
-        ' +@@#=:.      .:=#@@+ ',
-        ' #@%: .=+-  -+=. :%@# ',
-        ' %@#  :#@*  *@#:  #@% ',
-        ' #@%.    .--.    .%@# ',
-        ' +@@=   :*##*:   =@@+ ',
-        '  =%@*: .-==-. :*@%=  ',
-        '   :*@%*=----=*%@*:   ',
-        '     .=*#%%%%#*=.     ',
-        '        :+##+:        ',
-      ].join('\n')}
+      <img src="/face-still.webp" alt="" width={900} height={900} decoding="async" />
     </div>
   );
 }

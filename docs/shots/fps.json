@@ -1,7 +1,19 @@
 {
-  "at": "2026-12-15T02:42:35.133Z",
-  "viewport": "375x812",
-  "cpuThrottle": 4,
-  "gl": "SwiftShader(headless)",
-  "reading": "30fps · 렌더 0.5ms · medium"
+  "condition": {
+    "viewport": "375x812",
+    "cpuThrottle": 4,
+    "gl": "SwiftShader(headless)",
+    "tier": "medium",
+    "note": "실기기 측정 아님"
+  },
+  "before": {
+    "at": "2026-12-15T02:42:35.133Z",
+    "engine": "WebGL2 SDF + ASCII",
+    "reading": "30fps · 렌더 0.5ms · medium"
+  },
+  "after": {
+    "at": "2026-12-15T04:18:34.663Z",
+    "engine": "three.js 크롬 + 등고선",
+    "reading": "9fps · 렌더 1.5ms · medium"
+  }
 }

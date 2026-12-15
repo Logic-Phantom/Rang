@@ -1,23 +1,53 @@
-// 얼굴 렌더러. React에 의존하지 않는 순수 모듈이며 WebGL2 두 패스(두상 레이마칭 → ASCII/디더)로 그린다.
+// 얼굴 렌더러(흑백 액체 크롬). React에 의존하지 않는 순수 모듈이며 three.js로 그린다.
+// 공개 API(상태·음량·시선·호출어·모드·글자 세트·구도·등급·움직임 줄이기·정리·통계)는 예전 WebGL2 SDF 엔진과 같다.
+// 두상: three.js 예제의 머리 스캔 "Infinite, 3D Head Scan by Lee Perry-Smith"(CC BY 3.0, public/models/LICENSE.md).
 import type { FaceState } from '@shared/types';
-import { ASCII_FS } from './asciiPass';
+import {
+  Box3,
+  CanvasTexture,
+  Group,
+  HalfFloatType,
+  LinearSRGBColorSpace,
+  Mesh,
+  NearestFilter,
+  NoToneMapping,
+  OrthographicCamera,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+  WebGLRenderTarget,
+  type BufferGeometry,
+  type Texture,
+} from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createChromeMaterial, type ChromeUniforms } from './chromeMaterial';
+import { BLUR_FS, BRIGHT_FS, COMPOSITE_FS, FULLSCREEN_VS } from './compositePass';
 import { buildGlyphAtlas, type GlyphSet } from './glyphAtlas';
-import { FULLSCREEN_VS, HEAD_FS } from './headScene';
 import { PROFILES, detectHints, downgrade, initialTier, type QualityProfile, type QualityTier } from './quality';
 import { STATE_PARAMS, approach, type FaceParams } from './states';
+import { buildStudio } from './studio';
 
 export type RenderMode = 'ascii' | 'dither' | 'mixed';
 
 export interface FaceEngineOptions {
   glyphSet?: GlyphSet;
+  /** 생각 상태의 분해 효과: 글자(ascii·mixed) 또는 디더 */
   mode?: RenderMode;
   tier?: QualityTier;
   reducedMotion?: boolean;
-  /** 첫 진입 연출(글자가 모여 두상이 됨) */
+  /** 첫 진입 연출(림 라이트 → 반사가 차오름) */
   intro?: boolean;
-  /** 화면 안에서 두상 위치: x·y(높이 기준 비율), 배율 */
+  /** 화면 안에서 두상 위치: x·y(화면 높이 기준 비율), 배율 */
   frame?: [number, number, number];
+  /** 두상 모델 주소(기본 /models/LeePerrySmith.glb) */
+  modelUrl?: string;
   onStats?: (s: FaceStats) => void;
+  /** 모델을 읽지 못했을 때(화면이 정지 이미지로 대신한다) */
+  onError?: (err: Error) => void;
 }
 
 export interface FaceStats {
@@ -28,27 +58,55 @@ export interface FaceStats {
   mode: RenderMode;
 }
 
-const MODE_INDEX: Record<RenderMode, number> = { ascii: 0, dither: 1, mixed: 2 };
-const BG: [number, number, number] = [8 / 255, 63 / 255, 227 / 255]; // #083FE3 ≈ oklch(0.47 0.25 264)
-const INK: [number, number, number] = [242 / 255, 245 / 255, 255 / 255];
-const RED: [number, number, number] = [1, 74 / 255, 61 / 255];
+/** 얼굴(눈~턱) 경계 상자. 캔버스 기준 CSS 픽셀. 레이아웃이 UI와 겹치는지 검사할 때 쓴다. */
+export interface FaceRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
 
-type Uniforms = Record<string, WebGLUniformLocation | null>;
+const MODE_INDEX: Record<RenderMode, number> = { ascii: 0, dither: 1, mixed: 0 };
+const FOV = 25; // 망원(22~28°): 원근 왜곡을 줄인다
+const BASE_YAW = -0.82; // 3/4 측면(약 47°): 얼굴이 화면 왼쪽을 보고 옆머리·귀가 보인다
+const GAZE_MAX = (12 * Math.PI) / 180; // 시선은 최대 ±12°
+const MODEL_URL = '/models/LeePerrySmith.glb';
+// 모델(가슴까지 있는 흉상) 높이 대비 위치: 턱·입·눈 높이(아래에서 위로 비율). 화면 구도는 정수리~턱 기준으로 잡는다
+const CHIN = 0.41;
+const MOUTH = 0.54;
+const BROW = 0.77;
+
+function fullscreen(fs: string, uniforms: Record<string, { value: unknown }>) {
+  return new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ vertexShader: FULLSCREEN_VS, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false }));
+}
 
 export class FaceEngine {
   private readonly canvas: HTMLCanvasElement;
-  private readonly gl: WebGL2RenderingContext;
-  private readonly headProg: WebGLProgram;
-  private readonly asciiProg: WebGLProgram;
-  private readonly headU: Uniforms;
-  private readonly asciiU: Uniforms;
-  private readonly vao: WebGLVertexArrayObject;
-  private sceneTex: WebGLTexture;
-  private fbo: WebGLFramebuffer;
-  private atlasTex: WebGLTexture;
+  private readonly renderer: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera = new PerspectiveCamera(FOV, 1, 1, 200);
+  private readonly pivot = new Group();
+  private readonly ortho = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly post = new Scene();
+  private readonly quad: Mesh;
+  private readonly brightMat: ShaderMaterial;
+  private readonly blurMat: ShaderMaterial;
+  private readonly compMat: ShaderMaterial;
+  private readonly chrome: ReturnType<typeof createChromeMaterial>;
+  private readonly cu: ChromeUniforms;
+  private envMap: Texture | null = null;
+  private sceneRT: WebGLRenderTarget;
+  private bloomA: WebGLRenderTarget;
+  private bloomB: WebGLRenderTarget;
+  private atlasTex: CanvasTexture | null = null;
   private atlasCount = 1;
-  private sceneW = 1;
-  private sceneH = 1;
+  private head: Mesh | null = null;
+  private headHeight = 8;
+  /** 정수리~턱 높이(구도 기준) */
+  private headSpan = 5;
+  private chinY = 0;
+  private bounds = new Box3();
+  private faceSamples: Vector3[] = [];
 
   private profile: QualityProfile;
   private glyphSet: GlyphSet;
@@ -56,24 +114,32 @@ export class FaceEngine {
   private reducedMotion: boolean;
   private frame: [number, number, number];
   private readonly onStats?: (s: FaceStats) => void;
+  private readonly onError?: (err: Error) => void;
 
   private state: FaceState = 'idle';
   private params: FaceParams = { ...STATE_PARAMS.idle };
   private level = 0;
+  private levelSmooth = 0;
   private gaze = { x: 0, y: 0 };
-  private yaw = 0.35;
+  private yaw = 0;
   private yawVel = 0;
   private pitch = 0;
   private pitchVel = 0;
   private wakeUntil = 0;
-  private assemble = 1;
+  private invertUntil = 0;
+  private reveal = 1;
+  /** 다시 그리기 띠 시작 시각(ms), 다음 자동 실행 시각 */
+  private sweepStart = -1;
+  private nextSweep = performance.now() + 6000;
   private introStart = -1;
+  private cssW = 1;
+  private cssH = 1;
 
   private raf = 0;
   private running = false;
   private visible = true;
   private onScreen = true;
-  private startTime = performance.now();
+  private readonly startTime = performance.now();
   private lastFrame = 0;
   private lastDraw = 0;
   private probeFrames: number[] = [];
@@ -89,42 +155,56 @@ export class FaceEngine {
 
   constructor(canvas: HTMLCanvasElement, opts: FaceEngineOptions = {}) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' });
-    if (!gl) throw new Error('WEBGL2_UNAVAILABLE');
-    this.gl = gl;
+    if (!canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })) throw new Error('WEBGL2_UNAVAILABLE');
+    this.renderer = new WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.outputColorSpace = LinearSRGBColorSpace; // sRGB 변환·톤 매핑은 합성 셰이더가 직접 한다
+    this.renderer.toneMapping = NoToneMapping;
+
     this.glyphSet = opts.glyphSet ?? 'latin';
     this.mode = opts.mode ?? 'mixed';
     this.reducedMotion = opts.reducedMotion ?? false;
-    this.frame = opts.frame ?? [0.1, -0.02, 0.8];
+    this.frame = opts.frame ?? [0, 0, 0.8];
     this.onStats = opts.onStats;
+    this.onError = opts.onError;
     this.profile = PROFILES[opts.tier ?? initialTier(detectHints())];
     if (opts.intro && !this.reducedMotion) {
-      this.assemble = 0;
+      this.reveal = 0;
       this.introStart = performance.now();
     }
 
-    this.headProg = this.program(FULLSCREEN_VS, HEAD_FS);
-    this.asciiProg = this.program(FULLSCREEN_VS, ASCII_FS);
-    this.headU = this.uniforms(this.headProg, ['uRes', 'uTime', 'uRot', 'uRipple', 'uMouth', 'uScan', 'uScanY', 'uExposure', 'uFrame']);
-    this.asciiU = this.uniforms(this.asciiProg, [
-      'uScene', 'uAtlas', 'uCanvas', 'uCell', 'uDitherPx', 'uGlyphs', 'uMode', 'uTime', 'uScramble', 'uAlert', 'uMouth', 'uFlow', 'uAssemble', 'uBg', 'uInk', 'uRed',
-    ]);
+    this.chrome = createChromeMaterial(this.profile.tier === 'high' ? 3 : 2);
+    this.cu = this.chrome.uniforms;
+    this.scene.add(this.pivot);
 
-    const vao = gl.createVertexArray()!;
-    gl.bindVertexArray(vao);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    for (const prog of [this.headProg, this.asciiProg]) {
-      const loc = gl.getAttribLocation(prog, 'aPos');
-      gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    }
-    this.vao = vao;
+    const rtOpts = { type: HalfFloatType, depthBuffer: true };
+    this.sceneRT = new WebGLRenderTarget(1, 1, { ...rtOpts, samples: this.profile.msaa });
+    this.bloomA = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+    this.bloomB = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+    this.brightMat = fullscreen(BRIGHT_FS, { tSrc: { value: null } }).material as ShaderMaterial;
+    this.blurMat = fullscreen(BLUR_FS, { tSrc: { value: null }, uDir: { value: new Vector2() } }).material as ShaderMaterial;
+    this.quad = fullscreen(COMPOSITE_FS, {
+      tScene: { value: null },
+      tBloom: { value: null },
+      tAtlas: { value: null },
+      uRes: { value: new Vector2(1, 1) },
+      uCell: { value: 8 },
+      uGlyphs: { value: 1 },
+      uTime: { value: 0 },
+      uDissolve: { value: 0 },
+      uBandY: { value: 0 },
+      uBloom: { value: 0 },
+      uGrain: { value: 0.025 },
+      uInvert: { value: 0 },
+      uExposure: { value: 1 },
+      uDitherPx: { value: 2 },
+      uMode: { value: 0 },
+    });
+    this.compMat = this.quad.material as ShaderMaterial;
+    this.post.add(this.quad);
 
-    this.sceneTex = gl.createTexture()!;
-    this.fbo = gl.createFramebuffer()!;
-    this.atlasTex = gl.createTexture()!;
+    this.envMap = buildStudio(this.renderer);
+    this.scene.environment = this.envMap;
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
@@ -134,14 +214,16 @@ export class FaceEngine {
     });
     this.io.observe(canvas);
     document.addEventListener('visibilitychange', this.onVisibility);
-    canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
 
     this.resize();
+    this.load(opts.modelUrl ?? MODEL_URL);
     this.syncLoop();
   }
 
   // ---------------- 공개 API ----------------
   setState(state: FaceState) {
+    if (state === 'alert' && this.state !== 'alert' && this.animated) this.invertUntil = performance.now() + 200;
+    if (state !== this.state && this.animated) this.sweepStart = performance.now();
     this.state = state;
     this.kick();
   }
@@ -157,11 +239,9 @@ export class FaceEngine {
     this.gaze.x = Math.max(-1, Math.min(1, x));
     this.gaze.y = Math.max(-1, Math.min(1, y));
   }
-  /** 호출어를 들은 순간: 고개를 정면으로 빠르게 돌린다(약간 넘쳤다 돌아옴) */
+  /** 호출어를 들은 순간: 고개를 정면으로 돌린다(스프링, 약간 넘쳤다 돌아옴) */
   wake() {
-    this.wakeUntil = performance.now() + 900;
-    this.yawVel += Math.sign(this.yaw || 1) * -1.8;
-    this.pitchVel -= 0.5;
+    this.wakeUntil = performance.now() + 1100;
     this.kick();
   }
   setMode(mode: RenderMode) {
@@ -183,7 +263,11 @@ export class FaceEngine {
   setTier(tier: QualityTier) {
     this.profile = PROFILES[tier];
     this.probeDone = true;
+    this.sceneRT.samples = this.profile.msaa;
+    this.chrome.material.defines = { OCTAVES: tier === 'high' ? 3 : 2 };
+    this.chrome.material.needsUpdate = true;
     this.resize();
+    this.syncLoop();
   }
   getTier() {
     return this.profile.tier;
@@ -191,6 +275,30 @@ export class FaceEngine {
   setReducedMotion(v: boolean) {
     this.reducedMotion = v;
     this.syncLoop();
+  }
+  /** 모델을 읽어 첫 장을 그렸는지 */
+  isReady() {
+    return this.head !== null;
+  }
+  /** 얼굴(눈~턱) 경계 상자를 캔버스 기준 CSS 픽셀로 돌려준다. 모델이 아직 없으면 null */
+  getFaceRect(): FaceRect | null {
+    if (!this.head || this.faceSamples.length === 0) return null;
+    this.pivot.updateMatrixWorld(true);
+    const v = new Vector3();
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity;
+    for (const s of this.faceSamples) {
+      v.copy(s).applyMatrix4(this.head.matrixWorld).project(this.camera);
+      const x = ((v.x + 1) / 2) * this.cssW;
+      const y = ((1 - v.y) / 2) * this.cssH;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+    return { left, top, right, bottom };
   }
 
   dispose() {
@@ -200,12 +308,16 @@ export class FaceEngine {
     this.ro.disconnect();
     this.io.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
-    const gl = this.gl;
-    gl.deleteProgram(this.headProg);
-    gl.deleteProgram(this.asciiProg);
-    gl.deleteTexture(this.sceneTex);
-    gl.deleteTexture(this.atlasTex);
-    gl.deleteFramebuffer(this.fbo);
+    this.head?.geometry.dispose();
+    this.chrome.material.dispose();
+    for (const m of [this.brightMat, this.blurMat, this.compMat]) m.dispose();
+    this.quad.geometry.dispose();
+    this.sceneRT.dispose();
+    this.bloomA.dispose();
+    this.bloomB.dispose();
+    this.atlasTex?.dispose();
+    this.envMap?.dispose();
+    this.renderer.dispose();
   }
 
   // ---------------- 내부 ----------------
@@ -213,11 +325,72 @@ export class FaceEngine {
     return !this.reducedMotion && this.profile.tier !== 'low';
   }
 
+  private load(url: string) {
+    new GLTFLoader().load(
+      url,
+      (gltf) => {
+        if (this.disposed) return;
+        let found: Mesh | null = null;
+        gltf.scene.traverse((o) => {
+          if (!found && (o as Mesh).isMesh) found = o as Mesh;
+        });
+        if (!found) return this.fail(new Error('MODEL_NO_MESH'));
+        const mesh = found as Mesh;
+        const geo = mesh.geometry as BufferGeometry;
+        geo.computeBoundingBox();
+        const box = geo.boundingBox!;
+        const H = box.max.y - box.min.y;
+        // 회전 중심을 머리 가운데(정수리와 턱 사이)로 옮긴다
+        const pivotY = box.min.y + H * ((1 + CHIN) / 2);
+        const center = box.getCenter(new Vector3());
+        geo.translate(-center.x, -pivotY, -center.z);
+        geo.computeBoundingBox();
+        this.bounds.copy(geo.boundingBox!);
+        this.headHeight = H;
+        this.chinY = this.bounds.min.y + H * CHIN;
+        this.headSpan = this.bounds.max.y - this.chinY;
+        this.faceSamples = this.sampleFace(geo);
+        const head = new Mesh(geo, this.chrome.material);
+        this.head = head;
+        this.pivot.add(head);
+        // 입 위치(말하기 무늬 중심)
+        this.cu.uMouthPos.value.set(0, this.bounds.min.y + H * MOUTH, this.bounds.max.z * 0.85);
+        this.cu.uTopY.value = this.bounds.max.y;
+        this.cu.uBottomY.value = this.bounds.min.y + H * 0.3;
+        this.kick();
+      },
+      undefined,
+      (err) => this.fail(err instanceof Error ? err : new Error(String(err))),
+    );
+  }
+
+  private fail(err: Error) {
+    console.warn('face_model_failed', err.message);
+    this.onError?.(err);
+  }
+
+  /** 눈~턱 범위의 정면 정점 일부를 골라 둔다(경계 상자 계산용) */
+  private sampleFace(geo: BufferGeometry): Vector3[] {
+    const pos = geo.getAttribute('position');
+    const b = this.bounds;
+    const h = b.max.y - b.min.y;
+    const eyeY = b.min.y + h * BROW;
+    const chinY = b.min.y + h * CHIN;
+    const out: Vector3[] = [];
+    for (let i = 0; i < pos.count; i += 7) {
+      const x = pos.getX(i),
+        y = pos.getY(i),
+        z = pos.getZ(i);
+      if (y <= eyeY && y >= chinY && z > b.max.z * 0.35) out.push(new Vector3(x, y, z));
+    }
+    return out;
+  }
+
   /** 정지 모드(움직임 줄이기·낮은 등급)에서도 상태가 바뀌면 한 장은 다시 그린다 */
   private kick() {
     if (!this.animated && !this.disposed) {
       this.params = { ...STATE_PARAMS[this.state] };
-      requestAnimationFrame(() => this.draw(performance.now(), 0));
+      requestAnimationFrame(() => this.draw(performance.now()));
     }
   }
 
@@ -243,106 +416,149 @@ export class FaceEngine {
     this.lastFrame = now;
     const t0 = performance.now();
     this.update(now, dt);
-    this.draw(now, dt);
+    this.draw(now);
     this.measure(now, performance.now() - t0, now - this.lastDraw);
     this.lastDraw = now;
   };
 
   private update(now: number, dt: number) {
     this.params = approach(this.params, STATE_PARAMS[this.state], dt);
+    this.levelSmooth += (this.level - this.levelSmooth) * (1 - Math.exp(-dt / 0.08));
     const t = (now - this.startTime) / 1000;
     const p = this.params;
-    // 시선: 커서를 따라가되 대기 중에는 천천히 좌우를 살핀다
-    const driftYaw = Math.sin(t * 0.21) * p.drift + Math.sin(t * 0.53) * p.drift * 0.25;
-    const driftPitch = Math.sin(t * 0.17 + 1.3) * p.drift * 0.22;
+    // 시선: 커서·기울기를 따라 최대 ±12°, 대기 중에는 아주 천천히 살핀다. 호출어에는 정면으로(스프링)
+    const driftYaw = Math.sin(t * 0.19) * p.drift + Math.sin(t * 0.47) * p.drift * 0.3;
+    const driftPitch = Math.sin(t * 0.15 + 1.3) * p.drift * 0.4;
     const waking = now < this.wakeUntil;
-    const targetYaw = waking ? 0 : this.gaze.x * 0.42 + driftYaw;
-    const targetPitch = waking ? -0.05 : this.gaze.y * 0.22 + driftPitch;
-    const k = waking ? 70 : 14;
-    const c = waking ? 9 : 7.5;
+    const targetYaw = waking ? -BASE_YAW : this.gaze.x * GAZE_MAX + driftYaw;
+    const targetPitch = waking ? -0.03 : -this.gaze.y * GAZE_MAX * 0.6 + driftPitch;
+    const k = waking ? 38 : 9; // 무겁고 느리게
+    const c = waking ? 8.5 : 6.5;
     this.yawVel += ((targetYaw - this.yaw) * k - this.yawVel * c) * dt;
     this.pitchVel += ((targetPitch - this.pitch) * k - this.pitchVel * c) * dt;
     this.yaw += this.yawVel * dt;
     this.pitch += this.pitchVel * dt;
     if (this.introStart >= 0) {
-      const u = Math.min(1, (now - this.introStart) / 1400);
-      this.assemble = 1 - Math.pow(1 - u, 3);
+      const u = Math.min(1, (now - this.introStart) / 1800); // 펜으로 등고선 그리기 → 반사가 차오름(1.8초 이하)
+      this.reveal = u;
       if (u >= 1) this.introStart = -1;
     }
   }
 
-  private draw(now: number, _dt: number) {
+  private place(t: number) {
+    const [fx, fy, fs] = this.frame;
+    const aspect = this.cssW / this.cssH;
+    this.camera.aspect = aspect;
+    // 정수리~턱이 화면 높이의 (배율×0.62)가 되도록 거리를 정한다. 배율 0.8 → 약 50%(목까지 보면 약 72%)
+    const visH = this.headSpan / (0.62 * Math.max(0.1, fs));
+    const dist = visH / (2 * Math.tan((FOV * Math.PI) / 360));
+    this.camera.position.set(0, 0, dist);
+    this.camera.near = Math.max(0.1, dist - this.headHeight * 2);
+    this.camera.far = dist + this.headHeight * 2;
+    this.camera.updateProjectionMatrix();
+    // 숨 쉬듯 미세한 위아래(진폭 약 1.5px)
+    const pxToWorld = visH / Math.max(1, this.cssH);
+    const breathe = this.animated ? Math.sin(t * ((2 * Math.PI) / 5.2)) * 1.5 * pxToWorld : 0;
+    this.pivot.position.set(fx * visH, -fy * visH + breathe, 0);
+    this.pivot.rotation.set(this.pitch, BASE_YAW + this.yaw, 0, 'YXZ');
+  }
+
+  private draw(now: number) {
     if (this.disposed) return;
-    const gl = this.gl;
-    const t = this.animated ? (now - this.startTime) / 1000 : 2.0;
+    const t = this.animated ? (now - this.startTime) / 1000 : 4.0;
     const p = this.params;
-    const lvl = this.state === 'speaking' || this.state === 'listening' ? this.level : 0;
-    const ripple = p.ripple * (0.25 + lvl * 1.6);
-    const mouth = p.mouth * Math.min(1, 0.15 + lvl * 1.3);
-    const scanY = 1.25 - ((t * 0.75) % 1) * 2.6;
+    const lvl = this.state === 'speaking' || this.state === 'listening' ? this.levelSmooth : 0;
+    const r = this.renderer;
+    this.place(t);
 
-    gl.bindVertexArray(this.vao);
-    // 1) 두상
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.viewport(0, 0, this.sceneW, this.sceneH);
-    gl.useProgram(this.headProg);
-    const hu = this.headU;
-    gl.uniform2f(hu.uRes!, this.sceneW, this.sceneH);
-    gl.uniform1f(hu.uTime!, t);
-    gl.uniform2f(hu.uRot!, this.yaw, this.pitch);
-    gl.uniform1f(hu.uRipple!, ripple);
-    gl.uniform1f(hu.uMouth!, mouth);
-    gl.uniform1f(hu.uScan!, p.scan);
-    gl.uniform1f(hu.uScanY!, scanY);
-    gl.uniform1f(hu.uExposure!, p.exposure);
-    gl.uniform3f(hu.uFrame!, this.frame[0], this.frame[1], this.frame[2]);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // 크롬 재질
+    const cu = this.cu;
+    cu.uTime.value = t;
+    cu.uFlow.value = p.flow * (1 + p.ripple * lvl * 1.4);
+    cu.uDensity.value = p.density * (1 + p.ripple * lvl * 0.5);
+    cu.uRim.value = p.rim + p.ripple * lvl * 0.6;
+    cu.uScan.value = p.scan;
+    const b = this.bounds;
+    const top = b.max.y - this.headHeight * 0.01;
+    const chin = this.chinY;
+    cu.uScanY.value = top + (chin - top) * ((t / 2.6) % 1);
+    cu.uMouth.value = p.mouth * (0.2 + lvl * 1.4);
+    cu.uAlert.value = p.alert;
+    cu.uReveal.value = this.reveal;
+    // 다시 그리기 띠: 상태가 바뀔 때, 대기 중에는 9~15초마다 한 번(1.1초)
+    if (this.animated && this.state === 'idle' && now > this.nextSweep && this.sweepStart < 0) this.sweepStart = now;
+    if (this.sweepStart >= 0) {
+      const sw = (now - this.sweepStart) / 1100;
+      if (sw >= 1) {
+        this.sweepStart = -1;
+        this.nextSweep = now + 9000 + Math.random() * 6000;
+        cu.uSweep.value = -1;
+      } else cu.uSweep.value = (1 - Math.pow(1 - sw, 2)) * 1.3; // 띠 뒤쪽(0.28)까지 다 지나가게 끝을 넘긴다
+    } else cu.uSweep.value = -1;
+    this.chrome.material.envMapIntensity = p.exposure * (1 + p.mouth * lvl * 0.06);
 
-    // 2) ASCII/디더
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.asciiProg);
-    const au = this.asciiU;
+    // 1) 두상 → 장면 버퍼(MSAA)
+    r.setRenderTarget(this.sceneRT);
+    r.setClearColor(0x000000, 0);
+    r.clear();
+    if (this.head) r.render(this.scene, this.camera);
+
+    // 2) 블룸(높음 등급만): 밝은 곳만 1/4 해상도로 흐림
+    if (this.profile.bloom && this.animated) {
+      this.quad.material = this.brightMat;
+      this.brightMat.uniforms.tSrc!.value = this.sceneRT.texture;
+      r.setRenderTarget(this.bloomA);
+      r.render(this.post, this.ortho);
+      this.quad.material = this.blurMat;
+      const bw = this.bloomA.width,
+        bh = this.bloomA.height;
+      for (let i = 0; i < 2; i++) {
+        this.blurMat.uniforms.tSrc!.value = this.bloomA.texture;
+        (this.blurMat.uniforms.uDir!.value as Vector2).set(1 / bw, 0);
+        r.setRenderTarget(this.bloomB);
+        r.render(this.post, this.ortho);
+        this.blurMat.uniforms.tSrc!.value = this.bloomB.texture;
+        (this.blurMat.uniforms.uDir!.value as Vector2).set(0, 1 / bh);
+        r.setRenderTarget(this.bloomA);
+        r.render(this.post, this.ortho);
+      }
+    }
+
+    // 3) 합성 → 화면
+    this.quad.material = this.compMat;
+    const u = this.compMat.uniforms;
     const dpr = this.dpr();
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-    gl.uniform1i(au.uScene!, 0);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
-    gl.uniform1i(au.uAtlas!, 1);
-    gl.uniform2f(au.uCanvas!, this.canvas.width, this.canvas.height);
-    gl.uniform1f(au.uCell!, Math.round(this.profile.cell * dpr));
-    gl.uniform1f(au.uDitherPx!, Math.max(1, Math.round(this.profile.ditherPx * dpr)));
-    gl.uniform1f(au.uGlyphs!, this.atlasCount);
-    gl.uniform1i(au.uMode!, MODE_INDEX[this.mode]);
-    gl.uniform1f(au.uTime!, t);
-    gl.uniform1f(au.uScramble!, p.scramble);
-    gl.uniform1f(au.uAlert!, p.alert);
-    gl.uniform1f(au.uMouth!, mouth);
-    gl.uniform1f(au.uFlow!, this.animated ? p.flow : 0);
-    gl.uniform1f(au.uAssemble!, this.assemble);
-    gl.uniform3f(au.uBg!, ...BG);
-    gl.uniform3f(au.uInk!, ...INK);
-    gl.uniform3f(au.uRed!, ...RED);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    u.tScene!.value = this.sceneRT.texture;
+    u.tBloom!.value = this.bloomA.texture;
+    u.tAtlas!.value = this.atlasTex;
+    (u.uRes!.value as Vector2).set(this.canvas.width, this.canvas.height);
+    u.uCell!.value = Math.round(this.profile.cell * dpr);
+    u.uDitherPx!.value = Math.max(1, Math.round(this.profile.ditherPx * dpr));
+    u.uGlyphs!.value = this.atlasCount;
+    u.uTime!.value = t;
+    u.uDissolve!.value = p.dissolve;
+    u.uBandY!.value = -0.15 + ((t / 1.9) % 1) * 1.3;
+    u.uBloom!.value = this.profile.bloom && this.animated ? 0.35 : 0;
+    u.uGrain!.value = this.animated ? 0.025 : 0.02;
+    u.uInvert!.value = now < this.invertUntil ? 1 : 0;
+    u.uExposure!.value = p.exposure;
+    u.uMode!.value = MODE_INDEX[this.mode];
+    r.setRenderTarget(null);
+    r.setClearColor(0x000000, 0);
+    r.clear();
+    r.render(this.post, this.ortho);
   }
 
   /** 첫 2초 프레임 시간을 재서 등급을 한 단계 내린다 */
   private measure(now: number, workMs: number, gapMs: number) {
-    if (!this.probeDone) {
+    if (!this.probeDone && this.head) {
       this.probeFrames.push(Math.max(workMs, gapMs));
       if (now - this.startTime > 2000 && this.probeFrames.length > 10) {
         const sorted = [...this.probeFrames].sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)]!;
         const next = downgrade(this.profile.tier, median);
         this.probeDone = true;
-        if (next !== this.profile.tier) {
-          this.profile = PROFILES[next];
-          this.resize();
-          this.syncLoop();
-        }
+        if (next !== this.profile.tier) this.setTier(next);
       }
     }
     const acc = this.statsAcc;
@@ -367,62 +583,32 @@ export class FaceEngine {
   }
 
   private resize() {
+    if (this.disposed) return;
     const rect = this.canvas.getBoundingClientRect();
+    this.cssW = Math.max(1, rect.width);
+    this.cssH = Math.max(1, rect.height);
     const dpr = this.dpr();
-    const w = Math.max(1, Math.round(rect.width * dpr));
-    const h = Math.max(1, Math.round(rect.height * dpr));
-    this.canvas.width = w;
-    this.canvas.height = h;
-    this.sceneW = Math.max(1, Math.round(rect.width / this.profile.sceneDiv));
-    this.sceneH = Math.max(1, Math.round(rect.height / this.profile.sceneDiv));
-    const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.sceneW, this.sceneH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneTex, 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.cssW, this.cssH, false);
+    const w = Math.max(1, Math.round(this.cssW * dpr));
+    const h = Math.max(1, Math.round(this.cssH * dpr));
+    this.sceneRT.setSize(w, h);
+    this.bloomA.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
+    this.bloomB.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.buildAtlas();
     this.kick();
   }
 
   private buildAtlas() {
     const atlas = buildGlyphAtlas(this.glyphSet, Math.round(this.profile.cell * this.dpr()));
-    const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.atlasTex?.dispose();
+    const tex = new CanvasTexture(atlas.canvas);
+    tex.flipY = false;
+    tex.minFilter = NearestFilter;
+    tex.magFilter = NearestFilter;
+    tex.generateMipmaps = false;
+    this.atlasTex = tex;
     this.atlasCount = atlas.count;
   }
-
-  private program(vs: string, fs: string): WebGLProgram {
-    const gl = this.gl;
-    const compile = (type: number, src: string) => {
-      const sh = gl.createShader(type)!;
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('SHADER: ' + gl.getShaderInfoLog(sh));
-      return sh;
-    };
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
-    gl.bindAttribLocation(prog, 0, 'aPos');
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('LINK: ' + gl.getProgramInfoLog(prog));
-    return prog;
-  }
-
-  private uniforms(prog: WebGLProgram, names: string[]): Uniforms {
-    const out: Uniforms = {};
-    for (const n of names) out[n] = this.gl.getUniformLocation(prog, n);
-    return out;
-  }
 }
+
