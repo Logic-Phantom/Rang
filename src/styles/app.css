@@ -1391,6 +1391,68 @@ a.readout:hover .r-value {
   }
 }
 
+/* ---------------- Rang 2.0: 작업함·기억·설정 보조 ---------------- */
+.filter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px;
+  gap: var(--gutter);
+  align-items: end;
+  margin-top: 48px;
+}
+.card-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+}
+.card-fields label {
+  display: grid;
+  gap: 4px;
+}
+.card-fields select,
+.select-sm {
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  background: var(--void);
+  border: 1px solid var(--rule-2);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.select-sm option,
+.card-fields select option {
+  background: var(--plate);
+}
+.note.pre {
+  white-space: pre-wrap;
+}
+.break {
+  overflow-wrap: anywhere;
+}
+.line-flat[data-severity='critical'][data-acked='false'] .line-main > span:first-child {
+  font-weight: 700;
+}
+.line-flat[data-acked='true'],
+.line-flat[data-expired='true'] {
+  color: var(--mute);
+}
+.line-flat[data-group-start='true'] {
+  border-top: 1px solid var(--rule-2);
+}
+.line-meta[data-state='failed'],
+.line-meta[data-state='timed_out'],
+.line-meta[data-state='unknown'] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 767px) {
+  .filter-row {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
 .inapp {
   position: fixed;
   inset: 0 0 auto 0;

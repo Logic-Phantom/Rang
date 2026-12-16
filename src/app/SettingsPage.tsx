@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { SettingsDto } from '@shared/types';
+import { CHANGE_CATEGORIES, CHANGE_CATEGORY_LABEL, type CalendarStatusDto, type NotifyPrefsDto, type RoutineDto, type SettingsDto } from '@shared/types';
 import { COPY } from '@/copy';
 import { face } from '@/face/controller';
 import { api } from '@/lib/api';
@@ -136,6 +136,10 @@ export function SettingsPage({ session }: { session: SessionDto }) {
             )}
           </div>
         </Section>
+
+        <CalendarSection onMsg={setMsg} />
+        <RoutineSection onMsg={setMsg} />
+        <NotifySection onMsg={setMsg} />
 
         <Section title={T.sections.holdings}>
           <p className="note">{T.holdingsLead}</p>
@@ -274,4 +278,247 @@ function kakaoCode(detail: string, status: number): string {
     /* 본문이 JSON 이 아니면 HTTP 상태만 */
   }
   return `HTTP ${status}`;
+}
+
+// ---------------- Rang 2.0 설정 ----------------
+function CalendarSection({ onMsg }: { onMsg: (m: string) => void }) {
+  const T = COPY.settings;
+  const [st, setSt] = useState<CalendarStatusDto | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => {
+    api<CalendarStatusDto>('/api/calendar/status')
+      .then(setSt)
+      .catch(() => setSt(null));
+  }, []);
+  const label = !st ? T.checking : st.connected ? T.calendarOn : st.needsReauth ? T.calendarReauth : st.configured ? T.calendarOff : T.calendarNotConfigured;
+  return (
+    <Section title={T.sections.calendar}>
+      <p className="mono">{T.calendarState(label)}</p>
+      <p className="note">{st?.demo ? T.calendarDemo : T.calendarLead}</p>
+      {st && !st.configured && <p className="note">{T.calendarSetup}</p>}
+      {st?.redirectUri && !st.connected && <p className="mono note break">{T.calendarRedirect(st.redirectUri)}</p>}
+      {st?.lastError && (
+        <p className="alert-line" role="status">
+          <span className="mono">!</span>
+          {T.calendarError(kstDate(st.lastError.at, true), st.lastError.detail)}
+        </p>
+      )}
+      {st && st.configured && !st.demo && (
+        <div className="actions">
+          <a className="btn" href="/api/calendar/connect">
+            {st.connected ? T.kakaoReconnect : T.calendarConnect}
+          </a>
+          {(st.connected || st.needsReauth) &&
+            (confirm ? (
+              <>
+                <span className="mono note">{T.calendarDisconnectConfirm}</span>
+                <button
+                  className="btn btn-primary"
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      setSt(await api<CalendarStatusDto>('/api/calendar/disconnect', { method: 'POST' }));
+                      onMsg(COPY.settings.saved);
+                    } catch (e) {
+                      onMsg((e as Error).message);
+                    }
+                    setConfirm(false);
+                  }}
+                >
+                  {T.calendarDisconnect}
+                </button>
+                <button className="btn" type="button" onClick={() => setConfirm(false)}>
+                  {COPY.memory.confirmNo}
+                </button>
+              </>
+            ) : (
+              <button className="btn" type="button" onClick={() => setConfirm(true)}>
+                {T.calendarDisconnect}
+              </button>
+            ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function RoutineSection({ onMsg }: { onMsg: (m: string) => void }) {
+  const T = COPY.settings;
+  const [list, setList] = useState<RoutineDto[] | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  useEffect(() => {
+    api<RoutineDto[]>('/api/routines')
+      .then(setList)
+      .catch(() => setList([]));
+  }, []);
+  const patch = async (r: RoutineDto, body: Partial<Pick<RoutineDto, 'paused' | 'skipNext'>>) => {
+    try {
+      const next = await api<RoutineDto>(`/api/routines/${r.id}`, { method: 'PATCH', body });
+      setList((xs) => xs?.map((x) => (x.id === r.id ? next : x)) ?? null);
+      onMsg(COPY.settings.saved);
+    } catch (e) {
+      onMsg((e as Error).message);
+    }
+  };
+  const remove = async (r: RoutineDto) => {
+    try {
+      await api(`/api/routines/${r.id}`, { method: 'DELETE' });
+      setList((xs) => xs?.filter((x) => x.id !== r.id) ?? null);
+      setConfirm(null);
+    } catch (e) {
+      onMsg((e as Error).message);
+    }
+  };
+  return (
+    <Section title={T.sections.routines}>
+      <p className="note">{T.routinesLead}</p>
+      {list?.length === 0 && <p className="mono note">{T.routinesEmpty}</p>}
+      <ul className="lines">
+        {list?.map((r) => (
+          <li key={r.id} className="line line-flat" data-confirm={confirm === r.id}>
+            <div className="line-main">
+              <span>{r.title}</span>
+              <span className="line-meta mono">
+                {r.scheduleText} · {r.paused ? T.routinePaused : r.nextRunAt ? T.routineNext(kstDate(r.nextRunAt, true)) : '-'}
+                {r.skipNext ? ` · ${T.routineSkipNext}` : ''}
+              </span>
+            </div>
+            {confirm === r.id ? (
+              <div className="line-actions confirm" role="group" aria-label={T.routineDeleteConfirm}>
+                <span className="mono">{T.routineDeleteConfirm}</span>
+                <button className="btn btn-primary" type="button" onClick={() => void remove(r)}>
+                  {COPY.memory.confirmYes}
+                </button>
+                <button className="btn" type="button" onClick={() => setConfirm(null)}>
+                  {COPY.memory.confirmNo}
+                </button>
+              </div>
+            ) : (
+              <div className="line-actions">
+                <button className="btn btn-sm" type="button" onClick={() => void patch(r, { paused: !r.paused })}>
+                  {r.paused ? T.routineResume : T.routinePause}
+                </button>
+                {!r.paused && (
+                  <button className="btn btn-sm" type="button" onClick={() => void patch(r, { skipNext: !r.skipNext })}>
+                    {r.skipNext ? T.routineUnskip : T.routineSkip}
+                  </button>
+                )}
+                <button className="btn btn-sm" type="button" onClick={() => setConfirm(r.id)}>
+                  {T.remove}
+                </button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function NotifySection({ onMsg }: { onMsg: (m: string) => void }) {
+  const T = COPY.settings;
+  const [p, setP] = useState<NotifyPrefsDto | null>(null);
+  useEffect(() => {
+    api<NotifyPrefsDto>('/api/notify/prefs')
+      .then(setP)
+      .catch(() => setP(null));
+  }, []);
+  const put = async (patch: Partial<NotifyPrefsDto>) => {
+    try {
+      setP(await api<NotifyPrefsDto>('/api/notify/prefs', { method: 'PUT', body: patch }));
+      onMsg(COPY.settings.saved);
+    } catch (e) {
+      onMsg((e as Error).message);
+    }
+  };
+  if (!p) return null;
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  return (
+    <Section title={T.sections.notify}>
+      <p className="note">{T.notifyLead}</p>
+      <p className="mono label">{T.notifyCategories}</p>
+      {CHANGE_CATEGORIES.map((c) => (
+        <label key={c} className="check">
+          <input type="checkbox" checked={p.categories[c]} onChange={(e) => void put({ categories: { ...p.categories, [c]: e.target.checked } })} />
+          <span className="box" aria-hidden="true" />
+          {CHANGE_CATEGORY_LABEL[c]}
+        </label>
+      ))}
+      <label className="check">
+        <input type="checkbox" checked={p.quietEnabled} onChange={(e) => void put({ quietEnabled: e.target.checked })} />
+        <span className="box" aria-hidden="true" />
+        <span>
+          {T.quiet}
+          <small>{T.quietHint}</small>
+        </span>
+      </label>
+      {p.quietEnabled && (
+        <div className="holding-form">
+          <div className="field">
+            <label className="mono label" htmlFor="q-from">
+              {T.quietFrom}
+            </label>
+            <select id="q-from" value={p.quietStart} onChange={(e) => void put({ quietStart: Number(e.target.value) })}>
+              {hours.map((h) => (
+                <option key={h} value={h}>
+                  {T.hour(h)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label className="mono label" htmlFor="q-to">
+              {T.quietTo}
+            </label>
+            <select id="q-to" value={p.quietEnd} onChange={(e) => void put({ quietEnd: Number(e.target.value) })}>
+              {hours.map((h) => (
+                <option key={h} value={h}>
+                  {T.hour(h)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={p.criticalAtNight} onChange={(e) => void put({ criticalAtNight: e.target.checked })} />
+        <span className="box" aria-hidden="true" />
+        {T.criticalAtNight}
+      </label>
+      <div className="holding-form">
+        <div className="field">
+          <label className="mono label" htmlFor="n-market">
+            {T.marketThreshold}
+          </label>
+          <input id="n-market" type="number" min={0.5} max={30} step={0.5} defaultValue={p.marketThreshold} onBlur={(e) => void put({ marketThreshold: Number(e.target.value) })} />
+        </div>
+        <div className="field">
+          <label className="mono label" htmlFor="n-fixed">
+            {T.fixedcostThreshold}
+          </label>
+          <input id="n-fixed" type="number" min={1} max={100} step={1} defaultValue={p.fixedcostThreshold} onBlur={(e) => void put({ fixedcostThreshold: Number(e.target.value) })} />
+        </div>
+      </div>
+      <div className="field">
+        <label className="mono label" htmlFor="n-kw">
+          {T.keywords}
+        </label>
+        <input
+          id="n-kw"
+          defaultValue={p.cheongyakKeywords.join(', ')}
+          placeholder={T.keywordsHint}
+          maxLength={200}
+          onBlur={(e) =>
+            void put({
+              cheongyakKeywords: e.target.value
+                .split(/[,，]/)
+                .map((x) => x.trim())
+                .filter(Boolean)
+                .slice(0, 10),
+            })
+          }
+        />
+      </div>
+    </Section>
+  );
 }

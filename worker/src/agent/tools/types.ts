@@ -8,6 +8,8 @@ export interface ToolContext {
   deps: AppDeps;
   settings: SettingsDto;
   userText: string;
+  /** 승인 후 실행일 때 작업 id(멱등 키·실행 추적 연결용) */
+  taskId?: string;
 }
 
 export interface ToolOutput {
@@ -28,6 +30,10 @@ export interface ApprovalPlan {
   where: string;
   reversible: string;
   dueAt?: string | null;
+  /** 승인 카드에 보여 준 값 그대로 실행하도록 확정한 인자(예: 해석한 일정 시각·대상 일정 id). 없으면 원래 인자 */
+  resolvedArgs?: Record<string, unknown>;
+  /** 승인 카드를 만들 수 없는 이유(대상이 없거나 여러 개, 연결 안 됨). 있으면 카드 대신 이 문장으로 답한다 */
+  refuse?: string;
 }
 
 export interface ToolDef<A = Record<string, unknown>> {

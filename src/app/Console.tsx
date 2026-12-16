@@ -44,7 +44,7 @@ export function Console({ session }: { session: SessionDto }) {
     if (localStorage.getItem(BRIEF_KEY) === todayKst()) return;
     const t = setTimeout(() => {
       localStorage.setItem(BRIEF_KEY, todayKst());
-      void send('오늘 브리핑', false, { proactive: true });
+      void send(COPY.proactive, false, { proactive: true });
     }, 1600);
     return () => clearTimeout(t);
     // 처음 한 번만

@@ -12,7 +12,7 @@ import { geminiAnswer, isGeneralQuestion } from './providers/gemini';
 import { estimateNeurons, workersAiChat, type LlmMessage, type LlmTool } from './providers/workersAi';
 import { addUsage, createTask, getTask, logTurn, usageToday } from './repo';
 import { getTool, TOOLS } from './tools/registry';
-import { say, type ToolContext, type ToolOutput } from './tools/types';
+import { say, type ApprovalPlan, type ToolContext, type ToolOutput } from './tools/types';
 import { leaksRaw, Vault, type Json } from './vault';
 
 export interface AgentInput {
@@ -138,8 +138,12 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
   const policy = approvalPolicyFor({ tool: tool.name, allowKey: `${tool.name}:${String(args.key ?? '')}`, risk: tool.risk, external: tool.external, autoAllowed });
   if (policy === 'blocked') return { kind: 'blocked', message: say(ctx, '이 작업은 차단 등급이라 하지 않아요.', '이건 차단 등급이라 안 해.'), events: [] };
   if (policy === 'required') {
-    const plan = tool.plan ? await tool.plan(ctx, args) : { title: tool.label, what: tool.label, where: '-', reversible: '확인 필요' };
-    const id = await createTask(ctx.env.DB, ctx.deps.now(), { title: plan.title, status: 'awaiting_approval', risk: tool.risk, tool: tool.name, args, what: plan.what, where: plan.where, reversible: plan.reversible, dueAt: plan.dueAt ?? null });
+    const plan: ApprovalPlan = tool.plan ? await tool.plan(ctx, args) : { title: tool.label, what: tool.label, where: '-', reversible: '확인 필요' };
+    // 승인 카드를 만들 수 없는 경우(대상 없음·여러 개·연결 안 됨): 카드 대신 이유로 답한다
+    if (plan.refuse) return { kind: 'output', output: { facts: { ok: false, refused: true }, sensitive: [], text: plan.refuse, sources: [] }, events: [] };
+    // 승인 카드에 보여 준 값(해석한 시각·대상 id) 그대로 실행되도록 확정 인자를 저장한다. 저장 전 다시 검증한다
+    const stored = plan.resolvedArgs ? tool.input.parse(plan.resolvedArgs) : args;
+    const id = await createTask(ctx.env.DB, ctx.deps.now(), { title: plan.title, status: 'awaiting_approval', risk: tool.risk, tool: tool.name, args: stored, what: plan.what, where: plan.where, reversible: plan.reversible, dueAt: plan.dueAt ?? null });
     const task = await getTask(ctx.env.DB, id);
     return { kind: 'approval', message: say(ctx, '외부에 영향을 주는 일이라 승인을 받고 진행할게요.', '외부에 영향을 주는 일이라 승인받고 할게.'), events: task ? [{ type: 'approval', task }] : [] };
   }
@@ -180,7 +184,7 @@ async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Recor
 async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
   const { env, deps } = ctx;
   const vault = new Vault();
-  const tools: LlmTool[] = Object.values(TOOLS).map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
+  const tools: LlmTool[] = toolsFor(ctx.userText).map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
   const messages: LlmMessage[] = [
     { role: 'system', content: SYSTEM(ctx.settings) },
     { role: 'user', content: ctx.userText },
@@ -242,18 +246,33 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
   }
 }
 
+/** LLM 에 넘길 도구 목록: 늘 쓰는 기본 도구 + 말에 맞는 묶음만(요청 토큰·뉴런 절약). 맞는 묶음이 없으면 기본만 */
+const BASE_TOOLS = ['briefing_today', 'weather', 'fixed_cost', 'market', 'cheongyak', 'holdings', 'hq_status', 'reminder', 'memory_recall', 'memory_propose', 'daily_plan', 'changes_recent', 'help'];
+const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
+  { re: /(일정|캘린더|약속|회의|미팅|스케줄|비어|시간\s*(돼|되)|예약)/, tools: ['calendar_list', 'calendar_free', 'calendar_create', 'calendar_update', 'calendar_delete'] },
+  { re: /(매일|매주|매월|매달|평일|주말|마다|루틴|반복)/, tools: ['routine_create', 'routine_list', 'routine_manage', 'routine_delete'] },
+  { re: /(자동화|워크플로|실행|돌려|돌린|재실행|깃허브|github|actions)/i, tools: ['workflow_status', 'workflow_rerun'] },
+  { re: /(조사|비교|자료|문서|기술|동향|https?:)/i, tools: ['research', 'research_compare'] },
+  { re: /(해지|예매|구매|탈퇴|전화|통화)/, tools: ['handoff', 'call_script'] },
+];
+export function toolsFor(text: string) {
+  const names = new Set(BASE_TOOLS);
+  for (const g of TOOL_GROUPS) if (g.re.test(text)) g.tools.forEach((n) => names.add(n));
+  return Object.values(TOOLS).filter((t) => names.has(t.name));
+}
+
 function dedupe(s: SourceChip[]): SourceChip[] {
   const seen = new Set<string>();
   return s.filter((x) => (seen.has(x.label) ? false : (seen.add(x.label), true)));
 }
 
 /** 승인 후 실행(작업함·승인 카드에서 호출) */
-export async function executeApproved(env: Env, deps: AppDeps, settings: SettingsDto, toolName: string, args: Record<string, unknown>): Promise<ToolOutput> {
+export async function executeApproved(env: Env, deps: AppDeps, settings: SettingsDto, toolName: string, args: Record<string, unknown>, taskId?: string): Promise<ToolOutput> {
   const tool = getTool(toolName);
   if (!tool) throw new Error('UNKNOWN_TOOL');
   if (tool.risk === 'A4') throw new Error('BLOCKED');
   const parsed = tool.input.parse(args);
-  return tool.run({ env, deps, settings, userText: '' }, parsed as Record<string, unknown>);
+  return tool.run({ env, deps, settings, userText: '', taskId }, parsed as Record<string, unknown>);
 }
 
 export type { Json };

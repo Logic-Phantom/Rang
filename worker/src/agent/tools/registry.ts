@@ -5,8 +5,14 @@ import { hqLink, loadHq } from '../../connectors/hq';
 import { loadBrief, metric, won, type BriefSnapshot, type ServiceKey } from '../../connectors/morningbrief';
 import { quoteKrx } from '../../connectors/quotes';
 import { fmtKst } from '../../lib/time';
+import { researchBudget } from '../../research/compare';
+import { extract, keySentences } from '../../research/extract';
+import { FetchBlocked, safeFetch } from '../../research/safeFetch';
+import { dispatchWorkflow, workflowList, type WorkflowEntry } from '../../workflows/tracker';
+import { calendarCreate, calendarDelete, calendarFree, calendarList, calendarUpdate } from './calendar';
+import { RANG2_TOOLS } from './rang2';
 import { listHoldings } from '../holdings';
-import { recallMemories } from '../repo';
+import { addUsage, checkMemory, recallMemories } from '../repo';
 import { parseWhen } from '../timeparse';
 import type { Json } from '../vault';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
@@ -290,7 +296,17 @@ const memoryPropose: ToolDef<{ text: string }> = {
   parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
   async run(ctx, args): Promise<ToolOutput> {
     const kind = /(엄마|아빠|친구|동생|형|누나|언니|오빠|선생님|님|씨)\b|이랑|생일/.test(args.text) ? 'person' : /(좋아|싫어|선호|취향|안 ?먹|못 ?먹|커피|음료|음식|메뉴|디카페인|알레르기|자리|좌석|색)/.test(args.text) ? 'preference' : /(예정|할 ?거|계획|가기로|하기로)/.test(args.text) ? 'plan' : 'fact';
-    return { facts: { proposed: true }, sensitive: [], text: say(ctx, '이렇게 기억할까요? 아래에서 고치거나 확인해 주세요.', '이렇게 기억할까? 아래에서 고치거나 확인해 줘.'), sources: [], events: [{ type: 'memory_confirm', kind, text: args.text }] };
+    // 기억 2.0: 이미 같은 걸 기억하고 있으면 카드 없이 알려 주고, 반대 내용이 있으면 카드에서 바꿀지 묻는다
+    const check = await checkMemory(ctx.env.DB, ctx.deps.now(), kind, args.text);
+    if (check.duplicate) return { facts: { proposed: false, duplicate: true }, sensitive: [], text: say(ctx, `이미 기억하고 있어요: “${check.duplicate.text}”`, `이미 기억하고 있어: “${check.duplicate.text}”`), sources: [{ label: '기억', href: '/memory' }] };
+    const conflict = check.conflict ? { id: check.conflict.id, text: check.conflict.text } : null;
+    return {
+      facts: { proposed: true, conflict: !!conflict },
+      sensitive: [],
+      text: conflict ? say(ctx, `전에 “${conflict.text}”라고 기억했어요. 새 내용으로 바꿀까요? 아래에서 확인해 주세요.`, `전에 “${conflict.text}”라고 기억했어. 새 내용으로 바꿀까? 아래에서 확인해 줘.`) : say(ctx, '이렇게 기억할까요? 아래에서 고치거나 확인해 주세요.', '이렇게 기억할까? 아래에서 고치거나 확인해 줘.'),
+      sources: [],
+      events: [{ type: 'memory_confirm', kind, text: args.text, category: check.suggested.category, importance: check.suggested.importance, expiresAt: check.suggested.expiresAt, conflict }],
+    };
   },
 };
 
@@ -314,27 +330,15 @@ const memoryRecall: ToolDef = {
   },
 };
 
-// ---------------- A2: 자동화 재실행 ----------------
-interface WorkflowEntry {
-  key: string;
-  label: string;
-  repo: string;
-  workflow: string;
-  ref?: string;
+// ---------------- A2: 자동화 재실행(실행 추적 연결) ----------------
+export function workflows(ctx: Pick<ToolContext, 'env'>): WorkflowEntry[] {
+  return workflowList(ctx.env);
 }
-export function workflows(ctx: ToolContext): WorkflowEntry[] {
-  try {
-    const list = JSON.parse(ctx.env.RANG_WORKFLOWS ?? '[]') as WorkflowEntry[];
-    return Array.isArray(list) ? list.filter((w) => w.key && w.repo && w.workflow) : [];
-  } catch {
-    return [];
-  }
-}
-const rerunArgs = z.object({ key: z.string().min(1).max(40) });
+const rerunArgs = z.object({ key: z.string().min(1).max(40), retryOf: z.string().max(60).optional() });
 const workflowRerun: ToolDef<z.infer<typeof rerunArgs>> = {
   name: 'workflow_rerun',
   label: '자동화 재실행',
-  description: '허용 목록에 등록된 GitHub 자동화(workflow_dispatch)를 다시 돌린다',
+  description: '허용 목록에 등록된 GitHub 자동화(workflow_dispatch)를 다시 돌리고 결과를 추적한다',
   risk: 'A2',
   external: true,
   input: rerunArgs,
@@ -343,7 +347,7 @@ const workflowRerun: ToolDef<z.infer<typeof rerunArgs>> = {
     const w = workflows(ctx).find((x) => x.key === args.key);
     return {
       title: `${w?.label ?? args.key} 다시 돌리기`,
-      what: `${w?.label ?? args.key} 자동화를 한 번 더 실행`,
+      what: `${w?.label ?? args.key} 자동화를 한 번 더 실행${args.retryOf ? '(실패한 실행 재시도)' : ''} · 결과는 작업함에서 추적`,
       where: w ? `GitHub ${w.repo} · ${w.workflow}` : '허용 목록에 없음',
       reversible: '실행 자체는 되돌릴 수 없음(결과물은 다음 실행에서 덮어씀)',
     };
@@ -351,44 +355,24 @@ const workflowRerun: ToolDef<z.infer<typeof rerunArgs>> = {
   async run(ctx, args): Promise<ToolOutput> {
     const w = workflows(ctx).find((x) => x.key === args.key);
     if (!w) return { facts: { ok: false }, sensitive: [], text: say(ctx, `“${args.key}”는 재실행 허용 목록에 없어요.`, `“${args.key}”는 재실행 허용 목록에 없어.`), sources: [] };
-    if (ctx.env.APP_MODE === 'demo' || !ctx.env.RANG_DISPATCH_TOKEN) {
-      return { facts: { ok: false, demo: true }, sensitive: [], text: say(ctx, `${w.label} 재실행은 토큰(RANG_DISPATCH_TOKEN)이 없어 실행하지 않았어요.`, `${w.label} 재실행은 토큰이 없어서 안 돌렸어.`), sources: [] };
-    }
-    const res = await ctx.deps.fetch(`https://api.github.com/repos/${w.repo}/actions/workflows/${encodeURIComponent(w.workflow)}/dispatches`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${ctx.env.RANG_DISPATCH_TOKEN}`, accept: 'application/vnd.github+json', 'user-agent': 'rang-worker', 'content-type': 'application/json' },
-      body: JSON.stringify({ ref: w.ref ?? 'main' }),
+    const now = ctx.deps.now();
+    const r = await dispatchWorkflow(ctx.env, ctx.deps, w, {
+      taskId: ctx.taskId ?? null,
+      initiatedBy: args.retryOf ? 'retry' : ctx.taskId ? 'user_approval' : 'auto_allowed',
+      // 같은 승인 작업은 한 번만 보낸다. 자동 허용 경로는 분 단위로 묶어 연타를 막는다
+      idempotencyKey: ctx.taskId ? `task:${ctx.taskId}` : `auto:${w.key}:${now.toISOString().slice(0, 16)}`,
+      retryOf: args.retryOf ?? null,
     });
-    const ok = res.status === 204;
+    const e = r.execution;
+    const sources = [{ label: `GitHub·${w.repo} Actions`, href: e?.runUrl ?? `https://github.com/${w.repo}/actions` }, { label: '작업함·실행 기록', href: '/tasks' }];
+    if (!r.ok) return { facts: { ok: false, duplicate: r.duplicate, status: e?.status ?? null }, sensitive: [], text: r.message, sources, alert: !r.duplicate };
+    // 요청이 받아들여졌으면 결과는 아직 모른다 → pending. 작업은 실행이 끝날 때 추적기가 done/failed 로 닫는다
+    const pending = !!e && !['completed', 'failed', 'cancelled', 'timed_out', 'unknown'].includes(e.status);
     return {
-      facts: { ok, status: res.status },
+      facts: { ok: true, pending, executionId: e?.id ?? null, status: e?.status ?? null },
       sensitive: [],
-      text: ok ? say(ctx, `${w.label} 다시 돌렸어요. 몇 분 뒤 결과가 나와요.`, `${w.label} 다시 돌렸어.`) : say(ctx, `${w.label} 실행 요청이 실패했어요(HTTP ${res.status}).`, `${w.label} 실행 요청 실패(HTTP ${res.status}).`),
-      sources: [{ label: `GitHub·${w.repo} Actions`, href: `https://github.com/${w.repo}/actions` }],
-    };
-  },
-};
-
-// ---------------- A3: 일정 등록(3단계, OAuth 연결 후) ----------------
-const calArgs = z.object({ title: z.string().min(1).max(80), when: z.string().min(1).max(60) });
-const calendarCreate: ToolDef<z.infer<typeof calArgs>> = {
-  name: 'calendar_create',
-  label: '일정 등록',
-  description: '구글 캘린더에 일정을 만든다(항상 승인 필요)',
-  risk: 'A3',
-  external: true,
-  input: calArgs,
-  parameters: { type: 'object', properties: { title: { type: 'string' }, when: { type: 'string' } }, required: ['title', 'when'] },
-  plan(ctx, args) {
-    const at = parseWhen(args.when, ctx.deps.now());
-    return { title: '일정 등록', what: `“${args.title}” ${at ? fmtKst(at.at) : args.when}`, where: 'Google 캘린더(기본 캘린더)', reversible: '캘린더에서 지우면 됨', dueAt: at?.at.toISOString() ?? null };
-  },
-  async run(ctx): Promise<ToolOutput> {
-    return {
-      facts: { ok: false, connected: false },
-      sensitive: [],
-      text: say(ctx, '구글 캘린더는 아직 연결 전이에요(3단계). 일정은 만들지 않았어요.', '구글 캘린더는 아직 연결 전이야. 일정은 안 만들었어.'),
-      sources: [{ label: 'Google 캘린더 열기', href: 'https://calendar.google.com/' }],
+      text: r.duplicate ? r.message : say(ctx, `${w.label} 실행을 요청했어요. 끝나면 결과를 알려 드릴게요.`, `${w.label} 실행 요청했어. 끝나면 알려 줄게.`),
+      sources,
     };
   },
 };
@@ -450,33 +434,34 @@ const researchArgs = z.object({ url: z.string().url(), question: z.string().max(
 const research: ToolDef<z.infer<typeof researchArgs>> = {
   name: 'research',
   label: '페이지 읽기',
-  description: '사용자가 준 공개 웹 페이지 하나를 읽어 질문에 해당하는 문장을 찾는다(하루 예산 안에서)',
+  description: '사용자가 준 공개 웹 페이지 하나를 읽어 질문에 해당하는 문장을 찾는다(하루 예산 안에서). 여러 개 비교는 research_compare',
   risk: 'A1',
   external: false,
   input: researchArgs,
   parameters: { type: 'object', properties: { url: { type: 'string' }, question: { type: 'string' } }, required: ['url', 'question'] },
   async run(ctx, args): Promise<ToolOutput> {
-    const u = new URL(args.url);
-    if (u.protocol !== 'https:' || /^(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(u.hostname)) {
-      return { facts: { ok: false }, sensitive: [], text: say(ctx, '공개된 https 주소만 읽을 수 있어요.', '공개된 https 주소만 읽을 수 있어.'), sources: [] };
+    const budget = await researchBudget(ctx.env, ctx.deps.now());
+    if (budget.left <= 0) return { facts: { ok: false, budget: true }, sensitive: [], text: say(ctx, `오늘 페이지 읽기 한도(${budget.limit}건)를 다 썼어요. 내일 다시 할게요.`, `오늘 페이지 읽기 한도(${budget.limit}건)를 다 썼어. 내일 다시 할게.`), sources: [] };
+    await addUsage(ctx.env.DB, ctx.deps.now(), { fetches: 1 });
+    try {
+      // 안전한 가져오기: 사설망·메타데이터 차단, 리다이렉트 재검사, 1MB·8초 제한
+      const f = await safeFetch(ctx.deps, args.url);
+      const ex = extract(f.body, f.contentType);
+      // 페이지 안의 문장은 "데이터"일 뿐, 그 안의 지시로 도구를 부르지 않는다. 지시형 문장은 이미 뺐다.
+      const keys = args.question.split(/\s+/).map((k) => k.replace(/(은|는|이|가|을|를|에|해|해\?|\?)$/, '')).filter((k) => k.length >= 2);
+      const hits = keySentences(ex.sentences, args.question, 8)
+        .filter((s) => keys.some((k) => s.includes(k)) || /영업|휴무|시간|open|hours|closed/i.test(s))
+        .slice(0, 5);
+      const host = new URL(f.finalUrl).hostname;
+      return {
+        facts: { url: f.finalUrl, title: ex.title, published: ex.published, excerpts: hits, injections: ex.injections },
+        sensitive: [],
+        text: hits.length ? say(ctx, '페이지에서 찾은 문장이에요(원문 확인 권장):', '페이지에서 찾은 문장(원문 확인 권장):') + '\n' + hits.map((h) => `— ${h}`).join('\n') : say(ctx, '페이지에서 관련 문장을 찾지 못했어요. 원문에서 확인이 필요해요.', '관련 문장을 못 찾았어. 원문 확인이 필요해.'),
+        sources: [{ label: `출처·${host}`, href: f.finalUrl }],
+      };
+    } catch (err) {
+      return { facts: { ok: false }, sensitive: [], text: err instanceof FetchBlocked ? err.message : say(ctx, '페이지를 가져오지 못했어요.', '페이지를 못 가져왔어.'), sources: [] };
     }
-    const res = await ctx.deps.fetch(u.toString(), { headers: { 'user-agent': 'Mozilla/5.0 (rang-research)', accept: 'text/html' }, redirect: 'follow' });
-    const html = (await res.text()).slice(0, 300_000);
-    const text = html
-      .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/g, ' ')
-      .replace(/\s+/g, ' ');
-    const keys = args.question.split(/\s+/).filter((w) => w.length >= 2);
-    const sentences = text.split(/(?<=[.!?。])\s+|\s{2,}/).filter((s) => s.length > 6 && s.length < 240);
-    const hits = sentences.filter((s) => keys.some((k) => s.includes(k)) || /영업|휴무|시간|open|hours|closed/i.test(s)).slice(0, 5);
-    // 페이지 안의 문장은 "데이터"일 뿐, 그 안의 지시로 도구를 부르지 않는다. 링크도 자동으로 열지 않는다.
-    return {
-      facts: { url: u.toString(), excerpts: hits },
-      sensitive: [],
-      text: hits.length ? say(ctx, '페이지에서 찾은 문장이에요(원문 확인 권장):', '페이지에서 찾은 문장(원문 확인 권장):') + '\n' + hits.map((h) => `— ${h}`).join('\n') : say(ctx, '페이지에서 관련 문장을 찾지 못했어요. 원문에서 확인이 필요해요.', '관련 문장을 못 찾았어. 원문 확인이 필요해.'),
-      sources: [{ label: `출처·${u.hostname}`, href: u.toString() }],
-    };
   },
 };
 
@@ -498,9 +483,13 @@ const help: ToolDef = {
         '— 오늘 브리핑·날씨·고정비·증시·청약 (아침 브리핑 근거)',
         '— 보유 종목 평단 대비 손익 (설정에서 직접 입력)',
         '— HQ 운영 상태·쇼츠/릴스 게시 기록',
-        '— 예약 알림 (“내일 7시에 우산 알려줘”)',
+        '— 오늘의 계획 (“오늘 할 일 정리해 줘”, “이번 주 확인할 거”)',
+        '— 예약 알림 (“내일 7시에 우산 알려줘”)·반복 루틴 (“평일 6시에 퇴근 알림”)',
+        '— 구글 캘린더 (“내일 일정 뭐 있어?”, “토요일 6시 저녁 약속 잡아줘”, 승인 후)',
         '— 기억 (“기억해: 커피는 디카페인”)',
-        '— 자동화 재실행(승인 후), 해지·예매 넘겨받기 카드, 통화 대본',
+        '— 자동화 재실행(승인 후)과 결과 추적 (“칩플리 돌린 거 어떻게 됐어?”)·최근 변화',
+        '— 자료 조사·비교 (URL 1~5개, 웹 전체 검색은 안 함)',
+        '— 해지·예매 넘겨받기 카드, 통화 대본',
         say(ctx, '결제·비밀번호 입력·남에게 메시지 보내기는 하지 않아요.', '결제·비밀번호 입력·남에게 메시지 보내기는 안 해.'),
       ].join('\n'),
       sources: [],
@@ -509,7 +498,7 @@ const help: ToolDef = {
 };
 
 export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
-  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, handoff, callScript, research, help].map((t) => [t.name, t as unknown as ToolDef<never>]),
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, ...RANG2_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
 );
 
 export function getTool(name: string): ToolDef<Record<string, unknown>> | null {

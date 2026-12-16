@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { DEFAULT_SETTINGS, type SettingsDto } from '../../../shared/types';
 import { countPendingApprovals } from '../agent/repo';
 import { loadHq } from '../connectors/hq';
+import { countUnackedCritical } from '../watch/store';
 import type { AppDeps, Env } from '../env';
 import { first, run } from '../lib/db';
 import { tooMany, unauthorized } from '../lib/http';
@@ -53,7 +54,9 @@ export function authRoutes(deps: AppDeps) {
     session = await renewPersistentSession(c as AppContext, token, session, now);
     const settings = { ...DEFAULT_SETTINGS, ...(await getSetting<Partial<SettingsDto>>(c.env.DB, SETTINGS_KEY, {})) };
     const hq = await loadHq(c.env, deps);
-    const alerts = [...hq.openIncidents.map((i) => `HQ 장애: ${i.title}`), ...hq.expiringTokens.map((t) => `토큰 만료 임박: ${t.name}`)];
+    // 확인 안 한 중요 변화(자동화 실패·연결 만료 등, 48시간 안)도 얼굴 alert 로 올린다
+    const critical = await countUnackedCritical(c.env.DB, new Date(deps.now().getTime() - 48 * 3600_000).toISOString()).catch(() => []);
+    const alerts = [...hq.openIncidents.map((i) => `HQ 장애: ${i.title}`), ...hq.expiringTokens.map((t) => `토큰 만료 임박: ${t.name}`), ...critical.slice(0, 3).map((x) => x.title)];
     return c.json({ ok: true, data: { authenticated: true, csrfToken: session.csrfToken, mode: c.env.APP_MODE, settings, pendingApprovals: await countPendingApprovals(c.env.DB), alerts } });
   });
 

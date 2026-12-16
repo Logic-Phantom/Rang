@@ -1,8 +1,12 @@
 // 랭 — Cloudflare Worker 설정
 // - 비밀 값(ADMIN_PASSWORD_HASH, RANG_ENCRYPTION_KEY, RANG_READ_TOKEN, RANG_SHARE_KEY, RANG_LINK_SECRET,
-//   RANG_DISPATCH_TOKEN, GEMINI_API_KEY, VAPID_PRIVATE_KEY, KAKAO_REST_API_KEY, KAKAO_CLIENT_SECRET)은
-//   `wrangler secret put` 으로만 넣는다. 이 파일에 적지 않는다.
-// - Cron 을 쓰지 않는다(무료 5개가 이미 다 쓰임). 예약 알림은 Durable Object 알람(Agenda).
+//   RANG_DISPATCH_TOKEN, GEMINI_API_KEY, VAPID_PRIVATE_KEY, KAKAO_REST_API_KEY, KAKAO_CLIENT_SECRET,
+//   GOOGLE_CLIENT_SECRET)은 `wrangler secret put` 으로만 넣는다. 이 파일에 적지 않는다.
+// - Rang 2.0 선택 vars(없으면 기본값): GOOGLE_CLIENT_ID(공개값이지만 저장소에 적지 않고 secret 으로 넣어도 됨),
+//   GOOGLE_CALENDAR_ID(기본 primary), RESEARCH_DAILY_FETCH_LIMIT(기본 30). Google Redirect URI 는
+//   {PUBLIC_BASE_URL}/api/calendar/callback.
+// - Cron 을 쓰지 않는다(무료 5개가 이미 다 쓰임). 리마인더·루틴·실행 추적·변화 감지·알림 묶음·정리는
+//   모두 Durable Object 알람(Agenda) 하나가 가장 이른 할 일 시각에 깨어 처리한다.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "rang",

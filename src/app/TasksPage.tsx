@@ -1,6 +1,7 @@
 // 작업함: 승인 대기(반전 띠, 맨 위) → 진행 중 → 완료. 각 작업은 한 줄 요약 + 오른쪽 모노 시각, 누르면 진행 기록이 펼쳐진다.
+// Rang 2.0: 그 아래에 실행 추적(RUNS: GitHub 실제 결과·다시 시도), 변화 감지(CHANGES: 확인), 루틴 실행 기록을 둔다.
 import { useCallback, useEffect, useState } from 'react';
-import { RISK_LABEL, TASK_STATUS_LABEL, type TaskDto } from '@shared/types';
+import { CHANGE_CATEGORY_LABEL, EXECUTION_STATUS_LABEL, RISK_LABEL, TASK_STATUS_LABEL, type ChangeEventDto, type RoutineRunDto, type TaskDto, type WorkflowExecutionDto } from '@shared/types';
 import { ApprovalCard } from '@/chat/Message';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
@@ -15,10 +16,23 @@ const RUNNING: TaskDto['status'][] = ['planned', 'running'];
 export function TasksPage() {
   const [tasks, setTasks] = useState<TaskDto[] | null>(null);
   const [error, setError] = useState('');
+  const [execs, setExecs] = useState<WorkflowExecutionDto[] | null>(null);
+  const [changes, setChanges] = useState<ChangeEventDto[] | null>(null);
+  const [runs, setRuns] = useState<RoutineRunDto[] | null>(null);
+  const [note, setNote] = useState('');
   const load = useCallback(() => {
     api<TaskDto[]>('/api/tasks')
       .then(setTasks)
       .catch((e) => setError((e as Error).message));
+    api<WorkflowExecutionDto[]>('/api/workflows/executions')
+      .then(setExecs)
+      .catch(() => setExecs([]));
+    api<ChangeEventDto[]>('/api/changes?limit=30')
+      .then(setChanges)
+      .catch(() => setChanges([]));
+    api<RoutineRunDto[]>('/api/routines/runs?limit=20')
+      .then(setRuns)
+      .catch(() => setRuns([]));
   }, []);
   useEffect(load, [load]);
 
@@ -27,6 +41,27 @@ export function TasksPage() {
     void refreshSession();
   };
   const cancel = async (id: string) => replace(await api<TaskDto>(`/api/tasks/${id}/cancel`, { method: 'POST' }));
+  const retry = async (id: string) => {
+    try {
+      const t = await api<TaskDto>(`/api/workflows/executions/${id}/retry`, { method: 'POST' });
+      setTasks((ts) => (ts?.some((x) => x.id === t.id) ? ts : [t, ...(ts ?? [])]));
+      setNote(COPY.tasks.retryCreated);
+      void refreshSession();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const ack = async (id?: string) => {
+    try {
+      await api(id ? `/api/changes/${id}/ack` : '/api/changes/ack-all', { method: 'POST' });
+      const at = new Date().toISOString();
+      setChanges((cs) => cs?.map((c) => (!id || c.id === id ? { ...c, acknowledgedAt: c.acknowledgedAt ?? at } : c)) ?? null);
+      void refreshSession();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const waiting = tasks?.filter((t) => t.status === 'awaiting_approval') ?? [];
   const running = tasks?.filter((t) => RUNNING.includes(t.status)) ?? [];
@@ -39,6 +74,11 @@ export function TasksPage() {
         {error && (
           <p className="alert-line" role="alert">
             <span className="mono">!</span> {error}
+          </p>
+        )}
+        {note && (
+          <p className="mono note" role="status">
+            {note}
           </p>
         )}
         {tasks === null && <p className="mono note">{COPY.tasks.loading}</p>}
@@ -61,6 +101,9 @@ export function TasksPage() {
             <TaskSection title={COPY.tasks.done} label={TASK_STATUS_LABEL.done} tasks={done} />
           </>
         )}
+        {execs && <ExecutionSection execs={execs} onRetry={retry} />}
+        {changes && <ChangeSection changes={changes} onAck={ack} />}
+        {runs && runs.length > 0 && <RoutineRunSection runs={runs} />}
       </div>
     </main>
   );
@@ -102,6 +145,144 @@ function TaskSection({ title, label, tasks, onCancel }: { title: string; label: 
                   </button>
                 )}
               </div>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ExecutionSection({ execs, onRetry }: { execs: WorkflowExecutionDto[]; onRetry: (id: string) => void }) {
+  return (
+    <section className="section" aria-label={COPY.tasks.executionsLead}>
+      <h2 className="section-title mono">
+        {COPY.tasks.executions} <span>{execs.length}</span>
+      </h2>
+      <p className="note">{COPY.tasks.executionsLead}</p>
+      {execs.length === 0 && <p className="mono note">{COPY.tasks.executionsEmpty}</p>}
+      <ul className="lines">
+        {execs.map((e) => (
+          <li key={e.id}>
+            <details className="line">
+              <summary>
+                <span className="line-main">{e.workflowName}</span>
+                <span className="line-meta mono" data-state={e.status}>
+                  {EXECUTION_STATUS_LABEL[e.status]}
+                  {e.retryCount ? ` · ${COPY.tasks.attempt(e.retryCount)}` : ''}
+                </span>
+                <span className="line-time mono">{fmt(e.completedAt ?? e.startedAt ?? e.requestedAt)}</span>
+              </summary>
+              <div className="line-detail">
+                <p className="mono note">
+                  {e.repository} · {e.branch}
+                </p>
+                <ol className="timeline mono" aria-label={COPY.tasks.timeline}>
+                  <li>
+                    <time>{fmt(e.requestedAt)}</time> {EXECUTION_STATUS_LABEL.dispatching}
+                  </li>
+                  {e.startedAt && (
+                    <li>
+                      <time>{fmt(e.startedAt)}</time> {EXECUTION_STATUS_LABEL.in_progress}
+                    </li>
+                  )}
+                  {e.completedAt && (
+                    <li>
+                      <time>{fmt(e.completedAt)}</time> {EXECUTION_STATUS_LABEL[e.status]}
+                      {e.conclusion ? ` · ${e.conclusion}` : ''}
+                    </li>
+                  )}
+                </ol>
+                {e.error && <p className="note">{e.error}</p>}
+                <div className="actions">
+                  {e.runUrl && (
+                    <a className="btn" href={e.runUrl} target="_blank" rel="noopener noreferrer">
+                      {COPY.tasks.openRun} ↗
+                    </a>
+                  )}
+                  {e.retryable && (
+                    <button className="btn" type="button" onClick={() => onRetry(e.id)} title={COPY.tasks.retryLead}>
+                      {COPY.tasks.retry}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ChangeSection({ changes, onAck }: { changes: ChangeEventDto[]; onAck: (id?: string) => void }) {
+  const open = changes.filter((c) => !c.acknowledgedAt && c.severity !== 'info').length;
+  return (
+    <section className="section" aria-label={COPY.tasks.changesLead}>
+      <h2 className="section-title mono">
+        {COPY.tasks.changes} <span>{open}</span>
+      </h2>
+      <p className="note">{COPY.tasks.changesLead}</p>
+      {changes.length === 0 && <p className="mono note">{COPY.tasks.changesEmpty}</p>}
+      {open > 0 && (
+        <div className="actions">
+          <button className="btn btn-sm" type="button" onClick={() => onAck()}>
+            {COPY.tasks.ackAll}
+          </button>
+        </div>
+      )}
+      <ul className="lines">
+        {changes.map((c) => (
+          <li key={c.id} className="line line-flat" data-severity={c.severity} data-acked={!!c.acknowledgedAt}>
+            <div className="line-main">
+              <span>
+                {c.href ? (
+                  <a href={c.href} target={c.href.startsWith('/') ? undefined : '_blank'} rel="noopener noreferrer">
+                    {c.title}
+                  </a>
+                ) : (
+                  c.title
+                )}
+              </span>
+              <span className="line-meta mono">
+                {fmt(c.detectedAt)} · {CHANGE_CATEGORY_LABEL[c.category]} · {COPY.tasks.severity[c.severity]} · {c.acknowledgedAt ? COPY.tasks.acked : COPY.tasks.notifyState[c.notifyState]}
+              </span>
+              {c.detail && <span className="note">{c.detail}</span>}
+            </div>
+            {!c.acknowledgedAt && (
+              <div className="line-actions">
+                <button className="btn btn-sm" type="button" onClick={() => onAck(c.id)}>
+                  {COPY.tasks.ack}
+                </button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function RoutineRunSection({ runs }: { runs: RoutineRunDto[] }) {
+  return (
+    <section className="section" aria-label={COPY.tasks.routineRuns}>
+      <h2 className="section-title mono">
+        {COPY.tasks.routineRuns} <span>{runs.length}</span>
+      </h2>
+      <ul className="lines">
+        {runs.map((r) => (
+          <li key={r.id}>
+            <details className="line">
+              <summary>
+                <span className="line-main">{r.routineTitle}</span>
+                <span className="line-meta mono">{COPY.tasks.runStatus[r.status]}</span>
+                <span className="line-time mono">{fmt(r.scheduledFor)}</span>
+              </summary>
+              {r.result && (
+                <div className="line-detail">
+                  <p className="note pre">{r.result}</p>
+                </div>
+              )}
             </details>
           </li>
         ))}

@@ -13,10 +13,15 @@
  └ sw.js (셸 캐시 + 페이로드 없는 푸시)         ├ vault.ts ({{v:key}} 자리표시자)
                                               └ grounding.ts (숫자·URL 근거 검사)
                                          D1  : 세션·기억·작업·대화·보유종목·사용량·감사
-                                         DO  : Agenda (알람으로 리마인더·대화 압축)
+                                               + 실행 기록·변화·루틴(0002_rang2)
+                                         DO  : Agenda (알람 하나: 리마인더·루틴·실행 추적·
+                                               변화 감지·알림 묶음·정리)
                                          외부: MorningBrief(state 브랜치, 암호문)
                                                AutoMateHQ(Service Binding, 읽기 전용)
                                                Yahoo 시세 · 카카오 나에게 보내기 · Web Push
+                                               GitHub Actions(dispatch + run 추적)
+                                               Google 캘린더(OAuth PKCE, 암호화 토큰)
+                                               사용자가 준 URL(안전 읽기)
 ```
 
 ## 얼굴 렌더링
@@ -41,6 +46,37 @@
 6. **근거 검사** `grounding.ts`: 답변의 숫자·URL이 도구 근거에 없으면 "확인 필요"로 바꾼다.
 7. **SSE 이벤트**: `state`(얼굴 상태) · `delta` · `sources` · `approval` · `memory_confirm` · `handoff` · `budget` · `done`.
 
+## Rang 2.0 기능 흐름
+
+하루에 일어난 일을 알아채고(변화 감지) → 할 일을 제안하고(오늘의 계획) → 승인한 일의 결과까지 책임진다(실행 추적).
+
+```
+ 승인(A2) ─► workflow_rerun ─► dispatch(return_run_details) ─► workflow_executions(accepted)
+                                                                 │ Agenda: 백오프 확인(≤30회)
+                                                                 ▼
+                                    run 연결 → in_progress → completed / failed / timed_out / unknown
+                                                                 │  작업 done/failed, 실패 단계 이름
+                                                                 ▼
+ HQ·브리핑·청약·고정비·시장·시스템 ─► watch/detect.ts ─► change_events(지문 UNIQUE)
+                                                                 │  notify: 중요=즉시, 나머지=3시간 묶음,
+                                                                 │  조용한 시간·분류 끄기
+                                                                 ▼
+ 일정·리마인더·승인 대기·기억·루틴 ─► plan/dailyPlan.ts(규칙 점수) ─► "오늘 할 일 정리" · 첫 화면 안부
+                                                                          · 루틴(daily_plan)
+```
+
+| 기능 | 코드 | 표 | 대화 예 |
+|---|---|---|---|
+| 실행 추적 | `workflows/tracker.ts` | `workflow_executions` | "칩플리 돌린 거 어떻게 됐어?" |
+| 오늘의 계획 | `plan/dailyPlan.ts` | (읽기만) | "오늘 할 일 정리해 줘", "이번 주 확인할 거" |
+| 변화 감지·알림 | `watch/{detect,store,engine}.ts`, `notify/notify.ts` | `change_snapshots`, `change_events` | "오늘 무슨 일 있었어?" |
+| Google 캘린더 | `connectors/gcal.ts`, `agent/tools/calendar.ts` | settings(암호문) | "내일 일정", "금요일 3시 시간 돼?", "치과 일정 3시로 옮겨줘" |
+| 반복 루틴 | `routines/{schedule,engine,actions}.ts` | `routines`, `routine_runs` | "평일 퇴근 시간에 운동 가라고 알려줘" |
+| 기억 2.0 | `memory/memory2.ts`, `agent/repo.ts` | `memories`(+분류·중요도·만료) | "기억해: 이번 주만 야근" |
+| 조사 2.0 | `research/{safeFetch,extract,compare}.ts` | `usage_daily.fetches` | "https://a… https://b… 비교해줘" |
+
+에이전트 쪽 변경은 세 가지뿐이다: 규칙 파서에 새 규칙, `ApprovalPlan.resolvedArgs/refuse`(DECISIONS D-18), LLM 에 넘기는 도구 묶음 `toolsFor()`(D-20). 루프·SSE·정책은 그대로다.
+
 ## 데이터 연동
 
 | 대상 | 방식 | 비밀 이름 |
@@ -51,6 +87,9 @@
 | 시세 | Yahoo chart 엔드포인트, `.KS` → `.KQ` 순 | 없음 |
 | 카카오 | 자체 OAuth 앱 "나에게 보내기", 토큰은 AES-GCM 암호화해 settings에 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` |
 | 웹 푸시 | 페이로드 없는 푸시(VAPID ES256), SW가 `/api/push/pending` 조회 | `VAPID_PRIVATE_KEY` |
+| 실행 추적 | GitHub Actions runs·jobs API 읽기(같은 토큰) | `RANG_DISPATCH_TOKEN` |
+| Google 캘린더 | OAuth 2.0 + PKCE, `calendar.events` 범위, 토큰 AES-GCM(AAD `rang-gcal`) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| 조사 | 사용자가 준 URL 만, SSRF 검사·1MB·8초·하루 30개 | 없음 |
 
 오늘(KST) 데이터가 아니면 digest를 버리고 "확인 필요"로 답한다. 지어낸 숫자를 막기 위함이다.
 
@@ -66,7 +105,8 @@ src/voice     웨이크워드 · STT · TTS(입 모양 시뮬레이션)
 src/pwa       푸시 구독
 shared        프론트·워커 공용 타입(zod 없음) / schemas.ts(워커 전용 zod)
 worker/src    app · routes · agent · agenda(DO) · connectors · security · migrations
-tests         unit · agent(한국어 발화 40개 회귀) · integration(D1 하니스)
+              + workflows · watch · notify · plan · routines · memory · research · lib/zone(2.0)
+tests         unit · agent(한국어 발화 40개 + 2.0 발화 30개 회귀) · integration(D1 하니스)
 integrations  기존 저장소에 "추가만" 한 코드의 명세(2026-12-15 병합·적용됨)
 ```
 
