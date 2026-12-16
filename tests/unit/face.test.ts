@@ -1,6 +1,6 @@
 import { FACE_STATES } from '../../shared/types';
 import { sortByInk } from '../../src/face/glyphAtlas';
-import { downgrade, initialTier } from '../../src/face/quality';
+import { downgrade, initialTier, PROFILES, sceneScale } from '../../src/face/quality';
 import { STATE_PARAMS, approach } from '../../src/face/states';
 
 describe('얼굴 상태 머신', () => {
@@ -42,4 +42,16 @@ describe('글자 아틀라스', () => {
     const ink: Record<string, number> = { ' ': 0, '.': 0.02, ':': 0.04, '@': 0.4, '#': 0.3, ',': 0.02 };
     expect(sortByInk(Object.keys(ink), (g) => ink[g]!)).toEqual([' ', '.', ':', '#', '@']);
   });
+});
+
+describe('장면 픽셀 상한', () => {
+  it('콘솔 크기(1054×723)는 높음 등급에서 그대로 그린다', () => expect(sceneScale(1054, 723, PROFILES.high.scenePx)).toBe(1));
+  it('전체 화면 로그인(1920×1080, 배율 1.5)은 상한 넓이로 줄인다', () => {
+    const w = 1920 * 1.5;
+    const h = 1080 * 1.5;
+    const k = sceneScale(w, h, PROFILES.high.scenePx);
+    expect(k).toBeLessThan(0.5);
+    expect(Math.round(w * k) * Math.round(h * k)).toBeLessThanOrEqual(PROFILES.high.scenePx * 1.01);
+  });
+  it('등급이 낮을수록 상한이 작다', () => expect(PROFILES.medium.scenePx).toBeLessThan(PROFILES.high.scenePx));
 });

@@ -27,7 +27,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createChromeMaterial, type ChromeUniforms } from './chromeMaterial';
 import { BLUR_FS, BRIGHT_FS, COMPOSITE_FS, FULLSCREEN_VS } from './compositePass';
 import { buildGlyphAtlas, type GlyphSet } from './glyphAtlas';
-import { PROFILES, detectHints, downgrade, initialTier, type QualityProfile, type QualityTier } from './quality';
+import { PROBE_WINDOW_MS, PROFILES, detectHints, downgrade, initialTier, sceneScale, type QualityProfile, type QualityTier } from './quality';
 import { STATE_PARAMS, approach, type FaceParams } from './states';
 import { buildStudio } from './studio';
 
@@ -152,7 +152,9 @@ export class FaceEngine {
   private lastFrame = 0;
   private lastDraw = 0;
   private probeFrames: number[] = [];
-  private probeDone = false;
+  private probeSince = -1;
+  /** 직접 정한 등급(?tier=, 디버그 버튼)은 자동으로 내리지 않는다 */
+  private tierPinned = false;
   private statsAcc = { frames: 0, since: performance.now(), ms: 0 };
   private disposed = false;
   private readonly ro: ResizeObserver;
@@ -177,6 +179,7 @@ export class FaceEngine {
     this.onStats = opts.onStats;
     this.onError = opts.onError;
     this.profile = PROFILES[opts.tier ?? initialTier(detectHints())];
+    this.tierPinned = opts.tier !== undefined;
     if (opts.intro && !this.reducedMotion) {
       this.reveal = 0;
       this.introStart = performance.now();
@@ -299,9 +302,11 @@ export class FaceEngine {
     this.frame = frame;
     this.kick();
   }
-  setTier(tier: QualityTier) {
+  setTier(tier: QualityTier, auto = false) {
     this.profile = PROFILES[tier];
-    this.probeDone = true;
+    if (!auto) this.tierPinned = true;
+    this.probeFrames = [];
+    this.probeSince = -1;
     this.sceneRT.samples = this.profile.msaa;
     this.chrome.material.defines = { OCTAVES: tier === 'high' ? 3 : 2 };
     this.chrome.material.needsUpdate = true;
@@ -617,14 +622,18 @@ export class FaceEngine {
 
   /** 첫 2초 프레임 시간을 재서 등급을 한 단계 내린다 */
   private measure(now: number, workMs: number, gapMs: number) {
-    if (!this.probeDone && this.head) {
-      this.probeFrames.push(Math.max(workMs, gapMs));
-      if (now - this.startTime > 2000 && this.probeFrames.length > 10) {
+    // 3초 창마다 프레임 시간 중앙값을 보고 느리면 한 단계 내린다(올리지는 않는다: 깜빡임 방지).
+    // 모델을 읽은 뒤부터, 탭이 숨겨졌다 돌아온 첫 프레임처럼 튀는 값(>500ms)은 뺀다
+    if (!this.tierPinned && this.head && this.profile.tier !== 'low') {
+      if (this.probeSince < 0) this.probeSince = now;
+      if (gapMs < 500) this.probeFrames.push(Math.max(workMs, gapMs));
+      if (now - this.probeSince > PROBE_WINDOW_MS && this.probeFrames.length > 10) {
         const sorted = [...this.probeFrames].sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)]!;
+        this.probeFrames = [];
+        this.probeSince = now;
         const next = downgrade(this.profile.tier, median);
-        this.probeDone = true;
-        if (next !== this.profile.tier) this.setTier(next);
+        if (next !== this.profile.tier) this.setTier(next, true);
       }
     }
     const acc = this.statsAcc;
@@ -656,8 +665,10 @@ export class FaceEngine {
     const dpr = this.dpr();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.cssW, this.cssH, false);
-    const w = Math.max(1, Math.round(this.cssW * dpr));
-    const h = Math.max(1, Math.round(this.cssH * dpr));
+    // 장면은 픽셀 상한 안에서만 그린다(합성은 화면 해상도 그대로)
+    const k = sceneScale(this.cssW * dpr, this.cssH * dpr, this.profile.scenePx);
+    const w = Math.max(1, Math.round(this.cssW * dpr * k));
+    const h = Math.max(1, Math.round(this.cssH * dpr * k));
     this.sceneRT.setSize(w, h);
     this.bloomA.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.bloomB.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
