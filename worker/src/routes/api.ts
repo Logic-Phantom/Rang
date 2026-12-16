@@ -2,17 +2,25 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { chatInput, memoryInput, settingsInput } from '../../../shared/schemas';
+import { chatInput, memoryInput, notifyPrefsInput, routineInput, routinePatchInput, settingsInput } from '../../../shared/schemas';
+import { MEMORY_CATEGORIES, MEMORY_IMPORTANCE } from '../../../shared/types';
 import { DEFAULT_SETTINGS, type Readout, type SettingsDto } from '../../../shared/types';
 import { pokeAgenda } from '../agenda/Agenda';
 import { addHolding, deleteHolding, holdingInput, listHoldings } from '../agent/holdings';
 import { executeApproved, runAgent } from '../agent/loop';
-import { addTaskEvent, addUsage, createMemory, deleteMemory, getTask, getTaskRow, listMemories, listTasks, memoryRejectReason, setTaskStatus, updateMemory } from '../agent/repo';
+import { addTaskEvent, addUsage, checkMemory, createMemory, createTask, deleteMemory, getMemory, getTask, getTaskRow, listMemories, listTasks, memoryRejectReason, searchMemories, setTaskStatus, updateMemory } from '../agent/repo';
+import { calendarAuthorizeUrl, calendarCallback, calendarDisconnect, calendarStatus, CalendarNotConnected, listEvents, notConnectedText } from '../connectors/gcal';
+import { DUPLICATE_THRESHOLD, similarity } from '../memory/memory2';
+import { getNotifyPrefs, putNotifyPrefs } from '../notify/notify';
+import { dailyPlan } from '../plan/dailyPlan';
+import { createRoutine, deleteRoutine, listRoutineRuns, listRoutines, RoutineError, updateRoutine } from '../routines/engine';
+import { ackAllChanges, ackChange, countUnackedCritical, listChanges } from '../watch/store';
+import { getExecution, listExecutions, workflowList } from '../workflows/tracker';
 import { hqLink, loadHq } from '../connectors/hq';
 import { kakaoAuthorizeUrl, kakaoCallback, kakaoConnected } from '../connectors/kakao';
 import { loadBrief, metric, won } from '../connectors/morningbrief';
 import type { AppDeps, Env } from '../env';
-import { all, run } from '../lib/db';
+import { all, first, run } from '../lib/db';
 import { badRequest, conflict, notFound } from '../lib/http';
 import { audit, getSetting, putSetting } from '../lib/kv';
 import { redact } from '../security/redact';
@@ -30,7 +38,7 @@ export function apiRoutes(deps: AppDeps) {
   // 그래서 세션 대신 state 로 검증한다: state 는 로그인한 사용자만 /api/kakao/connect 로 만들 수 있고, 10분·1회용이다.
   app.use('/api/*', async (c, next) => {
     const p = new URL(c.req.url).pathname;
-    if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback') return next();
+    if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback' || p === '/api/calendar/callback') return next();
     return requireSession(deps.now)(c, next);
   });
 
@@ -67,6 +75,15 @@ export function apiRoutes(deps: AppDeps) {
     out.push({ key: 'sox', label: 'SOX', value: sox !== null ? `${sox < 0 ? '▼' : '▲'}${Math.abs(sox).toFixed(2)}%` : '확인 필요', state: sox !== null ? 'ok' : 'missing', href: s.chiply?.digest?.report_url ?? null });
     const cy = s.cheongyak?.digest;
     out.push({ key: 'cheongyak', label: '청약', value: cy ? cy.headline.replace('청약 ', '') : '확인 필요', state: cy ? 'ok' : 'missing', href: cy?.report_url ?? null });
+    // 오늘 확인할 것: 확인 안 한 중요 변화 + 승인 대기 + 진행 중 실행(계산은 DB 만, 외부 호출 없음)
+    const since = new Date(deps.now().getTime() - 48 * 3600_000).toISOString();
+    const [crit, waiting, running] = await Promise.all([
+      countUnackedCritical(c.env.DB, since),
+      first<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM tasks WHERE status = 'awaiting_approval'`),
+      first<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM workflow_executions WHERE status IN ('dispatching','accepted','queued','in_progress')`),
+    ]);
+    const todo = crit.length + (waiting?.n ?? 0);
+    out.push({ key: 'today', label: '확인', value: todo ? `${todo}건${running?.n ? ` · 실행 ${running.n}` : ''}` : running?.n ? `실행 ${running.n}` : '없음', state: crit.length ? 'missing' : 'ok', href: '/tasks' });
     out.push({ key: 'hq', label: 'HQ', value: hq.available ? (hq.openIncidents.length ? `장애 ${hq.openIncidents.length}` : '정상') : '확인 필요', state: hq.available ? 'ok' : 'missing', href: hq.available ? hqLink('/') : null });
     return c.json({ ok: true, data: out });
   });
@@ -78,15 +95,23 @@ export function apiRoutes(deps: AppDeps) {
     const now = deps.now();
     const row = await getTaskRow(c.env.DB, c.req.param('id'));
     if (!row) throw notFound();
-    if (row.status !== 'awaiting_approval') throw conflict('이미 처리된 작업입니다.');
-    await setTaskStatus(c.env.DB, now, row.id, 'running');
+    // 원자적으로 차지한다: 승인 버튼을 두 번 눌러도(두 탭·재전송) 실행은 한 번만
+    const claimed = (await run(c.env.DB, `UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ? AND status = 'awaiting_approval'`, now.toISOString(), row.id)).meta.changes > 0;
+    if (!claimed) throw conflict('이미 처리된 작업입니다.');
     await addTaskEvent(c.env.DB, now, row.id, 'approved', '승인함');
     await audit(c.env.DB, now, 'task.approve', row.id, row.tool);
     try {
-      const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, JSON.parse(row.plan_json));
-      const ok = (out.facts as { ok?: boolean }).ok !== false;
-      await addTaskEvent(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.text);
-      await setTaskStatus(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.facts);
+      const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, JSON.parse(row.plan_json), row.id);
+      const f = out.facts as { ok?: boolean; pending?: boolean };
+      const ok = f.ok !== false;
+      if (ok && f.pending) {
+        // 외부 실행이 접수만 됐다: 작업은 running 으로 두고 실행 추적기가 끝날 때 done/failed 로 닫는다
+        await setTaskStatus(c.env.DB, deps.now(), row.id, 'running', out.facts);
+        await pokeAgenda(c.env).catch(() => undefined);
+      } else {
+        await addTaskEvent(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.text);
+        await setTaskStatus(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.facts);
+      }
     } catch (err) {
       await addTaskEvent(c.env.DB, deps.now(), row.id, 'failed', `실행 실패: ${redact((err as Error).message, 120)}`);
       await setTaskStatus(c.env.DB, deps.now(), row.id, 'failed');
@@ -119,17 +144,57 @@ export function apiRoutes(deps: AppDeps) {
 
   // ---------------- 기억 ----------------
   app.get('/api/memory', async (c) => c.json({ ok: true, data: await listMemories(c.env.DB) }));
+  /** 검색: 분류·중요도 거르기 + 관련도 점수(만료된 것은 기본 제외) */
+  app.get('/api/memory/search', async (c) => {
+    const q = z
+      .object({ q: z.string().max(100).optional(), category: z.enum(MEMORY_CATEGORIES).optional(), importance: z.enum(MEMORY_IMPORTANCE).optional(), expired: z.enum(['0', '1']).optional() })
+      .parse(Object.fromEntries(new URL(c.req.url).searchParams));
+    return c.json({ ok: true, data: await searchMemories(c.env.DB, deps.now(), { q: q.q, category: q.category, importance: q.importance, includeExpired: q.expired === '1', limit: 100 }) });
+  });
+  /** 비슷한 기억 묶음(정리용). 일반 코드 바이그램 유사도 */
+  app.get('/api/memory/duplicates', async (c) => {
+    const list = await listMemories(c.env.DB);
+    const groups: string[][] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < list.length; i++) {
+      if (seen.has(list[i]!.id)) continue;
+      const g = [list[i]!.id];
+      for (let j = i + 1; j < list.length; j++) if (!seen.has(list[j]!.id) && similarity(list[i]!.text, list[j]!.text) >= DUPLICATE_THRESHOLD) g.push(list[j]!.id);
+      if (g.length > 1) {
+        g.forEach((id) => seen.add(id));
+        groups.push(g);
+      }
+    }
+    return c.json({ ok: true, data: groups.slice(0, 20) });
+  });
+  /** 저장 전 확인: 중복·충돌·제안값 */
+  app.post('/api/memory/check', async (c) => {
+    const body = memoryInput.pick({ kind: true, text: true }).parse(await c.req.json());
+    return c.json({ ok: true, data: await checkMemory(c.env.DB, deps.now(), body.kind, body.text) });
+  });
   app.post('/api/memory', async (c) => {
     const body = memoryInput.extend({ source: z.enum(['user_said', 'user_confirmed']).optional() }).parse(await c.req.json());
     const reject = memoryRejectReason(body.text);
     if (reject) throw badRequest(reject);
-    return c.json({ ok: true, data: await createMemory(c.env.DB, deps.now(), body.kind, body.text, body.source ?? 'user_said', body.pinned ?? false) });
+    const meta = { category: body.category, importance: body.importance, expiresAt: body.expiresAt };
+    // 충돌 카드에서 "바꾸기"를 고르면 기존 기억을 고친다(새로 하나 더 만들지 않음)
+    if (body.replaceId) {
+      const cur = await getMemory(c.env.DB, body.replaceId);
+      if (!cur) throw notFound('바꿀 기억을 찾을 수 없습니다.');
+      const m = await updateMemory(c.env.DB, deps.now(), cur.id, { kind: body.kind, text: body.text, pinned: body.pinned ?? cur.pinned, ...meta });
+      await audit(c.env.DB, deps.now(), 'memory.replace', cur.id);
+      return c.json({ ok: true, data: m });
+    }
+    // 같은 내용이 이미 있으면 새로 만들지 않고 기존 것을 돌려준다
+    const check = await checkMemory(c.env.DB, deps.now(), body.kind, body.text);
+    if (check.duplicate) return c.json({ ok: true, data: check.duplicate, duplicate: true });
+    return c.json({ ok: true, data: await createMemory(c.env.DB, deps.now(), body.kind, body.text, body.source ?? 'user_said', body.pinned ?? false, meta) });
   });
   app.patch('/api/memory/:id', async (c) => {
     const body = memoryInput.parse(await c.req.json());
     const reject = memoryRejectReason(body.text);
     if (reject) throw badRequest(reject);
-    const m = await updateMemory(c.env.DB, deps.now(), c.req.param('id'), { kind: body.kind, text: body.text, pinned: body.pinned ?? false });
+    const m = await updateMemory(c.env.DB, deps.now(), c.req.param('id'), { kind: body.kind, text: body.text, pinned: body.pinned ?? false, category: body.category, importance: body.importance, expiresAt: body.expiresAt });
     if (!m) throw notFound();
     return c.json({ ok: true, data: m });
   });
@@ -197,6 +262,122 @@ export function apiRoutes(deps: AppDeps) {
     await kakaoCallback(c.env, deps, code, state);
     await audit(c.env.DB, deps.now(), 'kakao.connect', null);
     return c.redirect('/settings');
+  });
+
+  // ================= Rang 2.0 =================
+  // ---------------- 오늘의 실행 계획 ----------------
+  app.get('/api/plan', async (c) => {
+    const range = c.req.query('range') === 'week' ? 'week' : 'today';
+    return c.json({ ok: true, data: await dailyPlan(c.env, deps, range) });
+  });
+
+  // ---------------- 워크플로 실행 추적 ----------------
+  app.get('/api/workflows/executions', async (c) => c.json({ ok: true, data: await listExecutions(c.env, Math.min(Number(c.req.query('limit') ?? 30) || 30, 100)) }));
+  app.get('/api/workflows/executions/:id', async (c) => {
+    const e = await getExecution(c.env, c.req.param('id'));
+    if (!e) throw notFound();
+    return c.json({ ok: true, data: e });
+  });
+  /** 실패한 실행 다시 시도: 자동 재시도는 없다. 승인 카드(작업)를 만들어 돌려준다 */
+  app.post('/api/workflows/executions/:id/retry', async (c) => {
+    const e = await getExecution(c.env, c.req.param('id'));
+    if (!e) throw notFound();
+    if (!e.retryable) throw conflict('다시 시도할 수 없는 실행입니다(허용 목록에 없거나, 실패가 아니거나, 같은 자동화가 실행 중).');
+    const existing = await first<{ id: string }>(c.env.DB, `SELECT id FROM tasks WHERE status = 'awaiting_approval' AND tool = 'workflow_rerun' AND plan_json LIKE ?`, `%"retryOf":${JSON.stringify(e.id)}%`);
+    if (existing) return c.json({ ok: true, data: await getTask(c.env.DB, existing.id) });
+    const w = workflowList(c.env).find((x) => x.key === e.workflowId)!;
+    const id = await createTask(c.env.DB, deps.now(), { title: `${w.label} 다시 돌리기`, status: 'awaiting_approval', risk: 'A2', tool: 'workflow_rerun', args: { key: w.key, retryOf: e.id }, what: `${w.label} 실패한 실행 재시도 · 결과는 작업함에서 추적`, where: `GitHub ${w.repo} · ${w.workflow}`, reversible: '실행 자체는 되돌릴 수 없음' });
+    await audit(c.env.DB, deps.now(), 'workflow.retry_requested', e.id, w.key);
+    return c.json({ ok: true, data: await getTask(c.env.DB, id) });
+  });
+
+  // ---------------- 변화 감지 ----------------
+  app.get('/api/changes', async (c) => c.json({ ok: true, data: await listChanges(c.env.DB, { limit: Math.min(Number(c.req.query('limit') ?? 50) || 50, 200), unackedOnly: c.req.query('unacked') === '1' }) }));
+  app.post('/api/changes/ack-all', async (c) => c.json({ ok: true, data: { acknowledged: await ackAllChanges(c.env.DB, deps.now()) } }));
+  app.post('/api/changes/:id/ack', async (c) => {
+    if (!(await ackChange(c.env.DB, deps.now(), c.req.param('id')))) throw notFound();
+    return c.json({ ok: true, data: null });
+  });
+  app.get('/api/notify/prefs', async (c) => c.json({ ok: true, data: await getNotifyPrefs(c.env) }));
+  app.put('/api/notify/prefs', async (c) => {
+    const patch = notifyPrefsInput.parse(await c.req.json());
+    const next = await putNotifyPrefs(c.env, deps.now(), patch);
+    await audit(c.env.DB, deps.now(), 'notify.prefs', null);
+    await pokeAgenda(c.env).catch(() => undefined);
+    return c.json({ ok: true, data: next });
+  });
+
+  // ---------------- 반복 루틴 ----------------
+  app.get('/api/routines', async (c) => c.json({ ok: true, data: await listRoutines(c.env.DB) }));
+  app.get('/api/routines/runs', async (c) => c.json({ ok: true, data: await listRoutineRuns(c.env.DB, Math.min(Number(c.req.query('limit') ?? 30) || 30, 100)) }));
+  app.post('/api/routines', async (c) => {
+    const body = routineInput.parse(await c.req.json());
+    try {
+      const r = await createRoutine(c.env.DB, deps.now(), body);
+      await audit(c.env.DB, deps.now(), 'routine.create', r.id);
+      await pokeAgenda(c.env).catch(() => undefined);
+      return c.json({ ok: true, data: r });
+    } catch (err) {
+      if (err instanceof RoutineError) throw badRequest(err.message);
+      throw err;
+    }
+  });
+  app.patch('/api/routines/:id', async (c) => {
+    const patch = routinePatchInput.parse(await c.req.json());
+    try {
+      const r = await updateRoutine(c.env.DB, deps.now(), c.req.param('id'), patch);
+      if (!r) throw notFound();
+      await pokeAgenda(c.env).catch(() => undefined);
+      return c.json({ ok: true, data: r });
+    } catch (err) {
+      if (err instanceof RoutineError) throw badRequest(err.message);
+      throw err;
+    }
+  });
+  app.delete('/api/routines/:id', async (c) => {
+    if (!(await deleteRoutine(c.env.DB, c.req.param('id')))) throw notFound();
+    await audit(c.env.DB, deps.now(), 'routine.delete', c.req.param('id'));
+    await pokeAgenda(c.env).catch(() => undefined);
+    return c.json({ ok: true, data: null });
+  });
+
+  // ---------------- 구글 캘린더 ----------------
+  app.get('/api/calendar/status', async (c) => c.json({ ok: true, data: await calendarStatus(c.env) }));
+  app.get('/api/calendar/connect', async (c) => {
+    try {
+      return c.redirect(await calendarAuthorizeUrl(c.env, deps));
+    } catch (err) {
+      if (err instanceof CalendarNotConnected) throw badRequest(notConnectedText(err.reason));
+      throw err;
+    }
+  });
+  // 구글에서 돌아오는 교차 사이트 GET → 세션 쿠키 대신 1회용 state(10분)로 검증한다(카카오와 같은 방식)
+  app.get('/api/calendar/callback', async (c) => {
+    try {
+      await calendarCallback(c.env, deps, { code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') });
+      await audit(c.env.DB, deps.now(), 'calendar.connect', null);
+      return c.redirect('/settings?calendar=connected');
+    } catch (err) {
+      console.error('calendar_callback_failed', redact((err as Error).message, 120));
+      return c.redirect('/settings?calendar=error');
+    }
+  });
+  app.post('/api/calendar/disconnect', async (c) => {
+    await calendarDisconnect(c.env, deps);
+    await audit(c.env.DB, deps.now(), 'calendar.disconnect', null);
+    return c.json({ ok: true, data: await calendarStatus(c.env) });
+  });
+  app.get('/api/calendar/events', async (c) => {
+    const now = deps.now();
+    const from = c.req.query('from') ? new Date(c.req.query('from')!) : now;
+    const to = c.req.query('to') ? new Date(c.req.query('to')!) : new Date(now.getTime() + 7 * 86400_000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from || to.getTime() - from.getTime() > 62 * 86400_000) throw badRequest('조회 기간이 올바르지 않습니다(최대 62일).');
+    try {
+      return c.json({ ok: true, data: (await listEvents(c.env, deps, from, to)).map(({ etag: _etag, ...e }) => e) });
+    } catch (err) {
+      if (err instanceof CalendarNotConnected) throw conflict(notConnectedText(err.reason), { reason: err.reason });
+      throw err;
+    }
   });
 
   app.post('/api/auth/logout-all', async (c) => c.json({ ok: true, data: { ended: await logoutAll(c as AppContext) } }));

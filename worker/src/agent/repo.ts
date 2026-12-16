@@ -1,5 +1,6 @@
 // D1 저장소: 기억·작업·예산·대화 기록
-import type { MemoryDto, MemoryKind, Risk, TaskDto, TaskStatus } from '../../../shared/types';
+import type { MemoryCategory, MemoryCheckDto, MemoryDto, MemoryDto2, MemoryImportance, MemoryKind, Risk, TaskDto, TaskStatus } from '../../../shared/types';
+import { DUPLICATE_THRESHOLD, EXPIRY_GRACE_MS, isConflict, queryTerms, scoreMemory, similarity, suggestCategory, suggestExpiry, suggestImportance } from '../memory/memory2';
 import { all, first, run, type Db } from '../lib/db';
 import { kstDay, newId } from '../lib/time';
 
@@ -12,8 +13,26 @@ interface MemoryRow {
   pinned: number;
   created_at: string;
   updated_at: string;
+  category: MemoryCategory;
+  importance: MemoryImportance;
+  expires_at: string | null;
+  last_used_at: string | null;
+  use_count: number;
 }
-const toMemory = (r: MemoryRow): MemoryDto => ({ id: r.id, kind: r.kind, text: r.text, source: r.source, pinned: r.pinned === 1, createdAt: r.created_at, updatedAt: r.updated_at });
+const toMemory = (r: MemoryRow): MemoryDto2 => ({
+  id: r.id,
+  kind: r.kind,
+  text: r.text,
+  source: r.source,
+  pinned: r.pinned === 1,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  category: r.category ?? 'profile',
+  importance: r.importance ?? 'normal',
+  expiresAt: r.expires_at ?? null,
+  lastUsedAt: r.last_used_at ?? null,
+  useCount: r.use_count ?? 0,
+});
 
 /** 저장하지 않는 것: 계좌·카드 번호처럼 긴 숫자열, 비밀번호·인증번호 언급 */
 export function memoryRejectReason(text: string): string | null {
@@ -22,21 +41,60 @@ export function memoryRejectReason(text: string): string | null {
   return null;
 }
 
-export async function listMemories(db: Db): Promise<MemoryDto[]> {
+export async function listMemories(db: Db): Promise<MemoryDto2[]> {
   return (await all<MemoryRow>(db, `SELECT * FROM memories ORDER BY pinned DESC, updated_at DESC LIMIT 500`)).map(toMemory);
 }
 
-export async function createMemory(db: Db, now: Date, kind: MemoryKind, text: string, source: MemoryDto['source'], pinned = false): Promise<MemoryDto> {
-  const id = newId('mem');
-  const at = now.toISOString();
-  await run(db, `INSERT INTO memories (id, kind, text, source, pinned, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`, id, kind, text, source, pinned ? 1 : 0, at, at);
-  return { id, kind, text, source, pinned, createdAt: at, updatedAt: at };
-}
-
-export async function updateMemory(db: Db, now: Date, id: string, patch: { kind: MemoryKind; text: string; pinned: boolean }): Promise<MemoryDto | null> {
-  await run(db, `UPDATE memories SET kind=?, text=?, pinned=?, updated_at=? WHERE id=?`, patch.kind, patch.text, patch.pinned ? 1 : 0, now.toISOString(), id);
+export async function getMemory(db: Db, id: string): Promise<MemoryDto2 | null> {
   const row = await first<MemoryRow>(db, `SELECT * FROM memories WHERE id = ?`, id);
   return row ? toMemory(row) : null;
+}
+
+export interface MemoryMetaInput {
+  category?: MemoryCategory;
+  importance?: MemoryImportance;
+  expiresAt?: string | null;
+}
+
+export async function createMemory(db: Db, now: Date, kind: MemoryKind, text: string, source: MemoryDto['source'], pinned = false, meta: MemoryMetaInput = {}): Promise<MemoryDto2> {
+  const id = newId('mem');
+  const at = now.toISOString();
+  const category = meta.category ?? suggestCategory(kind, text);
+  const importance = meta.importance ?? suggestImportance(category, text);
+  const expiresAt = meta.expiresAt !== undefined ? meta.expiresAt : suggestExpiry(category, text, now);
+  await run(
+    db,
+    `INSERT INTO memories (id, kind, text, source, pinned, created_at, updated_at, category, importance, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    id,
+    kind,
+    text,
+    source,
+    pinned ? 1 : 0,
+    at,
+    at,
+    category,
+    importance,
+    expiresAt,
+  );
+  return (await getMemory(db, id))!;
+}
+
+export async function updateMemory(db: Db, now: Date, id: string, patch: { kind: MemoryKind; text: string; pinned: boolean } & MemoryMetaInput): Promise<MemoryDto2 | null> {
+  const cur = await getMemory(db, id);
+  if (!cur) return null;
+  await run(
+    db,
+    `UPDATE memories SET kind=?, text=?, pinned=?, category=?, importance=?, expires_at=?, updated_at=? WHERE id=?`,
+    patch.kind,
+    patch.text,
+    patch.pinned ? 1 : 0,
+    patch.category ?? cur.category,
+    patch.importance ?? cur.importance,
+    patch.expiresAt !== undefined ? patch.expiresAt : cur.expiresAt,
+    now.toISOString(),
+    id,
+  );
+  return getMemory(db, id);
 }
 
 /** 삭제는 즉시 완전 삭제 */
@@ -44,21 +102,57 @@ export async function deleteMemory(db: Db, id: string): Promise<boolean> {
   return (await run(db, `DELETE FROM memories WHERE id = ?`, id)).meta.changes > 0;
 }
 
-/** 회상: 키워드 LIKE 검색 + 고정 항목. 200개를 넘으면 임베딩 검색을 검토한다(DECISIONS D-09). */
-export async function recallMemories(db: Db, query: string, limit = 8): Promise<MemoryDto[]> {
-  const words = query
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 2 && !['기억', '뭐라고', '내가', '했지', '했어', '알려줘'].includes(w))
-    .slice(0, 5);
-  const pinned = await all<MemoryRow>(db, `SELECT * FROM memories WHERE pinned = 1 ORDER BY updated_at DESC LIMIT 5`);
-  let hits: MemoryRow[] = [];
-  if (words.length) {
-    const where = words.map(() => `text LIKE ?`).join(' OR ');
-    hits = await all<MemoryRow>(db, `SELECT * FROM memories WHERE ${where} ORDER BY updated_at DESC LIMIT ?`, ...words.map((w) => `%${w}%`), limit);
+/** 저장 전 검사: 중복(거의 같은 문장)·충돌(같은 대상, 다른 값). 만료된 기억은 비교하지 않는다. */
+export async function checkMemory(db: Db, now: Date, kind: MemoryKind, text: string): Promise<MemoryCheckDto> {
+  const live = (await listMemories(db)).filter((m) => !m.expiresAt || new Date(m.expiresAt) > now);
+  let duplicate: MemoryDto2 | null = null;
+  let best = 0;
+  for (const m of live) {
+    const s = similarity(m.text, text);
+    if (s >= DUPLICATE_THRESHOLD && s > best) {
+      best = s;
+      duplicate = m;
+    }
   }
+  const conflict = duplicate ? null : (live.find((m) => isConflict(m.text, text)) ?? null);
+  const category = suggestCategory(kind, text);
+  return { duplicate, conflict, suggested: { category, importance: suggestImportance(category, text), expiresAt: suggestExpiry(category, text, now) } };
+}
+
+/** 같은 기억을 다시 말했을 때: 새로 만들지 않고 최근 사용 시각만 갱신 */
+export async function touchMemories(db: Db, now: Date, ids: string[]) {
+  for (const id of ids.slice(0, 10)) await run(db, `UPDATE memories SET last_used_at = ?, use_count = use_count + 1 WHERE id = ?`, now.toISOString(), id);
+}
+
+/**
+ * 검색: 정규화 + 관련도 점수(단어·바이그램·중요도·고정·최근 사용). 만료된 기억은 빼고, 카테고리·중요도로 거를 수 있다.
+ * 기억은 최대 500개라 Worker 안에서 점수를 매긴다(DECISIONS D-19).
+ */
+export async function searchMemories(db: Db, now: Date, opts: { q?: string; category?: MemoryCategory; importance?: MemoryImportance; limit?: number; includeExpired?: boolean }): Promise<(MemoryDto2 & { score: number })[]> {
+  const terms = queryTerms(opts.q ?? '');
+  return (await listMemories(db))
+    .filter((m) => (opts.includeExpired ? true : !m.expiresAt || new Date(m.expiresAt) > now))
+    .filter((m) => !opts.category || m.category === opts.category)
+    .filter((m) => !opts.importance || m.importance === opts.importance)
+    .map((m) => ({ ...m, score: terms.length ? scoreMemory(m, terms, now) : 0 }))
+    .filter((m) => !terms.length || m.score > 0)
+    .sort((a, b) => b.score - a.score || (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, opts.limit ?? 50);
+}
+
+/** 회상: 관련도 검색 + 고정 항목. 찾은 것은 최근 사용으로 기록한다. */
+export async function recallMemories(db: Db, query: string, limit = 8, now = new Date()): Promise<MemoryDto2[]> {
+  const hits = await searchMemories(db, now, { q: query, limit });
+  const pinned = (await listMemories(db)).filter((m) => m.pinned && (!m.expiresAt || new Date(m.expiresAt) > now)).slice(0, 5);
   const seen = new Set<string>();
-  return [...hits, ...pinned].filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true))).slice(0, limit).map(toMemory);
+  const out = [...hits, ...pinned].filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true))).slice(0, limit);
+  await touchMemories(db, now, out.map((m) => m.id));
+  return out;
+}
+
+/** 만료 정리: 만료 후 7일 지난 것을 지운다(고정한 기억은 지우지 않고 "만료됨"으로 둔다). 삭제는 기존 정책대로 완전 삭제. */
+export async function expireMemories(db: Db, now: Date): Promise<number> {
+  return (await run(db, `DELETE FROM memories WHERE pinned = 0 AND expires_at IS NOT NULL AND expires_at < ?`, new Date(now.getTime() - EXPIRY_GRACE_MS).toISOString())).meta.changes;
 }
 
 // ---------------- 작업 ----------------
@@ -204,4 +298,12 @@ export async function compactConversations(db: Db, now: Date) {
     await run(db, `INSERT INTO conversation_days (day, turns, summary, updated_at) VALUES (?,?,?,?) ON CONFLICT(day) DO UPDATE SET turns=excluded.turns, summary=excluded.summary, updated_at=excluded.updated_at`, day, turns, summary, now.toISOString());
     await run(db, `DELETE FROM conversation_turns WHERE day = ?`, day);
   }
+}
+
+// ---------------- 오늘의 계획용 조회 ----------------
+export async function remindersBetween(db: Db, fromIso: string, toIso: string) {
+  return all<{ id: string; title: string; due_at: string; plan_json: string }>(db, `SELECT id, title, due_at, plan_json FROM tasks WHERE status = 'planned' AND tool = 'reminder' AND due_at >= ? AND due_at < ? ORDER BY due_at LIMIT 30`, fromIso, toIso);
+}
+export async function awaitingApprovals(db: Db) {
+  return all<{ id: string; title: string; risk: Risk; created_at: string; what: string }>(db, `SELECT id, title, risk, created_at, what FROM tasks WHERE status = 'awaiting_approval' ORDER BY created_at DESC LIMIT 10`);
 }

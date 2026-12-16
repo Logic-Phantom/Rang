@@ -1,10 +1,18 @@
 // 예약 알림용 Durable Object. Cloudflare Cron(무료 5개, 이미 다 씀)을 쓰지 않고 알람 하나로 가장 이른 예약 시각에 깨어난다.
 // HQ SchedulerAlarm 과 같은 방식: 실패해도 다음 알람은 반드시 다시 건다.
+// Rang 2.0: 같은 알람 하나가 예약 알림·반복 루틴·워크플로 실행 확인·변화 감지(30분)·변화 알림 전달·정리(6시간)를 모두 맡는다.
+// 각 단계는 따로 감싸서 하나가 실패해도 나머지는 돈다. 루틴마다·실행마다 DO 나 Cron 을 만들지 않는다.
 import { defaultDeps, type AppDeps, type Env } from '../env';
 import { run } from '../lib/db';
+import { getSetting, putSetting } from '../lib/kv';
 import { newId } from '../lib/time';
-import { addTaskEvent, compactConversations, dueReminders, nextReminderAt, setTaskStatus } from '../agent/repo';
+import { addTaskEvent, compactConversations, dueReminders, expireMemories, nextReminderAt, setTaskStatus } from '../agent/repo';
 import { sendKakaoToMe } from '../connectors/kakao';
+import { executeRoutine } from '../routines/actions';
+import { nextRoutineAt, pruneRoutineRuns, runDueRoutines } from '../routines/engine';
+import { nextDetectionAt, runDetection } from '../watch/engine';
+import { deliverPendingChanges, nextDeliveryAt, pruneChanges } from '../watch/store';
+import { nextExecutionCheckAt, pollExecutions, pruneExecutions } from '../workflows/tracker';
 import { sendPushAll } from './webpush';
 
 interface AlarmStateLike {
@@ -13,6 +21,53 @@ interface AlarmStateLike {
 
 /** 하루 한 번은 깨어나 오래된 대화 원문을 접는다 */
 const HOUSEKEEPING_MS = 6 * 3600_000;
+const HOUSEKEEPING_KEY = 'agenda.last_housekeeping';
+
+/** 다음에 깨어날 시각: 각 일정 중 가장 이른 것. 과거면 1초 뒤 */
+export async function nextWakeAt(env: Env, now: Date): Promise<number> {
+  const nowMs = now.getTime();
+  const [reminder, routine, exec, delivery, detect] = await Promise.all([
+    nextReminderAt(env.DB),
+    nextRoutineAt(env.DB),
+    nextExecutionCheckAt(env),
+    nextDeliveryAt(env, now),
+    env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextDetectionAt(env, now),
+  ]);
+  const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Infinity);
+  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, nowMs + HOUSEKEEPING_MS);
+  return Math.max(target, nowMs + 1000);
+}
+
+/** 알람 한 번에 할 일. 단계마다 따로 감싼다(한 단계 실패가 다른 단계를 막지 않음) */
+export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const stepRun = async (name: string, fn: () => Promise<unknown>) => {
+    try {
+      out[name] = await fn();
+    } catch (err) {
+      out[name] = 'error';
+      console.error(`agenda_${name}_failed`, (err as Error)?.message ?? String(err));
+    }
+  };
+  await stepRun('reminders', () => fireDueReminders(env, deps));
+  await stepRun('routines', () => runDueRoutines(env, deps, executeRoutine));
+  await stepRun('executions', () => pollExecutions(env, deps));
+  if (env.APP_MODE !== 'demo') await stepRun('detection', () => runDetection(env, deps));
+  await stepRun('delivery', () => deliverPendingChanges(env, deps));
+  await stepRun('housekeeping', async () => {
+    const now = deps.now();
+    const last = await getSetting<string | null>(env.DB, HOUSEKEEPING_KEY, null);
+    if (last && now.getTime() - new Date(last).getTime() < HOUSEKEEPING_MS - 60_000) return 'skip';
+    await compactConversations(env.DB, now);
+    const expired = await expireMemories(env.DB, now);
+    await pruneExecutions(env, now);
+    await pruneChanges(env.DB, now);
+    await pruneRoutineRuns(env.DB, now);
+    await putSetting(env.DB, HOUSEKEEPING_KEY, now.toISOString(), now);
+    return { expiredMemories: expired };
+  });
+  return out;
+}
 
 export async function fireDueReminders(env: Env, deps: AppDeps): Promise<number> {
   const now = deps.now();
@@ -38,9 +93,13 @@ export class Agenda {
   ) {}
 
   private async reschedule() {
-    const next = await nextReminderAt(this.env.DB);
-    const nowMs = this.deps.now().getTime();
-    const target = Math.min(next ? Math.max(new Date(next).getTime(), nowMs + 1000) : Infinity, nowMs + HOUSEKEEPING_MS);
+    let target: number;
+    try {
+      target = await nextWakeAt(this.env, this.deps.now());
+    } catch (err) {
+      console.error('agenda_reschedule_failed', (err as Error)?.message ?? String(err));
+      target = this.deps.now().getTime() + 15 * 60_000;
+    }
     await this.state.storage.setAlarm(target);
     return target;
   }
@@ -53,8 +112,7 @@ export class Agenda {
 
   async alarm(): Promise<void> {
     try {
-      await fireDueReminders(this.env, this.deps);
-      await compactConversations(this.env.DB, this.deps.now());
+      await runAgendaTick(this.env, this.deps);
     } catch (err) {
       console.error('agenda_alarm_failed', (err as Error)?.message ?? String(err));
     } finally {

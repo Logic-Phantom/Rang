@@ -40,6 +40,12 @@ export interface Env {
   /** 재실행을 허용할 워크플로 목록(JSON: [{key,label,repo,workflow,ref}]) */
   RANG_WORKFLOWS?: string;
   VAPID_PUBLIC_KEY?: string;
+  /** Google 캘린더 OAuth 클라이언트 ID(공개 값이라 vars 또는 secret 둘 다 가능). 없으면 캘린더 기능만 꺼진다 */
+  GOOGLE_CLIENT_ID?: string;
+  /** 쓸 캘린더(기본 primary) */
+  GOOGLE_CALENDAR_ID?: string;
+  /** 조사 도구의 하루 외부 페이지 가져오기 한도(기본 60) */
+  RESEARCH_DAILY_FETCH_LIMIT?: string;
 
   // ---- secrets ----
   ADMIN_PASSWORD_HASH?: string;
@@ -53,6 +59,7 @@ export interface Env {
   VAPID_PRIVATE_KEY?: string;
   KAKAO_REST_API_KEY?: string;
   KAKAO_CLIENT_SECRET?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;

@@ -31,6 +31,9 @@ npx wrangler d1 create rang
 | `RANG_LINK_SECRET` | `npm run secret:keygen` (AutoMateHQ에도 같은 값) | HQ 쓸 때 |
 | `RANG_DISPATCH_TOKEN` | GitHub fine-grained 토큰, 대상 저장소 Actions 쓰기 | 재실행 쓸 때 |
 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` | 카카오 개발자 콘솔의 **새 앱**(기존 앱 변경 금지) | 카카오 쓸 때 |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud 콘솔 OAuth 클라이언트(아래 3-1) | 캘린더 쓸 때 |
+
+선택 vars(없으면 기본값): `GOOGLE_CALENDAR_ID`(기본 `primary`), `RESEARCH_DAILY_FETCH_LIMIT`(조사 하루 URL 읽기 수, 기본 30).
 
 ```powershell
 npx wrangler secret put ADMIN_PASSWORD_HASH
@@ -39,11 +42,30 @@ npx wrangler secret put ADMIN_PASSWORD_HASH
 
 카카오 앱 Redirect URI: `{PUBLIC_BASE_URL}/api/kakao/callback`, 동의 항목 `talk_message`.
 
+### 3-1. Google 캘린더 (Rang 2.0, 사용자가 직접)
+코드는 끝나 있고, 아래 설정 전까지 캘린더 기능만 "설정되지 않음"으로 꺼져 있다(다른 기능은 영향 없음).
+1. Google Cloud 콘솔에서 **새 프로젝트**(예: `rang`)를 만든다. 비용 없음 — 결제 계정을 연결하지 않는다.
+2. `API 및 서비스 → 라이브러리 → Google Calendar API` 사용 설정.
+3. `OAuth 동의 화면`: 사용자 유형 **외부**, 게시 상태 **테스트**, 테스트 사용자에 본인 계정만 추가. 범위는 `https://www.googleapis.com/auth/calendar.events` 하나.
+   - 테스트 상태의 리프레시 토큰은 **7일 후 만료**된다. 그때 랭이 "Google 캘린더 다시 연결 필요"(중요 변화)로 알리고, 설정에서 다시 연결하면 된다. 길게 쓰려면 앱을 "프로덕션"으로 게시한다(민감 범위라 Google 확인 절차가 있을 수 있음 — 확인 안 함).
+4. `사용자 인증 정보 → OAuth 클라이언트 ID → 웹 애플리케이션`. 승인된 리디렉션 URI: `{PUBLIC_BASE_URL}/api/calendar/callback` (로컬 운영 모드 시험은 `http://localhost:5173/api/calendar/callback`).
+5. 값 등록:
+```powershell
+npx wrangler secret put GOOGLE_CLIENT_ID
+```
+```powershell
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+```
+6. 원격 D1 에 `0002_rang2.sql` 마이그레이션 적용(배포 스크립트가 함께 한다 — 기존 데이터는 지우지 않는다).
+7. 랭 설정 → 캘린더 → 연결. 끊으면 Google 에 토큰 폐기를 요청하고 저장된 토큰을 지운다.
+
 ## 4. 배포 (사용자 승인 후)
 ```powershell
 npm run deploy
 ```
 = 빌드 → 원격 D1 마이그레이션 → `wrangler deploy`.
+
+Rang 2.0 은 마이그레이션 `0002_rang2.sql`(열 추가·새 표만, 기존 표·데이터 변경 없음)을 함께 올린다. **아직 운영에 배포하지 않았다**(2026-12-16 기준, 로컬 검증만).
 
 ## 5. 연동 (각 저장소에서 별도 브랜치·승인 후)
 - MorningBrief: `integrations/morningbrief/README.md`

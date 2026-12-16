@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { COPY } from '@/copy';
 import { kstHm } from '@/lib/time';
-import { MEMORY_KIND_LABEL, RISK_LABEL, type MemoryKind, type SourceChip, type TaskDto } from '@shared/types';
+import { MEMORY_CATEGORIES, MEMORY_CATEGORY_LABEL, MEMORY_IMPORTANCE, MEMORY_IMPORTANCE_LABEL, MEMORY_KIND_LABEL, RISK_LABEL, type MemoryCategory, type MemoryImportance, type SourceChip, type TaskDto } from '@shared/types';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { refreshSession } from '@/app/session';
@@ -40,7 +40,7 @@ export function Message({
       <div className="msg-body">{m.text || (m.pending ? <span className="caret" aria-hidden="true" /> : '')}</div>
       {m.sources.length > 0 && <Chips sources={m.sources} />}
       {m.approval && <ApprovalCard task={m.approval} onEdit={onEdit} onDone={(task) => onUpdate((x) => ({ ...x, approval: task }))} />}
-      {m.memory && <MemoryCard kind={m.memory.kind} text={m.memory.text} onDone={() => onUpdate((x) => ({ ...x, memory: undefined }))} />}
+      {m.memory && <MemoryCard memory={m.memory} onDone={() => onUpdate((x) => ({ ...x, memory: undefined }))} />}
       {m.handoff && (
         <div className="card">
           <div className="band mono">{COPY.handoff.title(m.handoff.title)}</div>
@@ -154,30 +154,75 @@ export function ApprovalCard({ task, onDone, onEdit }: { task: TaskDto; onDone: 
   );
 }
 
-function MemoryCard({ kind, text, onDone }: { kind: MemoryKind; text: string; onDone: () => void }) {
-  const [value, setValue] = useState(text);
-  const [state, setState] = useState<'ask' | 'saved' | 'skipped'>('ask');
-  if (state !== 'ask') return <p className="mono note">{state === 'saved' ? COPY.memoryCard.saved : COPY.memoryCard.skipped}</p>;
+function MemoryCard({ memory, onDone }: { memory: NonNullable<ChatMessage['memory']>; onDone: () => void }) {
+  const [value, setValue] = useState(memory.text);
+  const [category, setCategory] = useState<MemoryCategory>(memory.category ?? 'profile');
+  const [importance, setImportance] = useState<MemoryImportance>(memory.importance ?? 'normal');
+  const [state, setState] = useState<'ask' | 'saved' | 'skipped' | 'duplicate'>('ask');
+  const [err, setErr] = useState('');
+  if (state !== 'ask') return <p className="mono note">{state === 'saved' ? COPY.memoryCard.saved : state === 'duplicate' ? COPY.memoryCard.duplicate : COPY.memoryCard.skipped}</p>;
+  const save = async (replaceId?: string) => {
+    setErr('');
+    try {
+      const res = await api<{ id: string }>('/api/memory', { method: 'POST', body: { kind: memory.kind, text: value, source: 'user_confirmed', category, importance, expiresAt: memory.expiresAt ?? null, ...(replaceId ? { replaceId } : {}) } });
+      setState(res ? 'saved' : 'duplicate');
+      setTimeout(onDone, 1200);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
   return (
     <div className="card" role="group" aria-label={COPY.memoryCard.label}>
-      <div className="band band-quiet mono">MEMORY · {MEMORY_KIND_LABEL[kind]}</div>
-      <h3>{COPY.memoryCard.title}</h3>
+      <div className="band band-quiet mono">MEMORY · {MEMORY_KIND_LABEL[memory.kind]}</div>
+      <h3>{memory.conflict ? COPY.memoryCard.conflictTitle : COPY.memoryCard.title}</h3>
+      {memory.conflict && <p className="mono note">{COPY.memoryCard.before(memory.conflict.text)}</p>}
       <label className="sr-only" htmlFor="mem-edit">
         {COPY.memoryCard.input}
       </label>
       <input id="mem-edit" className="line-input" value={value} onChange={(e) => setValue(e.target.value)} />
+      <div className="card-fields">
+        <label className="mono label">
+          {COPY.memoryCard.category}
+          <select value={category} onChange={(e) => setCategory(e.target.value as MemoryCategory)}>
+            {MEMORY_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {MEMORY_CATEGORY_LABEL[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="mono label">
+          {COPY.memoryCard.importance}
+          <select value={importance} onChange={(e) => setImportance(e.target.value as MemoryImportance)}>
+            {MEMORY_IMPORTANCE.map((c) => (
+              <option key={c} value={c}>
+                {MEMORY_IMPORTANCE_LABEL[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {memory.expiresAt && <p className="mono note">{COPY.memoryCard.expires(kstDate(memory.expiresAt))}</p>}
+      {err && (
+        <p className="alert-line" role="alert">
+          <span className="mono">!</span> {err}
+        </p>
+      )}
       <div className="actions">
-        <button
-          className="btn btn-primary"
-          type="button"
-          onClick={async () => {
-            await api('/api/memory', { method: 'POST', body: { kind, text: value, source: 'user_confirmed' } });
-            setState('saved');
-            setTimeout(onDone, 1200);
-          }}
-        >
-          {COPY.memoryCard.save}
-        </button>
+        {memory.conflict ? (
+          <>
+            <button className="btn btn-primary" type="button" onClick={() => void save(memory.conflict!.id)}>
+              {COPY.memoryCard.replace}
+            </button>
+            <button className="btn" type="button" onClick={() => void save()}>
+              {COPY.memoryCard.keepBoth}
+            </button>
+          </>
+        ) : (
+          <button className="btn btn-primary" type="button" onClick={() => void save()}>
+            {COPY.memoryCard.save}
+          </button>
+        )}
         <button className="btn" type="button" onClick={() => setState('skipped')}>
           {COPY.memoryCard.skip}
         </button>
@@ -185,3 +230,5 @@ function MemoryCard({ kind, text, onDone }: { kind: MemoryKind; text: string; on
     </div>
   );
 }
+
+const kstDate = (iso: string) => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric' }).format(new Date(iso));

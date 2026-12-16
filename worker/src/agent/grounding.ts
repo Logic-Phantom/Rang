@@ -44,7 +44,10 @@ export function ground(answer: string, evidence: string, fallback = '이 부분�
   const nums = evidenceNumbers(evidence);
   const urls = new Set(evidence.match(URL_RE) ?? []);
   const dropped: string[] = [];
-  const sentences = answer.split(/(?<=[.!?。]|[요다죠]\.?|\n)\s+/);
+  // 구분자를 함께 남긴다(줄바꿈이 있던 자리는 줄바꿈으로 되살려 여러 줄 답의 모양을 지킨다)
+  const parts = answer.split(/((?<=[.!?。]|[요다죠]\.?|\n)\s+)/);
+  const sentences = parts.filter((_, i) => i % 2 === 0);
+  const seps = parts.filter((_, i) => i % 2 === 1).map((sep) => (sep.includes('\n') ? '\n'.repeat(Math.min(2, sep.split('\n').length - 1)) : ' '));
   const kept = sentences.map((s) => {
     const badUrl = (s.match(URL_RE) ?? []).some((u) => !urls.has(u));
     const badNum = (s.match(NUM_RE) ?? []).some((n) => {
@@ -59,6 +62,10 @@ export function ground(answer: string, evidence: string, fallback = '이 부분�
     return s;
   });
   // 같은 대체 문장이 연달아 나오면 하나로 줄인다
-  const compact = kept.filter((s, i) => !(s === fallback && kept[i - 1] === fallback));
-  return { text: compact.join(' ').replace(/\s+\n/g, '\n').trim(), dropped };
+  let out = '';
+  kept.forEach((s, i) => {
+    if (s === fallback && kept[i - 1] === fallback) return;
+    out += (i > 0 ? (seps[i - 1] ?? ' ') : '') + s;
+  });
+  return { text: out.replace(/[ \t]+\n/g, '\n').trim(), dropped };
 }

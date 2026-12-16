@@ -148,10 +148,22 @@ docs/                     이 문서, ARCHITECTURE, DECISIONS, SETUP, PRIVACY, D
 | `GET /api/push/key` · `POST /api/push/subscribe|unsubscribe` · `GET /api/push/pending` | 웹 푸시 |
 | `POST /api/voice/stt` | 음성 → 글자(Workers AI) |
 | `GET /api/kakao/status|connect|callback` | 카카오 연결 |
+| `GET /api/memory/search?q=&category=&importance=&expired=1` · `GET /api/memory/duplicates` · `POST /api/memory/check` | 기억 2.0: 조사 붙은 말 검색·중복 묶음·저장 전 중복/충돌 확인. `POST /api/memory`는 `replaceId`(충돌 교체)와 중복 시 기존 것 반환 |
+| `GET /api/plan?range=today|tomorrow|week` | 오늘의 실행 계획(규칙, AI 0회) |
+| `GET /api/workflows/executions` · `GET .../:id` · `POST .../:id/retry` | 실행 추적. retry 는 A2 승인 카드만 만든다 |
+| `GET /api/changes?unacked=1` · `POST /api/changes/:id/ack` · `POST /api/changes/ack-all` | 변화 이벤트 |
+| `GET/PUT /api/notify/prefs` | 알림 분류·조용한 시간·임계값·청약 키워드 |
+| `GET/POST /api/routines` · `PATCH/DELETE /api/routines/:id` · `GET /api/routines/runs` | 반복 루틴 |
+| `GET /api/calendar/status|connect|callback|events` · `POST /api/calendar/disconnect` | Google 캘린더(콜백은 세션 예외, 1회용 state 로 검증) |
 
-## 7. 에이전트 도구 16개 (`agent/tools/registry.ts`)
+## 7. 에이전트 도구 28개 (`agent/tools/registry.ts`, `calendar.ts`, `rang2.ts`)
 
-`briefing_today` · `weather` · `fixed_cost` · `market`(SOX·종목) · `cheongyak` · `holdings` · `hq_status` · `reminder` · `memory_propose` · `memory_recall` · `workflow_rerun`(A2) · `calendar_create`(A3, **스텁**) · `handoff` · `call_script` · `research` · `help`
+기존: `briefing_today` · `weather` · `fixed_cost` · `market`(SOX·종목) · `cheongyak` · `holdings` · `hq_status` · `reminder` · `memory_propose` · `memory_recall` · `workflow_rerun`(A2, 이제 실행 추적) · `handoff` · `call_script` · `research`(안전 읽기로 교체) · `help`
+
+Rang 2.0: `calendar_list` · `calendar_free`(A0) · `calendar_create` · `calendar_update` · `calendar_delete`(A3) · `daily_plan` · `workflow_status` · `changes_recent` · `routine_list`(A0) · `routine_create` · `routine_delete`(A1 + 확인 카드) · `routine_manage`(A1, 멈추기·다시 켜기·건너뛰기) · `research_compare`(A1, 여러 URL 비교)
+
+- 도구의 `plan()`은 `resolvedArgs`(카드에 보인 해석 값 그대로 실행)와 `refuse`(카드 없이 이유만)를 돌려줄 수 있다(DECISIONS D-18).
+- LLM 에는 `toolsFor(text)`로 말에 맞는 묶음만 넘긴다(D-20).
 
 - 재실행 대상은 `wrangler.jsonc`의 `RANG_WORKFLOWS`(운영: 자비스·고정비·칩플리·청약, 각 `daily.yml`). **MorningBrief는 일부러 뺐다** — 기본값으로 돌리면 그날 카톡 브리핑이 한 번 더 간다.
 - 리마인더 문구 정리(`reminderMessage`): "우산 챙기라고" → "우산 챙기기", "약 먹으라고" → "약 먹기", "카톡 테스트라고" → "카톡 테스트"(명사 인용은 "라고"만 뗀다).
@@ -160,6 +172,8 @@ docs/                     이 문서, ARCHITECTURE, DECISIONS, SETUP, PRIVACY, D
 
 ### D1 테이블 (`worker/migrations/0001_init.sql`)
 `sessions` · `login_attempts` · `memories` · `tasks` · `task_events`(task 삭제 시 CASCADE) · `conversation_turns`(원문 7일) · `conversation_days`(요약) · `holdings`(암호화) · `push_subscriptions` · `notifications` · `settings`(키-값: 카카오 토큰 암호문·OAuth state·마지막 오류·사용자 설정) · `usage_daily` · `audit_log`
+
+`0002_rang2.sql`(열 추가·새 표만, 기존 데이터 변경 없음): `memories`에 `category`·`importance`·`expires_at`·`last_used_at`·`use_count` · `workflow_executions`(idempotency_key UNIQUE, 90일) · `change_snapshots` · `change_events`(지문 UNIQUE, 30일) · `routines` · `routine_runs`(회차 UNIQUE, 60일). 조사 읽기 수는 기존 `usage_daily.fetches` 열을 쓴다. settings 에 Google 토큰 암호문(`gcal.tokens`), 알림 설정, `plan.rules`, `agenda.last_housekeeping`.
 
 ### 외부 연동
 | 대상 | 방식 | 비밀 |
@@ -172,7 +186,10 @@ docs/                     이 문서, ARCHITECTURE, DECISIONS, SETUP, PRIVACY, D
 | 시세 | Yahoo chart(`.KS` → `.KQ`) | 없음 |
 | 카카오 | 랭 전용 카카오 앱(ID 1695728) 나에게 보내기, 토큰은 AES-GCM으로 settings에 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` |
 | 웹 푸시 | VAPID ES256, 공개키는 vars | `VAPID_PRIVATE_KEY` |
-| 암호화 | 보유 종목·카카오 토큰 | `RANG_ENCRYPTION_KEY`(+ 교체용 `_PREVIOUS`) |
+| 실행 추적 | GitHub Actions runs·jobs 읽기 | `RANG_DISPATCH_TOKEN`(같은 토큰, Actions 읽기 포함) |
+| Google 캘린더 | OAuth PKCE, 범위 `calendar.events`, **설정 전(코드만)** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| 조사 | 사용자가 준 URL 만 안전 읽기 | 없음(vars `RESEARCH_DAILY_FETCH_LIMIT`) |
+| 암호화 | 보유 종목·카카오 토큰·Google 토큰 | `RANG_ENCRYPTION_KEY`(+ 교체용 `_PREVIOUS`) |
 | 로그인 | PBKDF2 해시 | `ADMIN_PASSWORD_HASH` |
 
 ### MorningBrief 쪽 (다른 저장소)
@@ -193,7 +210,8 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 ```
 
 - 스크립트: `dev.mjs`, `shots-face.mjs`, `shots-layout.mjs`, `check-layout.mjs`, `fps-gpu.mjs`(실제 GPU fps), `icons.mjs`(PWA 아이콘), `favicon.mjs`(SVG → ICO/PNG), `gen-key.mjs`, `gen-vapid.mjs`, `hash-password.mjs`, `set-password.mjs`.
-- 테스트(vitest 114개): 디자인 규칙(흑백·대비·글자 크기·반경·이모지 금지), 얼굴 상태, 웨이크워드 오탐, 에이전트 핵심(시간 해석·알림 문구), 한국어 발화 40개 회귀, D1 통합(인증·CSRF·승인·금고·예산·MorningBrief·카카오 콜백).
+- 테스트(vitest 226개): 디자인 규칙(흑백·대비·글자 크기·반경·이모지 금지), 얼굴 상태, 웨이크워드 오탐, 에이전트 핵심(시간 해석·알림 문구), 한국어 발화 40개 회귀, D1 통합(인증·CSRF·승인·금고·예산·MorningBrief·카카오 콜백).
+  - Rang 2.0 추가 112개: `tests/unit/rang2-core.test.ts`(SSRF·추출·비교·루틴 스케줄·기억·실행 매칭·변화 감지·계획 점수), `tests/integration/rang2.test.ts`(승인→dispatch→추적→실패→변화→계획, 동시 승인 409, 422 대체, unknown, OAuth state·PKCE·암호화·승인 시각 그대로, 루틴 1회·missed, 기억 중복·충돌, 조사 여러 URL·SSRF·인젝션·한도), `tests/agent/regression2.test.ts` + `utterances2.ko.jsonl`(새 발화 30개, 기존 40개 파일은 그대로).
 - 배포는 **사용자 승인 후에만**. main에 직접 커밋하는 대신 작은 변경도 브랜치 → 병합이 원칙이었고, 사용자가 승인한 범위에서 main에 바로 올린 커밋도 있다(git log 참고).
 
 ## 10. 운영 런북
@@ -211,6 +229,10 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 | 모든 기기 로그아웃 | 설정 → 계정 → 모든 기기에서 로그아웃 |
 | 무료 한도 근접 | 화면에 `ECO` 태그. `NEURON_DAILY_LIMIT`, `GEMINI_DAILY_LIMIT`(vars) |
 | 디자인 수정 후 | `npm test`(디자인 규칙) + `npm run check:layout` |
+| 실행이 `unknown` | 랭이 run 을 하나로 특정하지 못했다(같은 시각에 여러 개 등). 작업함 RUNS 의 GitHub 링크로 직접 확인. 다시 시도는 승인 카드로 |
+| 캘린더 "다시 연결 필요" | Google 테스트 앱의 리프레시 토큰은 7일 만료. 설정 → 캘린더 → 연결 |
+| 변화 알림이 너무 많음 | 설정 → 변화 알림에서 분류 끄기·임계값 올리기·조용한 시간. 작업함 CHANGES 에서 모두 확인 |
+| 루틴이 안 돎 | 설정 → 루틴에서 멈춤 여부·다음 실행 시각 확인. 서버가 1시간 넘게 늦으면 그 회차는 `missed`로 넘어간다 |
 
 ## 11. 디자인 원칙 (어기면 테스트가 실패한다)
 
@@ -240,14 +262,25 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 
 모든 단계의 배포 버전은 README "배포 기록" 표에 있다.
 
+## 12-2. 2026-12-16 Rang 2.0 (로컬 구현·테스트·문서까지, **배포·커밋 안 함**)
+
+기존 아키텍처를 유지한 채 실행 추적·오늘의 계획·변화 감지·Google 캘린더·반복 루틴·기억 2.0·조사 2.0 을 붙였다. 결정은 DECISIONS D-15~D-25.
+- 검사: `npm test` 226/226, `tsc -b`·`eslint .` 오류 0, `npm run build` 통과, `check:layout` 6화면 통과.
+- 데모 서버에서 직접: "오늘 할 일 정리해 줘" → 섹션별 계획, "매일 오전 7시에 오늘 할 일 정리해 줘" → 확인 카드 → 승인 → 설정의 루틴 목록·다음 실행 시각, 작업함 RUNS·CHANGES, 기억 화면.
+- 진행 중 고친 문제: "월요일"의 "일"을 일요일로 읽던 루틴 해석, "운동 가라고" → "운동 가기" 문구, "오이 좋아해"의 주제어(조사 "이"로 잘못 뗌), 근거 검사가 여러 줄 답의 줄바꿈을 지우던 것, "엄마한테 일정 보내줘"가 차단되지 않던 것(A4 추가), 계획에서 일정이 위로 올라가면 [일정]이 "없음"으로 보이던 것.
+- **운영에서 확인 안 한 것**: 실제 GitHub run 매칭·`return_run_details` 응답 모양, Google OAuth 왕복·일정 API, 실제 웹 페이지 읽기, 원격 D1 마이그레이션, Agenda 알람의 운영 동작.
+
 ## 13. 남은 일 · 확인 안 한 것
 
 - [ ] **휴대폰에서 웹 푸시 켜기**(홈 화면 추가 → 설정 → 알림 → 켜기). 구독은 기기에서만 가능.
 - [ ] 휴대폰 실기기 fps, 키보드가 올라왔을 때 로그인 화면, iOS 웹 푸시 실제 수신.
 - [ ] 워크플로 재실행 실제 실행(돌리면 해당 서비스 카톡이 다시 갈 수 있어 일부러 안 함).
-- [ ] 도구 16개를 붙인 상태의 Workers AI 한국어 정확도 벤치마크.
-- [ ] Google Calendar 연동은 스텁(A3 승인 카드까지만).
-- [ ] 기억 200개 초과 시 임베딩 검색 미구현(지금은 키워드).
+- [ ] 도구 28개(묶음별 전달)를 붙인 상태의 Workers AI 한국어 정확도 벤치마크.
+- [ ] **Rang 2.0 배포**: 커밋 → `npm run deploy`(원격 D1 에 `0002_rang2.sql` 적용 포함). 사용자 승인 후.
+- [ ] **Google 캘린더 설정**: SETUP 3-1(Cloud 프로젝트·동의 화면·OAuth 클라이언트·비밀 2개) → 설정에서 연결. 그 전까지 캘린더만 "설정되지 않음".
+- [ ] 첫 실제 재실행 때 run 이 연결되는지(작업함 RUNS 에 GitHub 링크가 붙는지) 확인.
+- [ ] 기억 수천 개 규모에서 bigram 검색 속도(지금은 전부 읽어 점수, 수백 개 기준).
+- [ ] 조사의 DNS 리바인딩은 막지 못함(PRIVACY).
 - 토큰 `rang-read`·`rang-dispatch`는 **만료 없음**(사용자 선택). 랭을 접으면 GitHub에서 삭제.
 - 카카오 Client Secret이 설정 중 화면에 표시됐다. 필요하면 재발급(10장).
 
@@ -255,7 +288,7 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 
 - [README](../README.md): 소개·배포 기록 표·할 일 체크리스트
 - [ARCHITECTURE](ARCHITECTURE.md): 구조 요약
-- [DECISIONS](DECISIONS.md): 프롬프트와 다르게 한 결정 D-01~D-14
+- [DECISIONS](DECISIONS.md): 프롬프트와 다르게 한 결정 D-01~D-25(Rang 2.0 은 D-15부터)
 - [SETUP](SETUP.md): 처음부터 설치·비밀 등록
 - [PRIVACY](PRIVACY.md): 개인 데이터 원칙
 - [DESIGN_CHECK](DESIGN_CHECK.md) · [REDESIGN](REDESIGN.md): 디자인 점검·개편 기록
