@@ -21,7 +21,7 @@
 {"text":"운동 루틴 이번만 건너뛰어 줘","tool":"routine_manage","args":{"op":"skip"}}
 {"text":"아침 루틴 삭제해줘","tool":"routine_delete"}
 {"text":"https://a.com/x 랑 https://b.com/y 비교해줘","tool":"research_compare"}
-{"text":"랭에 적용할 만한 기술 조사해줘","tool":"research_compare"}
+{"text":"랭에 적용할 만한 기술 조사해줘","tool":"claude_ask"}
 {"text":"이 문서랑 저 문서 차이 분석해줘","tool":"research_compare"}
 {"text":"http://example.com/menu 오늘 영업해?","tool":"research"}
 {"text":"기억해: 이번 주만 야근","tool":"memory_propose"}

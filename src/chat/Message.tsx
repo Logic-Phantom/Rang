@@ -44,7 +44,7 @@ export function Message({
       {m.handoff && (
         <div className="card">
           <div className="band mono">{COPY.handoff.title(m.handoff.title)}</div>
-          <p>{COPY.handoff.body}</p>
+          <p>{m.handoff.lead ?? COPY.handoff.body}</p>
           {m.handoff.checklist.length > 0 && (
             <ol>
               {m.handoff.checklist.map((c) => (

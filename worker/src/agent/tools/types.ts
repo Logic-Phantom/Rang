@@ -34,6 +34,11 @@ export interface ApprovalPlan {
   resolvedArgs?: Record<string, unknown>;
   /** 승인 카드를 만들 수 없는 이유(대상이 없거나 여러 개, 연결 안 됨). 있으면 카드 대신 이 문장으로 답한다 */
   refuse?: string;
+  /** refuse 로 답할 때 함께 보낼 카드·출처(예: 대신 할 수 있는 링크) */
+  refuseEvents?: ChatEvent[];
+  refuseSources?: SourceChip[];
+  /** 승인 카드와 함께 보낼 카드(예: 기다리지 않고 바로 할 수 있는 링크) */
+  events?: ChatEvent[];
 }
 
 export interface ToolDef<A = Record<string, unknown>> {

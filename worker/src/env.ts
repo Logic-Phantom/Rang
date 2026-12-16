@@ -34,6 +34,8 @@ export interface Env {
   /** 하루 예산 */
   NEURON_DAILY_LIMIT?: string;
   GEMINI_DAILY_LIMIT?: string;
+  /** 대화창에서 Claude 답을 기다리는 시간(ms, 시험용으로 0). 기본 INLINE_WAIT_MS */
+  CLAUDE_WAIT_MS?: string;
   /** MorningBrief state 브랜치의 랭 내보내기 위치 */
   MORNINGBRIEF_REPO?: string;
   MORNINGBRIEF_PATH?: string;
@@ -55,6 +57,8 @@ export interface Env {
   RANG_SHARE_KEY?: string;
   RANG_LINK_SECRET?: string;
   RANG_DISPATCH_TOKEN?: string;
+  /** PC 러너(scripts/claude-runner.mjs)가 Claude 맡기기 줄에 들어오는 토큰. 없으면 맡기기를 끄고 claude.ai 링크만 준다 */
+  RANG_RUNNER_TOKEN?: string;
   GEMINI_API_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   KAKAO_REST_API_KEY?: string;

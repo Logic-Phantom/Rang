@@ -6,7 +6,7 @@ import { COPY } from '@/copy';
 import { face, useFaceState } from '@/face/controller';
 import { draft } from '@/live/draft';
 import type { FaceStats, RenderMode } from '@/face/FaceEngine';
-import type { QualityTier } from '@/face/quality';
+import type { FaceLook, QualityTier } from '@/face/quality';
 
 const INTRO_KEY = 'rang.introSeen';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -15,10 +15,12 @@ interface Props {
   /** 두상 위치 [x, y, 배율] — 캔버스 높이 기준 */
   frame?: [number, number, number];
   variant?: 'stage' | 'icon';
+  /** 두상 모양(기본 chrome). 화면 전체를 덮는 로그인은 pixel(가볍다) */
+  look?: FaceLook;
   className?: string;
 }
 
-export function FaceStage({ frame, variant = 'stage', className }: Props) {
+export function FaceStage({ frame, variant = 'stage', look, className }: Props) {
   const icon = variant === 'icon';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
@@ -44,6 +46,7 @@ export function FaceStage({ frame, variant = 'stage', className }: Props) {
             frame: (params.get('frame')?.split(',').map(Number) as [number, number, number] | undefined) ?? (debug ? [0, 0, 0.8] : frame) ?? undefined,
             tier: (params.get('tier') as QualityTier | null) ?? (icon ? 'medium' : undefined),
             mode: (params.get('mode') as RenderMode | null) ?? undefined,
+            look: (params.get('look') as FaceLook | null) ?? look,
             onStats: debug ? setStats : undefined,
             onError: () => !disposed && setFailed(true),
           });
@@ -70,7 +73,7 @@ export function FaceStage({ frame, variant = 'stage', className }: Props) {
     };
     // frame 은 문자열 키로 비교한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameKey, debug, icon]);
+  }, [frameKey, debug, icon, look]);
 
   // 디버그(체크포인트 1): 두상만 검은 무대 위에 보인다
   useEffect(() => {

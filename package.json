@@ -23,7 +23,8 @@
     "secret:password:put": "node scripts/set-password.mjs",
     "secret:keygen": "node scripts/gen-key.mjs",
     "secret:vapid": "node scripts/gen-vapid.mjs",
-    "deploy": "npm run build && wrangler d1 migrations apply rang --remote && wrangler deploy"
+    "deploy": "npm run build && wrangler d1 migrations apply rang --remote && wrangler deploy",
+    "runner": "node scripts/claude-runner.mjs"
   },
   "dependencies": {
     "hono": "^4.13.18",

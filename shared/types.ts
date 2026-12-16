@@ -89,7 +89,7 @@ export type ChatEvent =
   | { type: 'sources'; sources: SourceChip[] }
   | { type: 'approval'; task: TaskDto }
   | { type: 'memory_confirm'; kind: MemoryKind; text: string; category?: MemoryCategory; importance?: MemoryImportance; expiresAt?: string | null; conflict?: { id: string; text: string } | null }
-  | { type: 'handoff'; title: string; links: SourceChip[]; checklist: string[] }
+  | { type: 'handoff'; title: string; links: SourceChip[]; checklist: string[]; /** 카드 첫 문장(없으면 기본 문구) */ lead?: string }
   | { type: 'budget'; saving: boolean }
   | { type: 'done'; provider: string };
 
@@ -338,4 +338,35 @@ export interface DailyPlanDto {
   items: PlanItemDto[];
   /** 원천별 상태: ok | stale | missing | disconnected. 마지막 갱신 시각 */
   sources: { key: string; label: string; state: 'ok' | 'stale' | 'missing' | 'disconnected'; updatedAt: string | null; note: string | null }[];
+}
+
+// ---------------- Claude 맡기기(D-28) ----------------
+export type ClaudeMode = 'web' | 'chrome';
+export type ClaudeJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'expired' | 'cancelled';
+export const CLAUDE_JOB_STATUS_LABEL: Record<ClaudeJobStatus, string> = {
+  queued: '기다리는 중',
+  running: '찾는 중',
+  done: '완료',
+  failed: '실패',
+  expired: '만료',
+  cancelled: '취소됨',
+};
+export interface ClaudeJobDto {
+  id: string;
+  taskId: string | null;
+  mode: ClaudeMode;
+  prompt: string;
+  status: ClaudeJobStatus;
+  result: string | null;
+  sources: SourceChip[];
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+export interface ClaudeRunnerStatusDto {
+  /** 러너 토큰이 설정돼 있는가(없으면 claude.ai 링크만) */
+  enabled: boolean;
+  /** 최근 90초 안에 PC 러너가 물어왔는가 */
+  online: boolean;
+  seenAt: string | null;
 }

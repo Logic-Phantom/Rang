@@ -34,7 +34,7 @@ uniform sampler2D tBloom;
 uniform sampler2D tAtlas;
 uniform vec2 uRes;
 uniform float uCell, uGlyphs, uTime, uDissolve, uBandY, uBloom, uGrain, uInvert, uExposure, uDitherPx;
-uniform float uBuild, uIdleBuild;
+uniform float uBuild, uIdleBuild, uPixelBase;
 uniform int uMode;
 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -95,7 +95,7 @@ void main() {
   // 픽셀 조립: 두상이 화면 위에서 계속 "만들어지는" 느낌.
   // 칸마다 문턱값이 있고, 조립량(build)이 문턱을 넘은 칸은 아직 다 그려지지 않은 픽셀 타일(4단계 명암, 1px 틈)로,
   // 문턱 바로 근처 칸은 막 놓이는 중인 빈 사각형·글자로 보인다. 대기 중에는 작은 조각들이 천천히 옮겨 다니며 다시 그려진다.
-  if (uBuild + uIdleBuild > 0.001) {
+  if (uBuild + uIdleBuild + uPixelBase > 0.001) {
     float lvlScale = exp2(floor(clamp(uBuild, 0.0, 0.999) * 3.0));     // 조립 초반은 큰 블록(×8) → 작은 블록(×1)
     float P = uCell * lvlScale;
     vec2 cell = floor(frag / P);
@@ -106,6 +106,7 @@ void main() {
     // 대기 중 조각: 천천히 흐르는 노이즈 섬
     float isl = smoothstep(0.62, 0.78, vnoise(cell * 0.11 + vec2(uTime * 0.05, -uTime * 0.035)));
     float amt = clamp(uBuild + uIdleBuild * isl, 0.0, 1.0);
+    if (uPixelBase > 0.0) amt = clamp(max(amt, uPixelBase + 0.3 * isl), 0.0, 1.0);  // 픽셀 모양(로그인): 늘 절반 넘게 타일
     float built = step(r, amt);                                   // 아직 픽셀 상태인 칸
     float edge = 1.0 - smoothstep(0.0, 0.09, abs(r - amt));        // 막 놓이는 칸
     vec2 inCell = fract(frag / P);

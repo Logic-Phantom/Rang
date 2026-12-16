@@ -1,6 +1,6 @@
 import { FACE_STATES } from '../../shared/types';
 import { sortByInk } from '../../src/face/glyphAtlas';
-import { downgrade, initialTier, PROFILES, sceneScale } from '../../src/face/quality';
+import { applyLook, downgrade, initialTier, PROFILES, sceneScale } from '../../src/face/quality';
 import { STATE_PARAMS, approach } from '../../src/face/states';
 
 describe('얼굴 상태 머신', () => {
@@ -54,4 +54,18 @@ describe('장면 픽셀 상한', () => {
     expect(Math.round(w * k) * Math.round(h * k)).toBeLessThanOrEqual(PROFILES.high.scenePx * 1.01);
   });
   it('등급이 낮을수록 상한이 작다', () => expect(PROFILES.medium.scenePx).toBeLessThan(PROFILES.high.scenePx));
+});
+
+describe('픽셀 모양(로그인)', () => {
+  it('안티앨리어싱·블룸 끔, 30fps, 장면 더 작게', () => {
+    const p = applyLook(PROFILES.high, 'pixel');
+    expect(p).toMatchObject({ tier: 'high', fps: 30, msaa: 0, bloom: false });
+    expect(p.scenePx).toBeLessThan(PROFILES.high.scenePx);
+    expect(applyLook(PROFILES.low, 'pixel').fps).toBe(0);
+    expect(applyLook(PROFILES.high, 'chrome')).toBe(PROFILES.high);
+  });
+  it('30fps 로 낮춘 모양은 30fps 기준으로 느림을 판단한다(33ms 간격을 느리다고 보지 않음)', () => {
+    expect(downgrade('high', 34, 30)).toBe('high');
+    expect(downgrade('high', 50, 30)).toBe('medium');
+  });
 });

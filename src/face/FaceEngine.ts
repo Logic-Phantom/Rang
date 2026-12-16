@@ -27,7 +27,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createChromeMaterial, type ChromeUniforms } from './chromeMaterial';
 import { BLUR_FS, BRIGHT_FS, COMPOSITE_FS, FULLSCREEN_VS } from './compositePass';
 import { buildGlyphAtlas, type GlyphSet } from './glyphAtlas';
-import { PROBE_WINDOW_MS, PROFILES, detectHints, downgrade, initialTier, sceneScale, type QualityProfile, type QualityTier } from './quality';
+import { PIXEL_BASE, PROBE_WINDOW_MS, PROFILES, applyLook, detectHints, downgrade, initialTier, sceneScale, type FaceLook, type QualityProfile, type QualityTier } from './quality';
 import { STATE_PARAMS, approach, type FaceParams } from './states';
 import { buildStudio } from './studio';
 
@@ -43,6 +43,8 @@ export interface FaceEngineOptions {
   intro?: boolean;
   /** 화면 안에서 두상 위치: x·y(화면 높이 기준 비율), 배율 */
   frame?: [number, number, number];
+  /** 두상 모양(기본 chrome). 로그인처럼 화면 전체를 덮는 곳은 pixel */
+  look?: FaceLook;
   /** 두상 모델 주소(기본 /models/LeePerrySmith.glb) */
   modelUrl?: string;
   onStats?: (s: FaceStats) => void;
@@ -153,6 +155,7 @@ export class FaceEngine {
   private lastDraw = 0;
   private probeFrames: number[] = [];
   private probeSince = -1;
+  private readonly look: FaceLook;
   /** 직접 정한 등급(?tier=, 디버그 버튼)은 자동으로 내리지 않는다 */
   private tierPinned = false;
   private statsAcc = { frames: 0, since: performance.now(), ms: 0 };
@@ -178,7 +181,8 @@ export class FaceEngine {
     this.frame = opts.frame ?? [0, 0, 0.8];
     this.onStats = opts.onStats;
     this.onError = opts.onError;
-    this.profile = PROFILES[opts.tier ?? initialTier(detectHints())];
+    this.look = opts.look ?? 'chrome';
+    this.profile = applyLook(PROFILES[opts.tier ?? initialTier(detectHints())], this.look);
     this.tierPinned = opts.tier !== undefined;
     if (opts.intro && !this.reducedMotion) {
       this.reveal = 0;
@@ -213,6 +217,7 @@ export class FaceEngine {
       uMode: { value: 0 },
       uBuild: { value: 0 },
       uIdleBuild: { value: 0 },
+      uPixelBase: { value: 0 },
     });
     this.compMat = this.quad.material as ShaderMaterial;
     this.post.add(this.quad);
@@ -303,7 +308,7 @@ export class FaceEngine {
     this.kick();
   }
   setTier(tier: QualityTier, auto = false) {
-    this.profile = PROFILES[tier];
+    this.profile = applyLook(PROFILES[tier], this.look);
     if (!auto) this.tierPinned = true;
     this.probeFrames = [];
     this.probeSince = -1;
@@ -327,6 +332,15 @@ export class FaceEngine {
   /** 얼굴(눈~턱) 경계 상자를 캔버스 기준 CSS 픽셀로 돌려준다. 모델이 아직 없으면 null */
   getFaceRect(): FaceRect | null {
     if (!this.head || this.faceSamples.length === 0) return null;
+    // 커서가 움직일 때마다 불리므로(잡기 영역 판정) 50ms 안에는 지난 값을 쓴다
+    const at = performance.now();
+    if (this.rectCache && at - this.rectCache.at < 50) return this.rectCache.rect;
+    const rect = this.computeFaceRect();
+    this.rectCache = { at, rect };
+    return rect;
+  }
+  private rectCache: { at: number; rect: FaceRect } | null = null;
+  private computeFaceRect(): FaceRect {
     // 아직 한 장도 그리지 않았으면(백그라운드 탭·첫 프레임 전) 카메라가 원점에 있어 값이 터진다: 배치를 먼저 맞춘다
     if (!this.placed) this.place(0);
     this.camera.updateMatrixWorld();
@@ -337,7 +351,7 @@ export class FaceEngine {
       right = -Infinity,
       bottom = -Infinity;
     for (const s of this.faceSamples) {
-      v.copy(s).applyMatrix4(this.head.matrixWorld).project(this.camera);
+      v.copy(s).applyMatrix4(this.head!.matrixWorld).project(this.camera);
       const x = ((v.x + 1) / 2) * this.cssW;
       const y = ((1 - v.y) / 2) * this.cssH;
       left = Math.min(left, x);
@@ -614,6 +628,8 @@ export class FaceEngine {
     const introBuild = this.reveal < 1 ? Math.max(0, 1 - this.reveal / 0.65) : 0;
     u.uBuild!.value = this.animated ? Math.min(1, introBuild + this.buildPulse) : 0;
     u.uIdleBuild!.value = this.animated && this.reveal >= 1 ? (this.state === 'alert' ? 0 : 0.42) : 0;
+    // 픽셀 모양: 움직이지 않는(낮은 등급·움직임 줄이기) 때에도 픽셀로 보인다
+    u.uPixelBase!.value = this.look === 'pixel' && this.reveal >= 1 ? PIXEL_BASE : 0;
     r.setRenderTarget(null);
     r.setClearColor(0x000000, 0);
     r.clear();
@@ -632,7 +648,7 @@ export class FaceEngine {
         const median = sorted[Math.floor(sorted.length / 2)]!;
         this.probeFrames = [];
         this.probeSince = now;
-        const next = downgrade(this.profile.tier, median);
+        const next = downgrade(this.profile.tier, median, this.profile.fps);
         if (next !== this.profile.tier) this.setTier(next, true);
       }
     }

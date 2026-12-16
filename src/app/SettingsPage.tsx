@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CHANGE_CATEGORIES, CHANGE_CATEGORY_LABEL, type CalendarStatusDto, type NotifyPrefsDto, type RoutineDto, type SettingsDto } from '@shared/types';
+import { CHANGE_CATEGORIES, CHANGE_CATEGORY_LABEL, type CalendarStatusDto, type ClaudeRunnerStatusDto, type NotifyPrefsDto, type RoutineDto, type SettingsDto } from '@shared/types';
 import { COPY } from '@/copy';
 import { face } from '@/face/controller';
 import { api } from '@/lib/api';
@@ -138,6 +138,7 @@ export function SettingsPage({ session }: { session: SessionDto }) {
         </Section>
 
         <CalendarSection onMsg={setMsg} />
+        <ClaudeSection />
         <RoutineSection onMsg={setMsg} />
         <NotifySection onMsg={setMsg} />
 
@@ -281,6 +282,26 @@ function kakaoCode(detail: string, status: number): string {
 }
 
 // ---------------- Rang 2.0 설정 ----------------
+/** PC 러너 상태(읽기만). 켜고 끄는 것은 PC 쪽에서 한다 */
+function ClaudeSection() {
+  const T = COPY.settings;
+  const [st, setSt] = useState<ClaudeRunnerStatusDto | null>(null);
+  useEffect(() => {
+    api<ClaudeRunnerStatusDto>('/api/claude/status')
+      .then(setSt)
+      .catch(() => setSt(null));
+  }, []);
+  const label = !st ? T.checking : !st.enabled ? T.claudeNotSetup : st.online ? T.claudeOn : T.claudeOff;
+  return (
+    <Section title={T.sections.claude}>
+      <p className="mono">{T.claudeState(label)}</p>
+      <p className="note">{T.claudeLead}</p>
+      {st?.seenAt && <p className="mono note">{T.claudeSeen(kstDate(st.seenAt, true))}</p>}
+      {st && !st.online && <p className="note">{T.claudeHowTo}</p>}
+    </Section>
+  );
+}
+
 function CalendarSection({ onMsg }: { onMsg: (m: string) => void }) {
   const T = COPY.settings;
   const [st, setSt] = useState<CalendarStatusDto | null>(null);

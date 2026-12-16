@@ -1,0 +1,239 @@
+// 랭 → Claude 맡기기(DECISIONS D-28).
+// 1) 바로: claude.ai 를 질문이 채워진 채 여는 링크(사용자의 Claude 구독, 추가 비용 0, 결과는 랭으로 안 돌아옴)
+// 2) 맡기기: 승인 카드 → 줄(claude_jobs) → 사용자 PC 의 러너(scripts/claude-runner.mjs)가 가져가 Claude Code 로 처리 → 결과를 랭에 돌려줌
+//    러너는 RANG_RUNNER_TOKEN 으로만 들어온다. PC 가 꺼져 있으면(90초 넘게 소식 없음) 맡기기 대신 1)만 안내한다.
+import type { ClaudeJobDto, ClaudeJobStatus, ClaudeMode, SourceChip } from '../../../shared/types';
+import { addTaskEvent, setTaskStatus } from '../agent/repo';
+import type { AppDeps, Env } from '../env';
+import { all, first, run } from '../lib/db';
+import { getSetting, putSetting } from '../lib/kv';
+import { newId } from '../lib/time';
+import { notifyMe } from '../notify/notify';
+import { timingSafeEqual } from '../security/crypto';
+
+export type { ClaudeJobDto, ClaudeJobStatus, ClaudeMode };
+
+export const RUNNER_SEEN_KEY = 'claude.runner_seen_at';
+/** 러너가 이만큼 소식이 없으면 꺼진 것으로 본다(러너는 30초마다 묻는다) */
+export const RUNNER_ONLINE_MS = 90_000;
+/** 줄에 선 뒤 이 안에 아무도 가져가지 않으면 만료(PC 가 꺼졌거나 러너가 멈춤) */
+export const QUEUE_TTL_MS = 30 * 60_000;
+/** 가져간 뒤 이 안에 결과가 없으면 실패(러너가 죽음). 러너 쪽 제한(10분)보다 넉넉히 */
+export const RUN_TTL_MS = 15 * 60_000;
+export const RESULT_MAX = 6000;
+const KEEP_DAYS = 30;
+
+export interface ClaudeJobRow {
+  id: string;
+  task_id: string | null;
+  mode: ClaudeMode;
+  prompt: string;
+  status: ClaudeJobStatus;
+  result_text: string | null;
+  sources_json: string;
+  error: string | null;
+  created_at: string;
+  claimed_at: string | null;
+  finished_at: string | null;
+}
+export const jobDto = (r: ClaudeJobRow): ClaudeJobDto => ({
+  id: r.id,
+  taskId: r.task_id,
+  mode: r.mode,
+  prompt: r.prompt,
+  status: r.status,
+  result: r.result_text,
+  sources: safeSources(r.sources_json),
+  error: r.error,
+  createdAt: r.created_at,
+  finishedAt: r.finished_at,
+});
+function safeSources(json: string): SourceChip[] {
+  try {
+    return cleanSources(JSON.parse(json));
+  } catch {
+    return [];
+  }
+}
+
+/** 바로 묻기 링크: claude.ai 새 대화에 질문을 채운다(보내지는 않는다). 사용자가 한 말만 넣는다 */
+export function claudeAskUrl(prompt: string): string {
+  return `https://claude.ai/new?q=${encodeURIComponent(prompt.trim().slice(0, 1500))}`;
+}
+
+/** 크롬을 써야 하는 말인가: 실제 브라우저·로그인된 계정·특정 사이트 화면을 보라는 요청 */
+export function wantsChrome(text: string): boolean {
+  return /(크롬|브라우저|로그인\s*(된|한|해\s*둔)|내\s*계정|확장\s*(으로|프로그램)|화면\s*(보고|에서))/.test(text);
+}
+
+/** 러너 인증: Authorization: Bearer <RANG_RUNNER_TOKEN>. 토큰이 없으면 이 기능 전체를 끈다 */
+export function runnerAuthorized(env: Env, header: string | null | undefined): boolean {
+  const token = env.RANG_RUNNER_TOKEN;
+  if (!token || token.length < 32 || !header?.startsWith('Bearer ')) return false;
+  return timingSafeEqual(header.slice(7).trim(), token);
+}
+
+export async function runnerOnline(env: Env, now: Date): Promise<{ online: boolean; seenAt: string | null; enabled: boolean }> {
+  const enabled = !!env.RANG_RUNNER_TOKEN;
+  const seenAt = await getSetting<string | null>(env.DB, RUNNER_SEEN_KEY, null);
+  const online = enabled && !!seenAt && now.getTime() - new Date(seenAt).getTime() < RUNNER_ONLINE_MS;
+  return { online, seenAt, enabled };
+}
+
+export async function enqueueJob(env: Env, now: Date, input: { taskId: string | null; mode: ClaudeMode; prompt: string }): Promise<string> {
+  const id = newId('cj');
+  await run(env.DB, `INSERT INTO claude_jobs (id, task_id, mode, prompt, status, created_at) VALUES (?,?,?,?, 'queued', ?)`, id, input.taskId, input.mode, input.prompt.slice(0, 1500), now.toISOString());
+  return id;
+}
+
+/** 대화창이 결과를 기다리는 시간. 이 안에 끝난 대화 질문은 대화에 바로 답했으므로 따로 알리지 않는다 */
+export const INLINE_WAIT_MS = 120_000;
+/** 러너가 한 번 물을 때 서버가 일을 기다려 주는 최대 시간(롱 폴링) */
+export const RUNNER_WAIT_MAX_S = 20;
+
+export async function getJob(env: Env, id: string): Promise<ClaudeJobDto | null> {
+  const r = await first<ClaudeJobRow>(env.DB, `SELECT * FROM claude_jobs WHERE id = ?`, id);
+  return r ? jobDto(r) : null;
+}
+
+/** 줄에 선 일이 생길 때까지 기다렸다가 가져간다(최대 waitS 초, 1.5초마다 가볍게 확인). 러너가 30초씩 쉬지 않고 바로 받게 한다 */
+export async function claimNextJobWaiting(env: Env, deps: AppDeps, waitS: number, sleep: (ms: number) => Promise<void>): Promise<ClaudeJobRow | null> {
+  const job = await claimNextJob(env, deps);
+  if (job || waitS <= 0) return job;
+  const until = Date.now() + Math.min(waitS, RUNNER_WAIT_MAX_S) * 1000;
+  while (Date.now() < until) {
+    await sleep(1500);
+    if (await first(env.DB, `SELECT 1 AS x FROM claude_jobs WHERE status = 'queued' LIMIT 1`)) return claimNextJob(env, deps);
+  }
+  return null;
+}
+
+/** 러너가 다음 일을 가져간다(가장 오래된 것 하나, 원자적으로). 묻는 것 자체가 "켜져 있음" 신호 */
+export async function claimNextJob(env: Env, deps: AppDeps): Promise<ClaudeJobRow | null> {
+  const now = deps.now();
+  await putSetting(env.DB, RUNNER_SEEN_KEY, now.toISOString(), now);
+  await expireJobs(env, deps);
+  for (let i = 0; i < 3; i++) {
+    const next = await first<ClaudeJobRow>(env.DB, `SELECT * FROM claude_jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1`);
+    if (!next) return null;
+    const claimed = (await run(env.DB, `UPDATE claude_jobs SET status = 'running', claimed_at = ? WHERE id = ? AND status = 'queued'`, now.toISOString(), next.id)).meta.changes > 0;
+    if (claimed) {
+      if (next.task_id) await addTaskEvent(env.DB, now, next.task_id, 'claimed', 'PC 의 Claude 가 시작함');
+      return { ...next, status: 'running', claimed_at: now.toISOString() };
+    }
+  }
+  return null;
+}
+
+/** https 링크만, 8개까지, 이름은 짧게 */
+export function cleanSources(raw: unknown): SourceChip[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SourceChip[] = [];
+  for (const s of raw as { href?: unknown; label?: unknown }[]) {
+    const href = typeof s?.href === 'string' ? s.href.trim() : '';
+    if (!/^https:\/\/[^\s<>"]+$/i.test(href) || href.length > 2000) continue;
+    let label = typeof s?.label === 'string' && s.label.trim() ? s.label.trim() : '';
+    if (!label) {
+      try {
+        label = new URL(href).hostname.replace(/^www\./, '');
+      } catch {
+        continue;
+      }
+    }
+    if (out.some((o) => o.href === href)) continue;
+    out.push({ label: label.replace(/[\r\n]+/g, ' ').slice(0, 60), href });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/** 러너가 결과를 돌려준다. 이미 끝났거나 만료·취소된 일은 받지 않는다(409) */
+export async function finishJob(
+  env: Env,
+  deps: AppDeps,
+  id: string,
+  input: { ok: boolean; text?: string; sources?: unknown; error?: string },
+): Promise<'ok' | 'not_found' | 'conflict'> {
+  const now = deps.now();
+  const row = await first<ClaudeJobRow>(env.DB, `SELECT * FROM claude_jobs WHERE id = ?`, id);
+  if (!row) return 'not_found';
+  const text = (input.text ?? '').replace(/\r\n/g, '\n').trim().slice(0, RESULT_MAX);
+  const sources = cleanSources(input.sources);
+  const ok = input.ok && !!text;
+  const status: ClaudeJobStatus = ok ? 'done' : 'failed';
+  const error = ok ? null : (input.error || '결과가 비어 있음').slice(0, 300);
+  const changed = (
+    await run(
+      env.DB,
+      `UPDATE claude_jobs SET status = ?, result_text = ?, sources_json = ?, error = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
+      status,
+      ok ? text : null,
+      JSON.stringify(sources),
+      error,
+      now.toISOString(),
+      id,
+    )
+  ).meta.changes;
+  if (!changed) return 'conflict';
+  const head = firstLine(text);
+  if (row.task_id) {
+    await setTaskStatus(env.DB, now, row.task_id, ok ? 'done' : 'failed', { jobId: id, sources: sources.length });
+    await addTaskEvent(env.DB, now, row.task_id, ok ? 'done' : 'failed', ok ? `Claude 결과: ${head}` : `Claude 실패: ${error}`);
+  }
+  // 대화에서 바로 물은 것(task 없음)이 기다리는 시간 안에 끝났으면 대화에 이미 답했다
+  const inlineAnswered = !row.task_id && now.getTime() - Date.parse(row.created_at) <= INLINE_WAIT_MS;
+  if (!inlineAnswered) await notifyMe(env, deps, ok ? `Claude 가 찾았어요: ${head}` : `Claude 작업 실패: ${error}`, '/tasks');
+  return 'ok';
+}
+
+export function firstLine(text: string): string {
+  const line =
+    text
+      .split('\n')
+      .map((l) => l.replace(/^[#>*\-\s]+/, '').trim())
+      .find(Boolean) ?? '';
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+}
+
+/** 오래 기다린 일·오래 걸린 일을 닫는다(PC 꺼짐·러너 멈춤). Agenda 와 러너 요청 때 부른다 */
+export async function expireJobs(env: Env, deps: AppDeps): Promise<number> {
+  const now = deps.now();
+  const stale = await all<ClaudeJobRow>(
+    env.DB,
+    `SELECT * FROM claude_jobs WHERE (status = 'queued' AND created_at < ?) OR (status = 'running' AND claimed_at < ?)`,
+    new Date(now.getTime() - QUEUE_TTL_MS).toISOString(),
+    new Date(now.getTime() - RUN_TTL_MS).toISOString(),
+  );
+  for (const j of stale) {
+    const queued = j.status === 'queued';
+    const why = queued ? 'PC 의 Claude 가 30분 안에 가져가지 않음(PC 꺼짐?)' : 'PC 의 Claude 가 15분 안에 끝내지 못함';
+    const changed = (await run(env.DB, `UPDATE claude_jobs SET status = ?, error = ?, finished_at = ? WHERE id = ? AND status = ?`, queued ? 'expired' : 'failed', why, now.toISOString(), j.id, j.status)).meta.changes;
+    if (!changed || !j.task_id) continue;
+    await setTaskStatus(env.DB, now, j.task_id, 'failed', { jobId: j.id });
+    await addTaskEvent(env.DB, now, j.task_id, 'failed', why);
+    await notifyMe(env, deps, `Claude 작업을 못 했어요: ${why}. 작업함에서 claude.ai 로 바로 물어볼 수 있어요.`, '/tasks');
+  }
+  return stale.length;
+}
+
+/** Agenda: 다음에 만료를 확인할 시각(없으면 Infinity) */
+export async function nextJobDeadline(env: Env): Promise<number> {
+  const q = await first<{ t: string | null }>(env.DB, `SELECT MIN(created_at) AS t FROM claude_jobs WHERE status = 'queued'`);
+  const r = await first<{ t: string | null }>(env.DB, `SELECT MIN(claimed_at) AS t FROM claude_jobs WHERE status = 'running'`);
+  const a = q?.t ? new Date(q.t).getTime() + QUEUE_TTL_MS : Infinity;
+  const b = r?.t ? new Date(r.t).getTime() + RUN_TTL_MS : Infinity;
+  return Math.min(a, b) + 1000;
+}
+
+export async function listJobs(env: Env, limit = 20): Promise<ClaudeJobDto[]> {
+  return (await all<ClaudeJobRow>(env.DB, `SELECT * FROM claude_jobs ORDER BY created_at DESC LIMIT ?`, limit)).map(jobDto);
+}
+
+/** 작업을 취소하면 줄에서도 뺀다(이미 시작했으면 러너가 끝내도 결과를 받지 않음) */
+export async function cancelJobForTask(env: Env, now: Date, taskId: string): Promise<void> {
+  await run(env.DB, `UPDATE claude_jobs SET status = 'cancelled', finished_at = ? WHERE task_id = ? AND status IN ('queued','running')`, now.toISOString(), taskId);
+}
+
+export async function pruneJobs(env: Env, now: Date): Promise<void> {
+  await run(env.DB, `DELETE FROM claude_jobs WHERE status NOT IN ('queued','running') AND created_at < ?`, new Date(now.getTime() - KEEP_DAYS * 86_400_000).toISOString());
+}

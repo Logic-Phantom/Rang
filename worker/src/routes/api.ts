@@ -29,6 +29,13 @@ import { requireSession, type AppContext, type AppVars } from '../security/sessi
 /** 음성 승인 한계: 위험도 A1~A3, 카드를 만든 지 2분 이내(src/voice/spoken.ts 와 같은 값) */
 const VOICE_APPROVAL_RISKS = new Set(['A1', 'A2', 'A3']);
 const VOICE_APPROVAL_MS = 120_000;
+/** 러너가 돌려주는 결과(길이는 finishJob 이 다시 자른다) */
+const runnerResult = z.object({
+  ok: z.boolean(),
+  text: z.string().max(20_000).optional(),
+  sources: z.array(z.object({ label: z.string().max(200).optional(), href: z.string().max(2000) })).max(30).optional(),
+  error: z.string().max(1000).optional(),
+});
 async function viaVoice(req: Request): Promise<boolean> {
   try {
     const body = (await req.clone().json()) as { via?: unknown };
@@ -37,6 +44,7 @@ async function viaVoice(req: Request): Promise<boolean> {
     return false;
   }
 }
+import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { SETTINGS_KEY, logoutAll } from './auth';
 
 async function settingsOf(env: Env): Promise<SettingsDto> {
@@ -51,6 +59,8 @@ export function apiRoutes(deps: AppDeps) {
   app.use('/api/*', async (c, next) => {
     const p = new URL(c.req.url).pathname;
     if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback' || p === '/api/calendar/callback') return next();
+    // PC 러너: 로그인 세션 대신 RANG_RUNNER_TOKEN 으로만 들어온다(아래 각 경로에서 검사)
+    if (p.startsWith('/api/claude/runner/')) return next();
     return requireSession(deps.now)(c, next);
   });
 
@@ -158,9 +168,30 @@ export function apiRoutes(deps: AppDeps) {
     await setTaskStatus(c.env.DB, now, row.id, 'cancelled');
     await addTaskEvent(c.env.DB, now, row.id, 'cancelled', '취소함');
     await audit(c.env.DB, now, 'task.cancel', row.id, row.tool);
+    await cancelJobForTask(c.env, now, row.id);
     await pokeAgenda(c.env).catch(() => undefined);
     return c.json({ ok: true, data: await getTask(c.env.DB, row.id) });
   });
+
+  // ---------------- Claude 맡기기(D-28) ----------------
+  // 러너(PC)가 다음 일을 가져간다. 30초마다 묻는 것이 곧 "켜져 있음" 신호
+  app.post('/api/claude/runner/next', async (c) => {
+    if (!runnerAuthorized(c.env, c.req.header('authorization'))) return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: '러너 토큰이 맞지 않습니다.' } }, 401);
+    const body = (await c.req.json().catch(() => ({}))) as { wait?: unknown };
+    const wait = typeof body.wait === 'number' && Number.isFinite(body.wait) ? body.wait : 0;
+    const job = await claimNextJobWaiting(c.env, deps, wait, (ms) => new Promise((r) => setTimeout(r, ms)));
+    return c.json({ ok: true, data: job ? { id: job.id, mode: job.mode, prompt: job.prompt } : null });
+  });
+  app.post('/api/claude/runner/:id/result', async (c) => {
+    if (!runnerAuthorized(c.env, c.req.header('authorization'))) return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: '러너 토큰이 맞지 않습니다.' } }, 401);
+    const body = runnerResult.parse(await c.req.json());
+    const r = await finishJob(c.env, deps, c.req.param('id'), body);
+    if (r === 'not_found') throw notFound();
+    if (r === 'conflict') throw conflict('이미 끝났거나 취소된 작업입니다.');
+    return c.json({ ok: true, data: null });
+  });
+  app.get('/api/claude/status', async (c) => c.json({ ok: true, data: await runnerOnline(c.env, deps.now()) }));
+  app.get('/api/claude/jobs', async (c) => c.json({ ok: true, data: await listJobs(c.env, 20) }));
 
   // ---------------- 기억 ----------------
   app.get('/api/memory', async (c) => c.json({ ok: true, data: await listMemories(c.env.DB) }));

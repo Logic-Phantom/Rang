@@ -20,6 +20,8 @@ function topic(word: string): string {
   if (c < 0xac00 || c > 0xd7a3) return '은(는)';
   return (c - 0xac00) % 28 ? '은' : '는';
 }
+import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline } from '../claude/jobs';
+import { askLinkEvent, claudePrompt } from './tools/claude';
 import { leaksRaw, Vault, type Json } from './vault';
 
 export interface AgentInput {
@@ -87,12 +89,21 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // ---- ① 규칙 기반 ----
+  // 랭 데이터로 답할 수 없는 검색·조사(웹): PC 의 Claude 가 켜져 있으면 승인 없이 바로 묻고 대화에 답한다(읽기만, D-28)
+  if (parsed.kind === 'tool' && parsed.tool === 'claude_ask' && (await runnerOnline(env, now)).online) {
+    yield* askClaude(ctx, claudePrompt(input.text) || input.text);
+    return;
+  }
   if (parsed.kind === 'tool') {
     yield* executeAndAnswer(ctx, parsed.tool, parsed.args, 'rules');
     return;
   }
 
-  // ---- 일반 지식 질문 → Gemini(개인 데이터 없음) ----
+  // ---- 일반 지식 질문 → PC 의 Claude(켜져 있으면, 웹으로 확인) → 아니면 Gemini(개인 데이터 없음) ----
+  if (isGeneralQuestion(input.text) && (await runnerOnline(env, now)).online) {
+    yield* askClaude(ctx, input.text);
+    return;
+  }
   if (isGeneralQuestion(input.text) && !budget.geminiSaving && env.GEMINI_API_KEY) {
     const g = await geminiAnswer(env, deps, input.text, styleLine(input.settings));
     await addUsage(env.DB, now, { gemini_requests: 1 });
@@ -112,6 +123,45 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     return;
   }
   yield* llmLoop(ctx);
+}
+
+/**
+ * PC 의 Claude 에게 바로 묻고(웹 검색·읽기만) 대화창에서 답을 기다린다.
+ * 기다리는 동안 몇 초마다 상태를 보내 연결을 살려 두고, 시간이 넘으면 "끝나면 알림"으로 넘긴다(결과는 작업함·알림).
+ */
+async function* askClaude(ctx: ToolContext, prompt: string): AsyncGenerator<ChatEvent> {
+  const { env, deps } = ctx;
+  const jobId = await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
+  const waitMs = Math.max(0, Number(env.CLAUDE_WAIT_MS ?? INLINE_WAIT_MS));
+  const every = Math.min(4000, Math.max(50, waitMs / 4));
+  const started = Date.now();
+  let job = await getJob(env, jobId);
+  while (job && (job.status === 'queued' || job.status === 'running') && Date.now() - started < waitMs) {
+    yield { type: 'state', state: 'working', tool: job.status === 'running' ? 'Claude · 찾는 중' : 'Claude · 묻는 중' };
+    await new Promise((r) => setTimeout(r, every));
+    job = await getJob(env, jobId);
+  }
+  let text: string;
+  let sources: SourceChip[];
+  const events: ChatEvent[] = [];
+  if (job?.status === 'done' && job.result) {
+    text = job.result.replace(/\n*출처\s*:[\s\S]*$/, '').trim() || job.result;
+    sources = job.sources.length ? job.sources : [{ label: 'Claude · 웹 검색', href: null }];
+  } else if (job && (job.status === 'queued' || job.status === 'running')) {
+    text = say(ctx, 'Claude 가 아직 찾고 있어요. 끝나면 알림으로 보내 드릴게요.', 'Claude 가 아직 찾는 중이야. 끝나면 알림으로 보내 줄게.');
+    sources = [{ label: '작업함', href: '/tasks' }];
+  } else {
+    yield { type: 'state', state: 'alert' };
+    text = say(ctx, `Claude 가 답하지 못했어요${job?.error ? `: ${job.error}` : ''}. claude.ai 에서 바로 물어볼 수 있어요.`, `Claude 가 답을 못 했어${job?.error ? `: ${job.error}` : ''}. claude.ai 에서 바로 물어볼 수 있어.`);
+    sources = [];
+    events.push(askLinkEvent(prompt));
+  }
+  yield { type: 'state', state: 'speaking' };
+  for (const c of chunks(text)) yield { type: 'delta', text: c };
+  if (sources.length) yield { type: 'sources', sources };
+  for (const e of events) yield e;
+  await logTurn(env.DB, deps.now(), 'rang', text, 'claude');
+  yield { type: 'done', provider: 'claude' };
 }
 
 /** 규칙으로도 LLM으로도 못 할 때: 멈추지 않고 할 수 있는 일을 안내한다 */
@@ -147,12 +197,12 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
   if (policy === 'required') {
     const plan: ApprovalPlan = tool.plan ? await tool.plan(ctx, args) : { title: tool.label, what: tool.label, where: '-', reversible: '확인 필요' };
     // 승인 카드를 만들 수 없는 경우(대상 없음·여러 개·연결 안 됨): 카드 대신 이유로 답한다
-    if (plan.refuse) return { kind: 'output', output: { facts: { ok: false, refused: true }, sensitive: [], text: plan.refuse, sources: [] }, events: [] };
+    if (plan.refuse) return { kind: 'output', output: { facts: { ok: false, refused: true }, sensitive: [], text: plan.refuse, sources: plan.refuseSources ?? [] }, events: plan.refuseEvents ?? [] };
     // 승인 카드에 보여 준 값(해석한 시각·대상 id) 그대로 실행되도록 확정 인자를 저장한다. 저장 전 다시 검증한다
     const stored = plan.resolvedArgs ? tool.input.parse(plan.resolvedArgs) : args;
     const id = await createTask(ctx.env.DB, ctx.deps.now(), { title: plan.title, status: 'awaiting_approval', risk: tool.risk, tool: tool.name, args: stored, what: plan.what, where: plan.where, reversible: plan.reversible, dueAt: plan.dueAt ?? null });
     const task = await getTask(ctx.env.DB, id);
-    return { kind: 'approval', message: say(ctx, '외부에 영향을 주는 일이라 승인을 받고 진행할게요.', '외부에 영향을 주는 일이라 승인받고 할게.'), events: task ? [{ type: 'approval', task }] : [] };
+    return { kind: 'approval', message: say(ctx, '외부에 영향을 주는 일이라 승인을 받고 진행할게요.', '외부에 영향을 주는 일이라 승인받고 할게.'), events: [...(task ? [{ type: 'approval' as const, task }] : []), ...(plan.events ?? [])] };
   }
   const output = await tool.run(ctx, args);
   // 예약 알림: 작업함에 넣고 알람을 건다
@@ -220,6 +270,11 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
         return;
       }
       messages.push({ role: 'assistant', content: res.text || '', name: undefined });
+      const ask = res.toolCalls.find((c) => c.name === 'claude_ask');
+      if (ask && (await runnerOnline(env, deps.now())).online) {
+        yield* askClaude(ctx, claudePrompt(ctx.userText) || ctx.userText);
+        return;
+      }
       for (const call of res.toolCalls.slice(0, 2)) {
         const tool = getTool(call.name);
         yield { type: 'state', state: 'working', tool: tool?.label ?? call.name };
@@ -261,6 +316,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(자동화|워크플로|실행|돌려|돌린|재실행|깃허브|github|actions)/i, tools: ['workflow_status', 'workflow_rerun'] },
   { re: /(조사|비교|자료|문서|기술|동향|https?:)/i, tools: ['research', 'research_compare'] },
   { re: /(해지|예매|구매|탈퇴|전화|통화)/, tools: ['handoff', 'call_script'] },
+  { re: /(클로드|claude|검색|찾아|알아봐|최신|뉴스|리뷰|최저가|크롬|브라우저)/i, tools: ['claude_ask', 'claude_browse', 'claude_result'] },
 ];
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);

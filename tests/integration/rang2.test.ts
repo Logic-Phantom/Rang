@@ -357,10 +357,13 @@ describe('조사 2.0', () => {
     expect(ev.find((e) => e.type === 'memory_confirm')).toMatchObject({ category: 'project' });
     expect(h.db.count('memories')).toBe(0);
   });
-  it('URL 없이 조사를 부탁하면 웹 검색을 한다고 꾸미지 않는다', async () => {
+  it('URL 없이 조사를 부탁하면 웹 검색을 한다고 꾸미지 않고 Claude 로 넘길 링크를 준다', async () => {
     const h = await createHarness({ now: NOW });
     await h.login();
-    expect(answerText(await h.chat('요즘 개인 비서 기술 동향 조사해줘'))).toContain('웹 전체 검색을 하지 않아요');
+    const ev = await h.chat('요즘 개인 비서 기술 동향 조사해줘');
+    expect(answerText(ev)).toContain('PC 의 Claude 는 아직 연결 전');
+    const link = ev.find((e) => e.type === 'handoff') as unknown as { links: { href: string }[] };
+    expect(link.links[0]!.href).toBe(`https://claude.ai/new?q=${encodeURIComponent('요즘 개인 비서 기술 동향 조사해줘')}`);
   });
   it('AI 예산이 없으면 절약 모드로 추출 결과만', async () => {
     const f = mockFetch(() => html('A', '<p>첫 번째 자료의 핵심 문장입니다. 내용이 충분히 깁니다.</p>'));
@@ -404,7 +407,7 @@ describe('Agenda', () => {
   it('한 번의 알람에서 모든 단계가 돌고, 한 단계 실패가 다른 단계를 막지 않는다', async () => {
     const h = await createHarness({ now: NOW, env: { APP_MODE: 'demo' } });
     const out = await runAgendaTick(h.env, h.deps);
-    expect(Object.keys(out)).toEqual(['reminders', 'routines', 'executions', 'delivery', 'housekeeping']);
+    expect(Object.keys(out)).toEqual(['reminders', 'routines', 'executions', 'delivery', 'claudeJobs', 'housekeeping']);
     expect(Object.values(out)).not.toContain('error');
     const at = await nextWakeAt(h.env, NOW);
     expect(at - NOW.getTime()).toBeLessThanOrEqual(6 * 3600_000);

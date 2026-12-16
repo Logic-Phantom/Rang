@@ -3,6 +3,7 @@ import { blockedReason } from './policy';
 import { parseWhen } from './timeparse';
 import { ROUTINE_RE } from '../routines/schedule';
 import { reminderMessage, stripWhen } from './tools/registry';
+import { wantsChrome } from '../claude/jobs';
 
 export type Parsed =
   | { kind: 'tool'; tool: string; args: Record<string, unknown>; intent: string }
@@ -12,6 +13,9 @@ export type Parsed =
 const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) => Record<string, unknown> | null }[] = [
   { intent: 'help', tool: 'help', re: /(뭐\s*할\s*수\s*있|할\s*수\s*있는\s*(거|것|일)|도움말|사용법|뭘\s*할\s*수)/ },
   { intent: 'memory_recall', tool: 'memory_recall', re: /(내가\s*(전에|예전에)?.{0,20}(뭐라고|말했|기억)|기억\s*(나|해\s*둔|한\s*거)|뭐\s*기억)/ },
+  // ---- Claude 맡기기(D-28): 결과 묻기 → 명시적으로 Claude 에게 → (아래 맨 끝) URL 없는 검색·조사 ----
+  { intent: 'claude_result', tool: 'claude_result', re: /((클로드|claude).{0,12}(결과|찾은\s*(거|것)|어떻게\s*됐|끝났|다\s*했)|맡긴\s*(거|것|일).{0,8}(결과|어떻게|끝났))/i },
+  { intent: 'claude', tool: 'claude_ask', re: /(클로드|claude)\s*(한테|에게|로|가|이)?.{0,60}(찾아|검색|알아봐|알아\s*봐|조사|물어|확인|읽어|정리|비교)/i, args: (t) => ({ prompt: t }) },
   // ---- Rang 2.0 ----
   { intent: 'workflow_status', tool: 'workflow_status', re: /((돌린|돌려\s*준|실행한|재실행한|요청한)\s*(거|것|자동화)?.{0,10}(결과|상태|어떻게\s*됐|끝났|성공|실패)|워크플로\s*(상태|결과)|실행\s*(기록|이력|결과)|자동화\s*(결과|실행\s*결과))/ },
   { intent: 'changes', tool: 'changes_recent', re: /(무슨\s*일\s*(있었|생겼)|(새로|최근)\s*(생긴|바뀐|변한)|변화\s*(있|감지|알려|뭐)|놓친\s*(거|것|알림)|중요한\s*(거|일|알림)\s*(있|생|뭐)|알림\s*온\s*거)/ },
@@ -45,7 +49,8 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
     intent: 'research_compare',
     tool: 'research_compare',
     re: /(https?:\/\/\S+[\s\S]*https?:\/\/\S+)|((조사|비교|분석|동향).{0,12}(해\s*줘|해줘|해\s*봐|부탁))|((자료|문서).{0,10}(비교|차이))/,
-    args: (t) => ({ topic: t.replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) }),
+    // URL 없는 조사는 여기서 받지 않는다(아래 Claude 맡기기가 받는다). "이 문서랑 저 문서" 처럼 가진 자료 비교는 URL 을 달라고 한다
+    args: (t) => (/https?:\/\//.test(t) || /(자료|문서)/.test(t) ? { topic: t.replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) } : null),
   },
   {
     intent: 'research',
@@ -60,6 +65,13 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
   { intent: 'market', tool: 'market', re: /(SOX|반도체\s*(지수|어때)|나스닥|증시|미장|미국\s*시장|S&P)/i },
   { intent: 'weather', tool: 'weather', re: /(날씨|우산|비\s*(와|오|올)|기온|몇\s*도|옷\s*(뭐|어떻게)|추워|더워)/ },
   { intent: 'briefing', tool: 'briefing_today', re: /(오늘\s*브리핑|브리핑|뭐\s*챙겨|챙길\s*(거|것)|오늘\s*(뭐|어때|요약)|아침\s*요약)/ },
+  // 랭 데이터로 답할 수 없는 검색·조사(URL 없음): Claude 에게 맡기거나 claude.ai 에서 바로 묻기
+  {
+    intent: 'claude',
+    tool: 'claude_ask',
+    re: /(검색\s*(해|좀)|찾아\s*(줘|봐|주세요)|알아\s*봐\s*(줘|주세요)?|최신\s*(뉴스|소식|정보)|리뷰\s*(찾|알려|어때)|최저가|(조사|동향).{0,12}(해\s*줘|해줘|해\s*봐|부탁))/,
+    args: (t) => (/https?:\/\//.test(t) ? null : { prompt: t }),
+  },
 ];
 
 export function parseIntent(raw: string, now: Date): Parsed {
@@ -86,7 +98,9 @@ export function parseIntent(raw: string, now: Date): Parsed {
     if (!r.re.test(text)) continue;
     const args = r.args ? r.args(text) : {};
     if (args === null) continue;
-    return { kind: 'tool', tool: r.tool, args, intent: r.intent };
+    // Claude 맡기기: 실제 크롬이 필요한 말이면 크롬 도구(A3)로
+    const tool = r.tool === 'claude_ask' && wantsChrome(text) ? 'claude_browse' : r.tool;
+    return { kind: 'tool', tool, args, intent: r.intent };
   }
   return { kind: 'none' };
 }

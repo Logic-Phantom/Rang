@@ -45,7 +45,7 @@ export function Login({ demo }: { demo: boolean }) {
           {COPY.standby} <span className="dot" aria-hidden="true" />
         </span>
       </header>
-      <FaceStage className="login-face" frame={[0, 0.02, 0.86]} />
+      <FaceStage className="login-face" look="pixel" frame={[0, 0.02, 0.86]} />
       <h1 className="login-title rise" style={{ '--i': 0 } as React.CSSProperties}>
         <span className="t-name">{COPY.brand.name}</span>
         <span className="t-tag">{COPY.brand.tagline}</span>

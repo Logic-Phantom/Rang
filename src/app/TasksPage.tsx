@@ -1,7 +1,7 @@
 // 작업함: 승인 대기(반전 띠, 맨 위) → 진행 중 → 완료. 각 작업은 한 줄 요약 + 오른쪽 모노 시각, 누르면 진행 기록이 펼쳐진다.
 // Rang 2.0: 그 아래에 실행 추적(RUNS: GitHub 실제 결과·다시 시도), 변화 감지(CHANGES: 확인), 루틴 실행 기록을 둔다.
 import { useCallback, useEffect, useState } from 'react';
-import { CHANGE_CATEGORY_LABEL, EXECUTION_STATUS_LABEL, RISK_LABEL, TASK_STATUS_LABEL, type ChangeEventDto, type RoutineRunDto, type TaskDto, type WorkflowExecutionDto } from '@shared/types';
+import { CHANGE_CATEGORY_LABEL, CLAUDE_JOB_STATUS_LABEL, EXECUTION_STATUS_LABEL, RISK_LABEL, TASK_STATUS_LABEL, type ChangeEventDto, type ClaudeJobDto, type RoutineRunDto, type TaskDto, type WorkflowExecutionDto } from '@shared/types';
 import { ApprovalCard } from '@/chat/Message';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
@@ -19,6 +19,7 @@ export function TasksPage() {
   const [execs, setExecs] = useState<WorkflowExecutionDto[] | null>(null);
   const [changes, setChanges] = useState<ChangeEventDto[] | null>(null);
   const [runs, setRuns] = useState<RoutineRunDto[] | null>(null);
+  const [jobs, setJobs] = useState<ClaudeJobDto[] | null>(null);
   const [note, setNote] = useState('');
   const load = useCallback(() => {
     api<TaskDto[]>('/api/tasks')
@@ -33,6 +34,9 @@ export function TasksPage() {
     api<RoutineRunDto[]>('/api/routines/runs?limit=20')
       .then(setRuns)
       .catch(() => setRuns([]));
+    api<ClaudeJobDto[]>('/api/claude/jobs')
+      .then(setJobs)
+      .catch(() => setJobs([]));
   }, []);
   useEffect(load, [load]);
 
@@ -101,6 +105,7 @@ export function TasksPage() {
             <TaskSection title={COPY.tasks.done} label={TASK_STATUS_LABEL.done} tasks={done} />
           </>
         )}
+        {jobs && jobs.length > 0 && <ClaudeSection jobs={jobs} />}
         {execs && <ExecutionSection execs={execs} onRetry={retry} />}
         {changes && <ChangeSection changes={changes} onAck={ack} />}
         {runs && runs.length > 0 && <RoutineRunSection runs={runs} />}
@@ -256,6 +261,49 @@ function ChangeSection({ changes, onAck }: { changes: ChangeEventDto[]; onAck: (
                 </button>
               </div>
             )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Claude 에게 맡긴 조사: 결과 전문과 출처. 실패·만료면 claude.ai 에서 바로 다시 물을 수 있다 */
+function ClaudeSection({ jobs }: { jobs: ClaudeJobDto[] }) {
+  return (
+    <section className="section" aria-label={COPY.tasks.claudeLead}>
+      <h2 className="section-title mono">
+        {COPY.tasks.claude} <span>{jobs.length}</span>
+      </h2>
+      <p className="note">{COPY.tasks.claudeLead}</p>
+      <ul className="lines">
+        {jobs.map((j) => (
+          <li key={j.id}>
+            <details className="line" open={j === jobs[0] && j.status === 'done'}>
+              <summary>
+                <span className="line-main">{j.prompt}</span>
+                <span className="line-meta mono" data-state={j.status}>
+                  {COPY.tasks.claudeMode[j.mode]} · {CLAUDE_JOB_STATUS_LABEL[j.status]}
+                </span>
+                <span className="line-time mono">{fmt(j.finishedAt ?? j.createdAt)}</span>
+              </summary>
+              <div className="line-detail">
+                {j.result && <p className="note pre">{j.result}</p>}
+                {j.error && <p className="note">{j.error}</p>}
+                <div className="actions">
+                  {j.sources.map((s) => (
+                    <a key={s.href ?? s.label} className="btn" href={s.href ?? undefined} target="_blank" rel="noopener noreferrer">
+                      {s.label} ↗
+                    </a>
+                  ))}
+                  {j.status !== 'done' && j.status !== 'queued' && j.status !== 'running' && (
+                    <a className="btn" href={`https://claude.ai/new?q=${encodeURIComponent(j.prompt)}`} target="_blank" rel="noopener noreferrer">
+                      {COPY.tasks.claudeAsk} ↗
+                    </a>
+                  )}
+                </div>
+              </div>
+            </details>
           </li>
         ))}
       </ul>

@@ -49,12 +49,27 @@ export function initialTier(h: DeviceHints): QualityTier {
   return 'high';
 }
 
-/** 측정된 평균 프레임 시간(ms)으로 한 단계 내릴지 판단한다. 올리지는 않는다(깜빡임 방지). */
-export function downgrade(tier: QualityTier, avgFrameMs: number): QualityTier {
-  if (tier === 'high' && avgFrameMs > 22) return 'medium';
-  if (tier === 'medium' && avgFrameMs > 48) return 'low';
-  return tier;
+/**
+ * 측정된 프레임 시간(ms)으로 한 단계 내릴지 판단한다. 올리지는 않는다(깜빡임 방지).
+ * 기준은 목표 fps 의 1.35배 시간(60fps → 22ms, 30fps → 45ms). 픽셀 모양처럼 fps 를 낮춘 경우에도 맞게 잰다.
+ */
+export function downgrade(tier: QualityTier, avgFrameMs: number, fps = PROFILES[tier].fps): QualityTier {
+  if (tier === 'low' || fps <= 0) return tier;
+  if (avgFrameMs <= (1000 / fps) * 1.35) return tier;
+  return tier === 'high' ? 'medium' : 'low';
 }
+
+/**
+ * 두상 모양. chrome: 매끈한 크롬(콘솔). pixel: 픽셀 타일이 넓게 깔린 모양(로그인 전체 화면).
+ * pixel 은 어차피 칸 단위로 보이므로 안티앨리어싱·블룸을 끄고 30fps, 장면도 더 작게 그려 훨씬 가볍다.
+ */
+export type FaceLook = 'chrome' | 'pixel';
+export function applyLook(p: QualityProfile, look: FaceLook): QualityProfile {
+  if (look !== 'pixel') return p;
+  return { ...p, fps: p.fps > 0 ? Math.min(p.fps, 30) : 0, msaa: 0, bloom: false, scenePx: Math.min(p.scenePx, 400_000), cell: p.cell + 2 };
+}
+/** 픽셀 모양에서 늘 타일로 보이는 칸의 비율 */
+export const PIXEL_BASE = 0.55;
 
 export function detectHints(): DeviceHints {
   const nav = navigator as Navigator & { deviceMemory?: number };
