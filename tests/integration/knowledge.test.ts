@@ -133,6 +133,7 @@ describe('Google 드라이브(읽기 전용)', () => {
           files: [
             { id: 'd1', name: '랭 기획서', mimeType: 'application/vnd.google-apps.document', modifiedTime: '2026-12-10T00:00:00Z', webViewLink: 'https://docs.google.com/document/d/d1' },
             { id: 'p1', name: '이력서.pdf', mimeType: 'application/pdf', modifiedTime: '2026-11-01T00:00:00Z', webViewLink: 'https://drive.google.com/file/d/p1' },
+            { id: 'c1', name: 'checksums.sha256', mimeType: 'application/vnd.google-apps.document', modifiedTime: '2026-12-16T00:00:00Z' }, // 자동 백업 파일은 뺀다
           ],
         });
       if (url.startsWith('https://www.googleapis.com/drive/v3/files/d1/export?mimeType=text%2Fplain')) return new Response('랭은 흑백 두상이 있는 개인 비서다. 목표: 추가 비용 0원.');

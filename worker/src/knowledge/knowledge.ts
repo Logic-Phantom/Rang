@@ -39,7 +39,9 @@ const SNAPSHOT_KEEP_DAYS = 180;
 
 /** 본문을 아직 안 읽은 문서 */
 const PENDING_SQL = `(source = 'blog' AND hash LIKE 'rss:%') OR (source IN ('github','gdrive') AND hash LIKE 'meta:%')`;
-const DRIVE_PAGES = 3;
+const DRIVE_PAGES = 2;
+/** 사람이 쓴 문서가 아닌 자동 생성 파일(백업 체크섬·매니페스트·로그 등)은 뺀다 */
+export const DRIVE_SKIP_NAME = /(checksum|\.sha\d*$|manifest|\.log$|^\.|backup|백업|\.lock$)/i;
 interface DriveFile {
   id: string;
   name: string;
@@ -54,14 +56,12 @@ const DRIVE_EXPORT: Record<string, string> = {
   'application/vnd.google-apps.spreadsheet': 'text/csv',
   'application/vnd.google-apps.presentation': 'text/plain',
 };
-const DRIVE_RAW = new Set(['text/plain', 'text/markdown', 'text/csv']);
+const DRIVE_RAW = new Set(['text/markdown']);
 const DRIVE_KIND: Record<string, string> = {
   'application/vnd.google-apps.document': '구글 문서',
   'application/vnd.google-apps.spreadsheet': '구글 시트',
   'application/vnd.google-apps.presentation': '구글 슬라이드',
-  'text/plain': '텍스트',
   'text/markdown': '마크다운',
-  'text/csv': 'CSV',
   'application/pdf': 'PDF',
 };
 const DRIVE_TYPES = Object.keys(DRIVE_KIND);
@@ -214,6 +214,8 @@ export async function syncKnowledge(env: Env, deps: AppDeps, opts: { force?: boo
   };
 
   if (refresh) {
+    // 이미 가진 문서의 바뀜 표시를 한 번에 읽는다(문서마다 묻지 않음 — 하위 요청 한도)
+    const known = new Map((await all<{ id: string; hash: string }>(env.DB, `SELECT id, hash FROM knowledge_docs`)).map((r) => [r.id, r.hash]));
     // 아침 브리핑·HQ: 하루 한 문서(그날 마지막 상태로 덮어씀)
     if (env.APP_MODE !== 'demo') {
       try {
@@ -288,7 +290,7 @@ export async function syncKnowledge(env: Env, deps: AppDeps, opts: { force?: boo
         for (const it of items) {
           const id = `blog:${hashOf(it.link)}`;
           keepBlog.add(id);
-          const old = await first<{ hash: string }>(env.DB, `SELECT hash FROM knowledge_docs WHERE id = ?`, id);
+          const old = known.has(id) ? { hash: known.get(id)! } : null;
           const stamp = hashOf(`${it.title}|${it.date}|${it.description}`);
           if (old && old.hash.endsWith(stamp)) continue; // 바뀐 것 없음(본문은 이미 있거나 기다리는 중)
           await upsert(env, now, { id, source: 'blog', title: it.title, url: it.link, body: [it.description, it.categories.join(' ')].join(' ').trim(), tags: it.categories.join(' '), docDate: it.date, hash: `rss:${stamp}` });
@@ -314,8 +316,8 @@ export async function syncKnowledge(env: Env, deps: AppDeps, opts: { force?: boo
           keepRepos.add(id);
           const meta = [r.description ?? '', r.language ? `언어 ${r.language}` : '', r.topics?.length ? `주제 ${r.topics.join(', ')}` : '', r.homepage ? `홈페이지 ${r.homepage}` : '', r.fork ? '포크한 저장소' : '', `별 ${r.stargazers_count}`, `마지막 푸시 ${r.pushed_at.slice(0, 10)}`].filter(Boolean).join(' · ');
           const stamp = hashOf(`${r.pushed_at}|${meta}`);
-          const old = await first<{ hash: string; body: string }>(env.DB, `SELECT hash, body FROM knowledge_docs WHERE id = ?`, id);
-          if (old && old.hash.endsWith(stamp)) continue;
+          if (known.get(id)?.endsWith(stamp)) continue;
+          const old = known.has(id) ? await first<{ hash: string; body: string }>(env.DB, `SELECT hash, body FROM knowledge_docs WHERE id = ?`, id) : null;
           const readme = old?.hash.startsWith('full:') ? old.body.split('\n\nREADME: ')[1] : undefined;
           await upsert(env, now, {
             id,
@@ -354,10 +356,11 @@ export async function syncKnowledge(env: Env, deps: AppDeps, opts: { force?: boo
           });
           const j = (await (await driveFetch(env, deps, `/files?${q}`)).json()) as { nextPageToken?: string; files?: DriveFile[] };
           for (const f of j.files ?? []) {
+            if (DRIVE_SKIP_NAME.test(f.name)) continue;
             const id = `gdrive:${f.id}`;
             keepDrive.add(id);
             const stamp = hashOf(`${f.modifiedTime}|${f.name}`);
-            const old = await first<{ hash: string }>(env.DB, `SELECT hash FROM knowledge_docs WHERE id = ?`, id);
+            const old = known.has(id) ? { hash: known.get(id)! } : null;
             if (old && old.hash.endsWith(stamp)) continue;
             const kind = DRIVE_KIND[f.mimeType] ?? '파일';
             const readable = Boolean(DRIVE_EXPORT[f.mimeType]) || (DRIVE_RAW.has(f.mimeType) && Number(f.size ?? 0) < 500_000);
@@ -372,7 +375,7 @@ export async function syncKnowledge(env: Env, deps: AppDeps, opts: { force?: boo
           break;
         }
       }
-      if (ok && !token) await dropMissing(env, 'gdrive', keepDrive);
+      if (ok) await dropMissing(env, 'gdrive', keepDrive); // 최근 것만 두므로 목록에서 밀려난 파일도 지운다
     } else await dropMissing(env, 'gdrive', new Set());
 
     await run(env.DB, `DELETE FROM knowledge_docs WHERE source IN ('morningbrief','hq') AND doc_date < ?`, kstDay(new Date(now.getTime() - SNAPSHOT_KEEP_DAYS * 86_400_000)));
@@ -430,8 +433,12 @@ async function docFields(env: Env, id: string): Promise<DocInput> {
 }
 
 async function dropMissing(env: Env, source: KnowledgeSource, keep: Set<string>): Promise<void> {
-  const ids = await all<{ id: string }>(env.DB, `SELECT id FROM knowledge_docs WHERE source = ?`, source);
-  for (const { id } of ids) if (!keep.has(id)) await run(env.DB, `DELETE FROM knowledge_docs WHERE id = ?`, id);
+  const gone = (await all<{ id: string }>(env.DB, `SELECT id FROM knowledge_docs WHERE source = ?`, source)).map((r) => r.id).filter((id) => !keep.has(id));
+  // 한 번에 50개씩(D1 바인딩 수 한도 안쪽)
+  for (let i = 0; i < gone.length; i += 50) {
+    const part = gone.slice(i, i + 50);
+    await run(env.DB, `DELETE FROM knowledge_docs WHERE id IN (${part.map(() => '?').join(',')})`, ...part);
+  }
 }
 
 interface GhRepo {
