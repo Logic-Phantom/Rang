@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { chatInput, memoryInput, notifyPrefsInput, routineInput, routinePatchInput, settingsInput } from '../../../shared/schemas';
 import { MEMORY_CATEGORIES, MEMORY_IMPORTANCE } from '../../../shared/types';
 import { DEFAULT_SETTINGS, type Readout, type SettingsDto } from '../../../shared/types';
-import { pokeAgenda } from '../agenda/Agenda';
+import { ensureAgenda, pokeAgenda } from '../agenda/Agenda';
 import { addHolding, deleteHolding, holdingInput, listHoldings } from '../agent/holdings';
 import { executeApproved, runAgent } from '../agent/loop';
 import { addTaskEvent, addUsage, checkMemory, createMemory, createTask, deleteMemory, getMemory, getTask, getTaskRow, listMemories, listTasks, memoryRejectReason, searchMemories, setTaskStatus, updateMemory } from '../agent/repo';
@@ -62,6 +62,8 @@ export function apiRoutes(deps: AppDeps) {
 
   // ---------------- 판독값 ----------------
   app.get('/api/readouts', async (c) => {
+    // 알람이 비어 있으면 건다(변화 감지·실행 추적·정리가 배포 뒤에도 스스로 돌기 시작하도록)
+    await ensureAgenda(c.env).catch(() => undefined);
     const [brief, hq] = await Promise.all([loadBrief(c.env, deps), loadHq(c.env, deps)]);
     const s = brief.services;
     const out: Readout[] = [];

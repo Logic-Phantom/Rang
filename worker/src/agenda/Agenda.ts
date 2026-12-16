@@ -104,8 +104,19 @@ export class Agenda {
     return target;
   }
 
-  /** 예약을 만들거나 지울 때 Worker 가 부른다 */
-  async fetch(): Promise<Response> {
+  /**
+   * 예약을 만들거나 지울 때 Worker 가 부른다.
+   * /ensure 는 알람이 없거나 필요한 시각보다 늦게 걸려 있을 때만 다시 건다
+   * (배포 직후: 이전 코드가 건 알람이 몇 시간 뒤라 새 할 일(변화 감지 등)이 늦어지는 경우).
+   */
+  async fetch(request?: Request): Promise<Response> {
+    if (request && new URL(request.url).pathname === '/ensure') {
+      const cur = await this.state.storage.getAlarm();
+      if (cur != null) {
+        const want = await nextWakeAt(this.env, this.deps.now()).catch(() => cur);
+        if (cur <= want) return Response.json({ nextAlarmAt: new Date(cur).toISOString(), kept: true });
+      }
+    }
     const at = await this.reschedule();
     return Response.json({ nextAlarmAt: new Date(at).toISOString() });
   }
@@ -119,6 +130,13 @@ export class Agenda {
       await this.reschedule();
     }
   }
+}
+
+/** 알람이 걸려 있지 않으면 건다. 콘솔을 열 때 부른다(배포 뒤 예약할 일이 없어 알람이 비는 경우를 스스로 복구) */
+export async function ensureAgenda(env: Env): Promise<void> {
+  if (!env.AGENDA) return;
+  const stub = env.AGENDA.get(env.AGENDA.idFromName('main'));
+  await stub.fetch('https://agenda.internal/ensure');
 }
 
 export async function pokeAgenda(env: Env): Promise<void> {

@@ -13,6 +13,13 @@ import { estimateNeurons, workersAiChat, type LlmMessage, type LlmTool } from '.
 import { addUsage, createTask, getTask, logTurn, usageToday } from './repo';
 import { getTool, TOOLS } from './tools/registry';
 import { say, type ApprovalPlan, type ToolContext, type ToolOutput } from './tools/types';
+
+/** 받침 있으면 '은', 없으면 '는'(한글이 아니면 '은(는)') */
+function topic(word: string): string {
+  const c = word.trim().slice(-1).charCodeAt(0);
+  if (c < 0xac00 || c > 0xd7a3) return '은(는)';
+  return (c - 0xac00) % 28 ? '은' : '는';
+}
 import { leaksRaw, Vault, type Json } from './vault';
 
 export interface AgentInput {
@@ -72,7 +79,7 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   // ---- A4 차단 ----
   if (parsed.kind === 'blocked') {
     yield { type: 'state', state: 'alert' };
-    const text = say(ctx, `${parsed.reason}은(는) 제가 대신하지 않아요. 직접 진행하실 수 있게 공식 페이지나 순서는 안내할 수 있어요.`, `${parsed.reason}은(는) 내가 대신 안 해. 공식 페이지나 순서는 알려 줄 수 있어.`);
+    const text = say(ctx, `${parsed.reason}${topic(parsed.reason)} 제가 대신하지 않아요. 직접 진행하실 수 있게 공식 페이지나 순서는 안내할 수 있어요.`, `${parsed.reason}${topic(parsed.reason)} 내가 대신 안 해. 공식 페이지나 순서는 알려 줄 수 있어.`);
     for (const c of chunks(text)) yield { type: 'delta', text: c };
     await logTurn(env.DB, now, 'rang', text, 'blocked');
     yield { type: 'done', provider: 'rules' };

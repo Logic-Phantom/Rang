@@ -18,7 +18,7 @@ const CASES: Case[] = readFileSync(join(process.cwd(), 'tests/agent/utterances2.
 const NOW = new Date('2026-12-15T00:00:00Z');
 
 describe('Rang 2.0 발화', () => {
-  it('30개다', () => expect(CASES).toHaveLength(30));
+  it('31개다', () => expect(CASES).toHaveLength(31));
   it.each(CASES.filter((c) => c.tool).map((c) => [c.text, c] as const))('규칙: %s', (_t, c) => {
     const p = parseIntent(c.text, NOW);
     expect(p.kind).toBe('tool');

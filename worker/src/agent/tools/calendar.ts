@@ -129,7 +129,7 @@ export const calendarFree: ToolDef<z.infer<typeof freeArgs>> = {
       return {
         facts: { free: hit.length === 0, when, conflicts: hit.map((e) => ({ title: e.title, start: e.start, end: e.end })) },
         sensitive: ['conflicts[].title'],
-        text: hit.length ? say(ctx, `${when}에는 일정이 있어요.\n${hit.map((e) => `— ${eventLine(e)}`).join('\n')}`, `${when}에는 일정 있어.\n${hit.map((e) => `— ${eventLine(e)}`).join('\n')}`) : say(ctx, `${when}은 비어 있어요.`, `${when}은 비어 있어.`),
+        text: hit.length ? say(ctx, `${when}에는 일정이 있어요.\n${hit.map((e) => `— ${eventLine(e)}`).join('\n')}`, `${when}에는 일정 있어.\n${hit.map((e) => `— ${eventLine(e)}`).join('\n')}`) : say(ctx, `${when}에는 비어 있어요.`, `${when}에는 비어 있어.`),
         sources: [CAL_CHIP],
       };
     } catch (err) {

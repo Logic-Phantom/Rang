@@ -2,7 +2,7 @@
 import { blockedReason } from './policy';
 import { parseWhen } from './timeparse';
 import { ROUTINE_RE } from '../routines/schedule';
-import { reminderMessage } from './tools/registry';
+import { reminderMessage, stripWhen } from './tools/registry';
 
 export type Parsed =
   | { kind: 'tool'; tool: string; args: Record<string, unknown>; intent: string }
@@ -24,7 +24,7 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
     args: (t) => ({ op: /(재개|다시\s*(켜|시작)|켜\s*줘)/.test(t) ? 'resume' : /(건너뛰|이번만\s*빼|다음\s*번)/.test(t) ? 'skip' : 'pause', query: t }),
   },
   { intent: 'routine_delete', tool: 'routine_delete', re: /(루틴|반복\s*알림).{0,12}(삭제|지워|없애)/, args: (t) => ({ query: t }) },
-  { intent: 'calendar', tool: 'calendar_create', re: /(일정|약속|캘린더).{0,10}(잡아|등록|추가|넣어|만들어)/, args: (t) => ({ title: t.replace(/(일정|약속|캘린더).{0,10}(잡아|등록|추가|넣어|만들어).*$/, '').trim() || '일정', when: t }) },
+  { intent: 'calendar', tool: 'calendar_create', re: /(일정|약속|캘린더).{0,10}(잡아|등록|추가|넣어|만들어)/, args: (t) => ({ title: stripWhen(t.replace(/(일정|약속|캘린더).{0,10}(잡아|등록|추가|넣어|만들어).*$/, '')).replace(/^(에|에는)\s+/, '') || '일정', when: t }) },
   { intent: 'handoff', tool: 'handoff', re: /(해지|해약|탈퇴|구독\s*취소|예매|구매|주문|가입).{0,8}(하고\s*싶|해\s*줘|해줘|할래|하려|방법|어떻게)/, args: (t) => ({ topic: t }) },
   { intent: 'calendar_update', tool: 'calendar_update', re: /(일정|약속|회의|미팅).{0,20}(옮겨|바꿔|변경|미뤄|당겨)/, args: (t) => calendarChange(t) },
   { intent: 'calendar_delete', tool: 'calendar_delete', re: /(일정|약속|회의|미팅).{0,12}(취소|삭제|지워|빼\s*줘)/, args: (t) => ({ query: t }) },

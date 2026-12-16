@@ -245,7 +245,8 @@ const hqStatus: ToolDef = {
 
 // ---------------- A1: 예약 알림(나에게만) ----------------
 const reminderArgs = z.object({ when: z.string().min(1).max(60), message: z.string().min(1).max(120) });
-export function reminderMessage(text: string, _phrase = ''): string {
+/** 시각 표현("금요일 오후 3시에", "내일", "30분 뒤")을 걷어 낸다. 알림 내용·일정 제목에 쓴다 */
+export function stripWhen(text: string): string {
   let m = text;
   // 시각 표현을 모두 걷어 낸다(파서가 만든 phrase 와 띄어쓰기가 달라도 동작하도록 정규식으로)
   m = m.replace(/(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(분|시간)\s*(뒤|후|있다가)(에|에는)?/g, ' ');
@@ -253,6 +254,11 @@ export function reminderMessage(text: string, _phrase = ''): string {
   m = m.replace(/\d{1,2}\s*월\s*\d{1,2}\s*일(에|에는)?/g, ' ');
   m = m.replace(/(새벽|아침|오전|오후|저녁|밤)?\s*(\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(\s*(반|\d{1,2}\s*분))?(에|에는|쯤|쯤에)?/g, ' ');
   m = m.replace(/(오늘|내일|낼|모레|글피)(에|에는)?/g, ' ');
+  return m.replace(/\s+/g, ' ').trim();
+}
+
+export function reminderMessage(text: string, _phrase = ''): string {
+  let m = stripWhen(text);
   m = m.replace(/(나한테|나에게|내게)?\s*(꼭\s*)?(알려\s*줘|알려줘|알려\s*주세요|알림\s*(줘|해\s*줘|맞춰\s*줘)|리마인드\s*해\s*줘|깨워\s*줘)[.!~]*\s*$/g, ' ');
   m = m.replace(/\s+/g, ' ').trim();
   // "우산 챙기라고" → "우산 챙기기", "약 먹으라고" → "약 먹기"

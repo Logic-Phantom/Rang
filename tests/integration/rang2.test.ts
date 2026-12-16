@@ -1,7 +1,7 @@
 // Rang 2.0 통합: 실제 Hono 앱 + D1(Node SQLite) + 가짜 외부 응답. 실제 GitHub·Google·웹에는 요청하지 않는다.
 import { describe, expect, it } from 'vitest';
 import { answerText, createHarness, fakeAi, json, mockFetch, type MockCall } from '../helpers/harness';
-import { nextWakeAt, runAgendaTick } from '../../worker/src/agenda/Agenda';
+import { Agenda, nextWakeAt, runAgendaTick } from '../../worker/src/agenda/Agenda';
 import { pollExecutions } from '../../worker/src/workflows/tracker';
 import { runDueRoutines } from '../../worker/src/routines/engine';
 import { executeRoutine } from '../../worker/src/routines/actions';
@@ -380,6 +380,27 @@ describe('조사 2.0', () => {
 
 // ---------------- 8. Agenda 알람 하나 ----------------
 describe('Agenda', () => {
+  it('알람이 없거나 늦게 걸려 있으면 /ensure 가 다시 걸고, 맞으면 그대로 둔다(배포 직후 복구)', async () => {
+    const h = await createHarness({ now: NOW });
+    let alarm: number | null = null;
+    const sets: number[] = [];
+    const state = { storage: { getAlarm: async () => alarm, setAlarm: async (t: number) => { alarm = t; sets.push(t); }, deleteAlarm: async () => { alarm = null; } } };
+    const ag = new Agenda(state, h.env, h.deps);
+    await ag.fetch(new Request('https://agenda.internal/ensure'));
+    expect(sets).toHaveLength(1);
+    // 운영 모드: 예약할 일이 없어도 변화 감지 때문에 30분 안에 깬다
+    expect(alarm! - NOW.getTime()).toBeLessThanOrEqual(30 * 60_000);
+    await ag.fetch(new Request('https://agenda.internal/ensure'));
+    expect(sets).toHaveLength(1);
+    // 이전 코드가 6시간 뒤로 걸어 둔 알람 → 더 이른 할 일(변화 감지)에 맞춰 당긴다
+    alarm = NOW.getTime() + 6 * 3600_000;
+    await ag.fetch(new Request('https://agenda.internal/ensure'));
+    expect(sets).toHaveLength(2);
+    expect(alarm - NOW.getTime()).toBeLessThanOrEqual(30 * 60_000);
+    await ag.fetch(new Request('https://agenda.internal/schedule'));
+    expect(sets).toHaveLength(3);
+  });
+
   it('한 번의 알람에서 모든 단계가 돌고, 한 단계 실패가 다른 단계를 막지 않는다', async () => {
     const h = await createHarness({ now: NOW, env: { APP_MODE: 'demo' } });
     const out = await runAgendaTick(h.env, h.deps);

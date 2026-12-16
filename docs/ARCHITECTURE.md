@@ -106,7 +106,7 @@ src/pwa       푸시 구독
 shared        프론트·워커 공용 타입(zod 없음) / schemas.ts(워커 전용 zod)
 worker/src    app · routes · agent · agenda(DO) · connectors · security · migrations
               + workflows · watch · notify · plan · routines · memory · research · lib/zone(2.0)
-tests         unit · agent(한국어 발화 40개 + 2.0 발화 30개 회귀) · integration(D1 하니스)
+tests         unit · agent(한국어 발화 40개 + 2.0 발화 31개 회귀) · integration(D1 하니스)
 integrations  기존 저장소에 "추가만" 한 코드의 명세(2026-12-15 병합·적용됨)
 ```
 

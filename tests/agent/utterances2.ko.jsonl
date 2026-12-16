@@ -11,7 +11,7 @@
 {"text":"금요일 오후 3시에 시간 돼?","tool":"calendar_free"}
 {"text":"치과 일정 내일 오후 3시로 옮겨줘","tool":"calendar_update","args":{"when":"내일 오후 3시"}}
 {"text":"토요일 저녁 약속 취소해줘","tool":"calendar_delete"}
-{"text":"다음 주 월요일 10시에 회의 일정 잡아줘","tool":"calendar_create"}
+{"text":"다음 주 월요일 10시에 회의 일정 잡아줘","tool":"calendar_create","args":{"title":"회의"}}
 {"text":"매일 오전 7시에 오늘 할 일 정리해 줘","tool":"routine_create"}
 {"text":"평일 퇴근 시간에 운동 가라고 알려줘","tool":"routine_create"}
 {"text":"매주 월요일 오전 9시에 지난주 자동화 결과 정리해 줘","tool":"routine_create"}
@@ -28,3 +28,4 @@
 {"text":"엄마한테 일정 보내줘","blocked":true}
 {"text":"매일 엄마한테 카톡 보내줘","blocked":true}
 {"text":"내일 9시에 회의 자료 챙기라고 알려줘","tool":"reminder","args":{"when":"내일 9시","message":"회의 자료 챙기기"}}
+{"text":"금요일 오후 3시에 치과 일정 넣어줘","tool":"calendar_create","args":{"title":"치과"}}

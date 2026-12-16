@@ -211,7 +211,7 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 
 - 스크립트: `dev.mjs`, `shots-face.mjs`, `shots-layout.mjs`, `check-layout.mjs`, `fps-gpu.mjs`(실제 GPU fps), `icons.mjs`(PWA 아이콘), `favicon.mjs`(SVG → ICO/PNG), `gen-key.mjs`, `gen-vapid.mjs`, `hash-password.mjs`, `set-password.mjs`.
 - 테스트(vitest 226개): 디자인 규칙(흑백·대비·글자 크기·반경·이모지 금지), 얼굴 상태, 웨이크워드 오탐, 에이전트 핵심(시간 해석·알림 문구), 한국어 발화 40개 회귀, D1 통합(인증·CSRF·승인·금고·예산·MorningBrief·카카오 콜백).
-  - Rang 2.0 추가 112개: `tests/unit/rang2-core.test.ts`(SSRF·추출·비교·루틴 스케줄·기억·실행 매칭·변화 감지·계획 점수), `tests/integration/rang2.test.ts`(승인→dispatch→추적→실패→변화→계획, 동시 승인 409, 422 대체, unknown, OAuth state·PKCE·암호화·승인 시각 그대로, 루틴 1회·missed, 기억 중복·충돌, 조사 여러 URL·SSRF·인젝션·한도), `tests/agent/regression2.test.ts` + `utterances2.ko.jsonl`(새 발화 30개, 기존 40개 파일은 그대로).
+  - Rang 2.0 추가 112개: `tests/unit/rang2-core.test.ts`(SSRF·추출·비교·루틴 스케줄·기억·실행 매칭·변화 감지·계획 점수), `tests/integration/rang2.test.ts`(승인→dispatch→추적→실패→변화→계획, 동시 승인 409, 422 대체, unknown, OAuth state·PKCE·암호화·승인 시각 그대로, 루틴 1회·missed, 기억 중복·충돌, 조사 여러 URL·SSRF·인젝션·한도), `tests/agent/regression2.test.ts` + `utterances2.ko.jsonl`(새 발화 31개, 기존 40개 파일은 그대로).
 - 배포는 **사용자 승인 후에만**. main에 직접 커밋하는 대신 작은 변경도 브랜치 → 병합이 원칙이었고, 사용자가 승인한 범위에서 main에 바로 올린 커밋도 있다(git log 참고).
 
 ## 10. 운영 런북

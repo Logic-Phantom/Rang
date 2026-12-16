@@ -47,7 +47,9 @@ export function htmlToText(html: string): string {
       .replace(/<(script|style|noscript|svg|template|iframe|head)[\s\S]*?<\/\1>/gi, ' ')
       .replace(/<(nav|footer|aside|form)[\s\S]*?<\/\1>/gi, ' ')
       .replace(/<\/(p|div|li|h[1-6]|tr|section|article|br|dd|dt|blockquote)>|<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, ' '),
+      // 따옴표 안의 '>' 를 태그 끝으로 보지 않는다(title="a > b" 같은 속성 값이 본문에 새지 않게)
+      .replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, ' ')
+      .replace(/<[^>]*>/g, ' '),
   )
     .replace(/[ \t\f\v\u00a0]+/g, ' ')
     .replace(/\n\s*/g, '\n')
@@ -59,7 +61,24 @@ export function splitSentences(text: string): string[] {
   return text
     .split(/(?<=[.!?。])\s+|(?<=(?:다|요|함|음|됨)\.)\s*|\n+/)
     .map((s) => s.replace(/\s+/g, ' ').trim())
-    .filter((s) => s.length >= 8 && s.length <= 300 && /[가-힣A-Za-z]/.test(s));
+    .filter(isProse);
+}
+
+/**
+ * 문장으로 볼 만한 줄만 남긴다. 제목("Background")·표 숫자("Requests 1, 2, 3, 4")·메뉴 조각은 뺀다.
+ * - 글자가 12자 이상(한글은 2자로 셈), 숫자보다 글자가 충분히 많아야 한다
+ * - 문장부호로 끝나거나 단어가 6개 이상이어야 한다
+ * - 속성·코드 조각(class=, =", </) 은 뺀다
+ */
+export function isProse(s: string): boolean {
+  if (s.length < 8 || s.length > 300) return false;
+  if (/(\w+=["']|<\/?[a-z]|["']\s*>)/i.test(s)) return false;
+  // 한글은 한 글자에 뜻이 더 많이 담기므로 두 배로 센다("토요일은 휴무입니다." 는 문장)
+  const letters = (s.match(/[가-힣]/g) ?? []).length * 2 + (s.match(/[A-Za-z]/g) ?? []).length;
+  const digits = (s.match(/[0-9]/g) ?? []).length;
+  if (letters < 12 || letters < digits * 2) return false;
+  const words = s.split(/\s+/).filter((w) => /[가-힣A-Za-z]{2,}/.test(w)).length;
+  return /[.!?。다요]$/.test(s) || words >= 6;
 }
 
 function findDate(html: string, text: string): string | null {

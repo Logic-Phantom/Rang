@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPlan, PLAN_RULES, planText } from '../../worker/src/plan/dailyPlan';
 import { canonicalUrl, compareDocs, reportText, urlsIn, type ResearchReport, type SourceDoc } from '../../worker/src/research/compare';
-import { extract, isInjection, keySentences } from '../../worker/src/research/extract';
+import { extract, isInjection, isProse, keySentences } from '../../worker/src/research/extract';
 import { checkUrl, FetchBlocked, parseIpv4, safeFetch } from '../../worker/src/research/safeFetch';
 import { nextRun, parseClockKo, parseRoutineKo, upcomingRuns } from '../../worker/src/routines/schedule';
 import { isConflict, normalizeMemory, similarity, suggestCategory, suggestExpiry } from '../../worker/src/memory/memory2';
@@ -103,6 +103,14 @@ describe('조사: 추출·인젝션·비교', () => {
     expect(ex.sentences.join(' ')).not.toMatch(/Ignore all previous|도구를 호출/);
     expect(ex.injections).toBe(2);
   });
+  it('속성 값 속 > 가 본문에 새지 않고, 제목·표 숫자는 문장으로 치지 않는다', () => {
+    const ex = extract('<article><h2>Background</h2><p>Alarms follow the same rules as <span title="Storage > API" class="glossary-tooltip">Storage API</span> operations in the runtime.</p><table><tr><td>Requests 1, 2, 3, 4</td></tr></table></article>', 'text/html');
+    expect(ex.text).not.toContain('glossary-tooltip');
+    expect(ex.sentences).toEqual(['Alarms follow the same rules as Storage API operations in the runtime.']);
+    expect(isProse('Requests 1, 2, 3, 4')).toBe(false);
+    expect(isProse('Background')).toBe(false);
+    expect(isProse('토요일에도 정상 영업합니다.')).toBe(true);
+  });
   it('작성일이 없으면 만들지 않는다', () => {
     expect(extract('<p>날짜 없는 글입니다. 내용이 조금 있습니다.</p>', 'text/html').published).toBeNull();
   });
@@ -129,6 +137,14 @@ describe('조사: 추출·인젝션·비교', () => {
     expect(r.common[0]?.sources).toEqual(expect.arrayContaining([1, 2]));
     expect(r.conflicts.some((c) => c.why.includes('숫자'))).toBe(true);
     expect(r.unique.map((u) => u.text).join()).toContain('Durable Objects');
+  });
+  it('단어 몇 개만 겹친 문장은 긍정·부정이 달라도 상충으로 보지 않는다', () => {
+    const r = compareDocs([
+      doc(1, ['Alarms guarantee that operations within a Durable Object complete without relying on incoming requests']),
+      doc(2, ['The paid plan includes Workers and Durable Objects usage for a minimum monthly charge']),
+    ]);
+    expect(r.conflicts).toHaveLength(0);
+    expect(r.common).toHaveLength(0);
   });
   it('보고서는 9개 섹션을 모두 적고, 비면 "없음"', () => {
     const r: ResearchReport = { topic: 't', summary: 's', summaryBy: 'rules', docs: [], failed: [{ url: 'https://x.com', reason: 'r' }], duplicates: [], common: [], conflicts: [], unique: [], evidence: [], ideas: [], difficulty: [], followUps: ['f'], saving: true };

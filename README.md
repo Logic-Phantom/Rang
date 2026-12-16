@@ -43,7 +43,7 @@ src/chat      SSE 스트림 → 메시지·얼굴 상태, 승인·기억 카드
 src/voice     웨이크워드 · STT · TTS
 worker/src    Hono API · 에이전트 루프 · 정책 · 볼트 · 근거 검사 · Agenda(DO) · 커넥터
 shared        프론트·워커 공용 타입
-tests         단위 · 한국어 발화 40개 + 2.0 발화 30개 회귀 · D1 통합
+tests         단위 · 한국어 발화 40개 + 2.0 발화 31개 회귀 · D1 통합
 integrations  MorningBrief·AutoMateHQ에 "추가만" 한 코드 명세(2026-12-15 둘 다 병합·적용)
 docs          HANDOFF · ARCHITECTURE · DECISIONS · PRIVACY · SETUP · DESIGN_CHECK · shots
 ```
@@ -101,6 +101,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 14 | Rang 2.0 [PR #2](https://github.com/Logic-Phantom/Rang/pull/2) 병합 → 원격 D1 `0002_rang2.sql` → 배포 `f4928c95` (2026-12-16) | 새 표 5개 생성, 기존 데이터 변경 없음. `/api/health` `ready:true`, 새 API 는 로그인 보호(401) |
 | 15 | Google 캘린더 설정(2026-12-16): Cloud 프로젝트 `rang`(결제 계정 없음), Calendar API 사용, 동의 화면 외부·테스트(테스트 사용자 본인), 웹 클라이언트 `rang-web` → 비밀 2개 등록 → 설정에서 연결 | "Google 캘린더 · 연결됨", 대화에서 내일·이번 주 일정 실제 조회(기본 캘린더) |
 | 16 | 개인정보처리방침 페이지 `/privacy` 추가 → 배포 `d6adcb59` → Google 동의 화면 브랜딩(홈페이지·방침 링크) → **프로덕션 게시** → 다시 연결 | 테스트 상태의 7일 토큰 만료가 없어짐 |
+| 17 | 운영 실사용 시험(2026-12-16) → 고친 것 배포 `d129c6d5` | 계획·이번 주·빈 시간·실행 상태·변화·루틴 목록·조사·승인 카드(A3 일정, A1 루틴)·A4 차단·작업함·기억·설정 확인. 고침: ① 배포 뒤 Agenda 알람이 이전 코드의 6시간 뒤로 남아 **변화 감지가 한 번도 안 돎** → 콘솔을 열 때 알람이 없거나 늦으면 다시 건다(`/ensure`), 운영에서 감지·기준점·정리 실행 확인 ② 조사: 속성 값 속 `>`·제목·표 숫자가 문장으로 섞임, 단어 몇 개만 겹친 문장을 상충으로 봄, 난이도·추가 확인 줄 중복 ③ 일정 제목에 시각이 남음(“금요일 오후 3시에 치과” → “치과”) ④ 조사 받침(“3시은”, “보내기은(는)”) |
 
 **배운 것**: PowerShell에서 `$값 | wrangler secret put`으로 넣으면 값 앞에 BOM(U+FEFF)이 붙어 GitHub 인증이 401로 실패한다. Git Bash에서 `printf '%s'`로 넣거나, `wrangler secret put` 실행 뒤 직접 붙여 넣는다. 확인 중 Worker 로그에 값이 찍혀 토큰을 재발급했다(이전 값 무효).
 

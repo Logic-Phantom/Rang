@@ -101,11 +101,12 @@ export function compareDocs(docs: SourceDoc[]): { common: Claim[]; conflicts: Co
         const nb = numbersOf(best.s);
         const numberDiff = na.length > 0 && nb.length > 0 && na.join(',') !== nb.join(',') && best.sim < 0.95;
         const polarity = NEG.test(s) !== NEG.test(best.s);
-        if ((numberDiff || polarity) && best.sim >= 0.4) {
+        // 숫자 차이는 같은 주제(0.4)면 충분, 긍정·부정 차이는 거의 같은 문장(0.6)일 때만 — 단어 몇 개만 겹친 문장을 상충으로 보지 않게
+        if ((numberDiff && best.sim >= 0.4) || (polarity && best.sim >= 0.6)) {
           conflicts.push({ a: { text: s, source: docs[i]!.index }, b: { text: best.s, source: docs[j]!.index }, why: numberDiff ? '숫자가 달라요' : '긍정·부정이 달라요' });
           used.add(`${j}:${best.s}`);
           matched.add(`${j}:${best.s}`).add(`${i}:${s}`);
-        } else if (best.sim >= 0.5) {
+        } else if (best.sim >= 0.5 && !polarity) {
           hits.push(j);
           used.add(`${j}:${best.s}`);
           matched.add(`${j}:${best.s}`).add(`${i}:${s}`);
@@ -126,7 +127,12 @@ const EASY = /(무료|free|간단|simple|설정만|config|플래그|flag|rss|jso
 function codeIdeas(docs: SourceDoc[]): { ideas: string[]; difficulty: string[] } {
   const cands = docs.flatMap((d) => d.key.filter((s) => IDEA.test(s)).map((s) => ({ s, d })));
   const ideas = cands.slice(0, 4).map(({ s, d }) => `${s} [${d.index}]`);
-  const difficulty = cands.slice(0, 4).map(({ s, d }) => `[${d.index}] ${HARD.test(s) ? '높음(유료·대규모 요소가 보임)' : EASY.test(s) ? '낮음(설정·무료 API 수준으로 보임)' : '중간(원문 확인 필요)'} — 문장 기준 추정`);
+  // 같은 자료·같은 판단은 한 줄로, 어떤 문장을 보고 판단했는지 앞부분을 붙인다
+  const difficulty = [
+    ...new Set(
+      cands.slice(0, 4).map(({ s, d }) => `[${d.index}] ${HARD.test(s) ? '높음(유료·대규모 요소가 보임)' : EASY.test(s) ? '낮음(설정·무료 API 수준으로 보임)' : '중간(원문 확인 필요)'} — "${s.length > 40 ? `${s.slice(0, 40)}…` : s}" 기준 추정`),
+    ),
+  ];
   return { ideas, difficulty };
 }
 
@@ -202,12 +208,12 @@ export async function runResearch(env: Env, deps: AppDeps, input: { urls: string
   const evidence: Claim[] = docs.flatMap((d) => d.key.slice(0, 2).map((s) => ({ text: s, sources: [d.index] }))).slice(0, 8);
   const { ideas: ideas0, difficulty } = codeIdeas(docs);
   let ideas = ideas0;
-  const followUps = [
+  const followUps = [...new Set([
     ...failed.map((f) => `읽지 못한 자료: ${f.url} — ${f.reason}`),
     ...docs.filter((d) => !d.published).map((d) => `[${d.index}] 작성일 확인 필요`),
     ...conflicts.map((c) => `[${c.a.source}]·[${c.b.source}] 상충 내용 원문 확인`),
     docs.length < 2 ? '비교하려면 자료 URL을 2개 이상 주세요(랭은 웹 전체 검색을 하지 않아요).' : null,
-  ].filter((x): x is string => !!x);
+  ].filter((x): x is string => !!x))];
 
   // 핵심 요약: 기본은 코드(공통 > 자료별 첫 핵심 문장)
   let summary =
