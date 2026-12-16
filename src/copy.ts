@@ -96,6 +96,22 @@ export const COPY = {
     approved: '승인했습니다.',
     rejected: '거절했습니다.',
   },
+
+  // 음성 대화(호출어·소리 내어 답하기·음성 승인)
+  voice: {
+    more: '나머지는 화면에 있어요.',
+    approvalAsk: (title: string, what: string) => `${title}: ${what}. 진행하려면 “승인”, 그만두려면 “거절”이라고 말해 주세요.`,
+    approvalScreen: (title: string, what: string) => `${title}: ${what}. 화면에서 승인해 주세요.`,
+    approvedSay: '승인했어요.',
+    rejectedSay: '거절했어요.',
+    decisionFailed: '처리하지 못했어요. 화면에서 다시 눌러 주세요.',
+    expired: '승인 카드가 오래돼서 화면에서 직접 눌러 주세요.',
+    blocked: '마이크를 쓸 수 없어 호출어 듣기를 멈췄습니다. 브라우저 주소창의 마이크 권한을 확인하세요.',
+    unstable: '음성 인식 연결이 계속 끊겨 호출어 듣기를 멈췄습니다. 화면을 새로 고치면 다시 듣습니다.',
+    noKoVoice: '이 기기에 한국어 음성이 없어 답을 소리 내어 읽지 못합니다.',
+    // 입력창 자리표시: 호출어를 듣는 중일 때 지금 무엇을 말하면 되는지 보여 준다
+    placeholder: { listening: '“랭”이라고 부르거나 입력하세요', armed: '듣고 있어요', followUp: '이어서 말하세요' },
+  },
   memoryCard: {
     title: '이렇게 기억할까요?',
     conflictTitle: '전에 기억한 내용과 다릅니다. 바꿀까요?',

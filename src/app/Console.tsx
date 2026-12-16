@@ -10,7 +10,7 @@ import { draft } from '@/live/draft';
 import { kstHour } from '@/lib/time';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
-import { speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation } from '@/voice/speech';
+import { pauseWake, resumeWake, speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation, type WakeStatus } from '@/voice/speech';
 import { FaceStage } from './FaceStage';
 import type { SessionDto } from './session';
 
@@ -19,7 +19,7 @@ const todayKst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul'
 
 export function Console({ session }: { session: SessionDto }) {
   const { settings } = session;
-  const { messages, send, busy, updateMessage } = useChat({ tts: settings.tts });
+  const { messages, send, handleVoice, busy, updateMessage } = useChat({ tts: settings.tts });
   const [text, setText] = useState('');
   const [readouts, setReadouts] = useState<Readout[] | null>(null);
   const { state, tool } = useFaceState();
@@ -29,6 +29,10 @@ export function Console({ session }: { session: SessionDto }) {
   const [expanded, setExpanded] = useState(false);
   const [listening, setListening] = useState(false);
   const [hint, setHint] = useState('');
+  const [wake, setWake] = useState<WakeStatus>('off');
+  // 호출어 듣기는 한 번만 켜고, 최신 처리 함수는 ref 로 넘긴다(대화할 때마다 인식기를 껐다 켜지 않게)
+  const voiceRef = useRef(handleVoice);
+  voiceRef.current = handleVoice;
   const logRef = useRef<HTMLDivElement>(null);
   const dictRef = useRef<Dictation | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -58,14 +62,22 @@ export function Console({ session }: { session: SessionDto }) {
   // 호출어: 설정에서 켰을 때만 상시 듣는다
   useEffect(() => {
     if (!settings.wakeWord) return;
-    const ok = startWakeWord((cmd) => void send(cmd, true));
+    const ok = startWakeWord({
+      onCommand: (cmd) => void voiceRef.current(cmd),
+      onStatus: (s) => {
+        setWake(s);
+        if (s === 'blocked') setHint(COPY.voice.blocked);
+        if (s === 'unstable') setHint(COPY.voice.unstable);
+      },
+    });
     if (!ok) setHint(COPY.chat.noWake);
     return () => stopWakeWord();
-  }, [settings.wakeWord, send]);
+  }, [settings.wakeWord]);
 
   const beginTalk = () => {
     if (dictRef.current) return;
     stopSpeaking();
+    pauseWake();
     setHint('');
     setListening(true);
     face.set('listening');
@@ -73,12 +85,14 @@ export function Console({ session }: { session: SessionDto }) {
       onInterim: (t) => setText(t),
       onFinal: (t) => {
         setText('');
-        void send(t, true);
+        void handleVoice(t);
       },
       onError: (msg) => {
         setHint(msg);
         face.rest();
       },
+      // 받아쓰기 인식기가 완전히 끝난 뒤에 호출어 듣기를 다시 켠다(인식기는 한 번에 하나만)
+      onEnd: () => resumeWake(),
     });
     if (!dictRef.current) {
       setListening(false);
@@ -220,7 +234,7 @@ export function Console({ session }: { session: SessionDto }) {
           <label className="sr-only" htmlFor="ask">
             {COPY.chat.ask}
           </label>
-          <input id="ask" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? COPY.chat.askListening : COPY.chat.ask} autoComplete="off" enterKeyHint="send" />
+          <input id="ask" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? COPY.chat.askListening : wake === 'listening' || wake === 'armed' || wake === 'followUp' ? COPY.voice.placeholder[wake] : COPY.chat.ask} autoComplete="off" enterKeyHint="send" />
           <button className="send mono" type="submit" aria-label={COPY.chat.send} disabled={!text.trim() || busy}>
             ↵
           </button>

@@ -25,6 +25,18 @@ import { badRequest, conflict, notFound } from '../lib/http';
 import { audit, getSetting, putSetting } from '../lib/kv';
 import { redact } from '../security/redact';
 import { requireSession, type AppContext, type AppVars } from '../security/session';
+
+/** 음성 승인 한계: 위험도 A1~A3, 카드를 만든 지 2분 이내(src/voice/spoken.ts 와 같은 값) */
+const VOICE_APPROVAL_RISKS = new Set(['A1', 'A2', 'A3']);
+const VOICE_APPROVAL_MS = 120_000;
+async function viaVoice(req: Request): Promise<boolean> {
+  try {
+    const body = (await req.clone().json()) as { via?: unknown };
+    return body?.via === 'voice';
+  } catch {
+    return false;
+  }
+}
 import { SETTINGS_KEY, logoutAll } from './auth';
 
 async function settingsOf(env: Env): Promise<SettingsDto> {
@@ -97,11 +109,16 @@ export function apiRoutes(deps: AppDeps) {
     const now = deps.now();
     const row = await getTaskRow(c.env.DB, c.req.param('id'));
     if (!row) throw notFound();
+    const voice = await viaVoice(c.req.raw);
+    // 음성 승인은 A1~A3, 카드를 만든 지 2분 안에만(오인식·오래된 카드가 실행되지 않게). 화면 버튼 승인은 그대로
+    if (voice && (!VOICE_APPROVAL_RISKS.has(row.risk) || now.getTime() - new Date(row.created_at).getTime() > VOICE_APPROVAL_MS)) {
+      throw conflict('음성으로는 승인할 수 없는 작업입니다. 화면에서 승인해 주세요.');
+    }
     // 원자적으로 차지한다: 승인 버튼을 두 번 눌러도(두 탭·재전송) 실행은 한 번만
     const claimed = (await run(c.env.DB, `UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ? AND status = 'awaiting_approval'`, now.toISOString(), row.id)).meta.changes > 0;
     if (!claimed) throw conflict('이미 처리된 작업입니다.');
-    await addTaskEvent(c.env.DB, now, row.id, 'approved', '승인함');
-    await audit(c.env.DB, now, 'task.approve', row.id, row.tool);
+    await addTaskEvent(c.env.DB, now, row.id, 'approved', voice ? '승인함(음성)' : '승인함');
+    await audit(c.env.DB, now, voice ? 'task.approve.voice' : 'task.approve', row.id, row.tool);
     try {
       const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, JSON.parse(row.plan_json), row.id);
       const f = out.facts as { ok?: boolean; pending?: boolean };
@@ -127,8 +144,9 @@ export function apiRoutes(deps: AppDeps) {
     if (!row) throw notFound();
     if (row.status !== 'awaiting_approval') throw conflict('이미 처리된 작업입니다.');
     await setTaskStatus(c.env.DB, now, row.id, 'cancelled');
-    await addTaskEvent(c.env.DB, now, row.id, 'rejected', '거절함');
-    await audit(c.env.DB, now, 'task.reject', row.id, row.tool);
+    const voice = await viaVoice(c.req.raw);
+    await addTaskEvent(c.env.DB, now, row.id, 'rejected', voice ? '거절함(음성)' : '거절함');
+    await audit(c.env.DB, now, voice ? 'task.reject.voice' : 'task.reject', row.id, row.tool);
     return c.json({ ok: true, data: await getTask(c.env.DB, row.id) });
   });
 

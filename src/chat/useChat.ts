@@ -2,8 +2,11 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import type { ChatEvent, MemoryCategory, MemoryImportance, MemoryKind, SourceChip, TaskDto } from '@shared/types';
 import { face } from '@/face/controller';
-import { ApiError, streamChat } from '@/lib/api';
-import { speak } from '@/voice/speech';
+import { api, ApiError, streamChat } from '@/lib/api';
+import { COPY } from '@/copy';
+import { FOLLOW_UP_MS, speak, wakeActive } from '@/voice/speech';
+import { spokenApproval, spokenText, voiceApprovable } from '@/voice/spoken';
+import { matchDecision } from '@/voice/wake';
 import { refreshSession } from '@/app/session';
 
 export interface ChatMessage {
@@ -44,6 +47,9 @@ export function useChat(opts: { tts: boolean }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  // 음성으로 만든 승인 카드: 바로 다음 말로 "승인/거절"을 받을 수 있다(A1~A3, 2분 이내)
+  const voiceCardRef = useRef<{ rid: string; task: TaskDto } | null>(null);
+  const followUp = () => (wakeActive() ? FOLLOW_UP_MS : 0);
 
   const patch = useCallback((id: string, fn: (m: ChatMessage) => ChatMessage) => {
     setMessages((ms) => ms.map((m) => (m.id === id ? fn(m) : m)));
@@ -64,6 +70,8 @@ export function useChat(opts: { tts: boolean }) {
       setBusy(true);
       face.set('thinking');
       let full = '';
+      let card: TaskDto | null = null;
+      if (voice) voiceCardRef.current = null;
       try {
         await streamChat(
           t,
@@ -82,6 +90,7 @@ export function useChat(opts: { tts: boolean }) {
                 break;
               case 'approval':
                 patch(rid, (m) => ({ ...m, approval: e.task }));
+                card = e.task;
                 void refreshSession();
                 break;
               case 'memory_confirm':
@@ -101,8 +110,14 @@ export function useChat(opts: { tts: boolean }) {
           ac.signal,
         );
         patch(rid, (m) => ({ ...m, pending: false }));
-        if (voice && opts.tts && full) await speak(full);
-        else face.rest();
+        const c = card as TaskDto | null;
+        const voiceOk = !!c && voice && voiceApprovable(c, Date.now());
+        if (c && voiceOk) voiceCardRef.current = { rid, task: c };
+        if (voice && opts.tts && (full || c)) {
+          // 화면 글은 그대로 두고, 읽을 때만 짧게. 승인 카드는 무엇을 할지 읽어 준다
+          const say = c ? spokenApproval(c, voiceOk) : spokenText(full);
+          await speak(say, { followUpMs: c && voiceOk ? Math.max(followUp(), 15_000) : followUp() });
+        } else face.rest();
       } catch (err) {
         if ((err as Error).name === 'AbortError') return;
         const msg = err instanceof ApiError ? err.message : '연결이 끊겼습니다. 잠시 후 다시 물어봐 주세요.';
@@ -116,7 +131,35 @@ export function useChat(opts: { tts: boolean }) {
     [busy, opts.tts, patch, push],
   );
 
+  /** 음성 입력 처리: 방금 음성으로 만든 승인 카드에 "승인/거절"이면 그 결정을, 아니면 보통 대화로 */
+  const handleVoice = useCallback(
+    async (text: string) => {
+      const pending = voiceCardRef.current;
+      const decision = pending ? matchDecision(text) : null;
+      if (!pending || !decision) return send(text, true);
+      voiceCardRef.current = null;
+      push({ id: nextId(), role: 'user', text: text.trim(), sources: [], at: Date.now() });
+      let say: string;
+      if (!voiceApprovable(pending.task, Date.now())) say = COPY.voice.expired;
+      else {
+        try {
+          const task = await api<TaskDto>(`/api/tasks/${pending.task.id}/${decision}`, { method: 'POST', body: { via: 'voice' } });
+          patch(pending.rid, (m) => ({ ...m, approval: task }));
+          void refreshSession();
+          const last = task.events.at(-1);
+          say = decision === 'reject' ? COPY.voice.rejectedSay : last && last.kind !== 'approved' ? `${COPY.voice.approvedSay} ${last.text}` : COPY.voice.approvedSay;
+        } catch (e) {
+          say = e instanceof ApiError ? e.message : COPY.voice.decisionFailed;
+        }
+      }
+      push({ id: nextId(), role: 'rang', text: say, sources: [], at: Date.now() });
+      if (opts.tts) await speak(spokenText(say), { followUpMs: followUp() });
+      else face.rest();
+    },
+    [opts.tts, patch, push, send],
+  );
+
   const updateMessage = patch;
   const saving = useSavingMode();
-  return { messages, send, busy, saving, updateMessage };
+  return { messages, send, handleVoice, busy, saving, updateMessage };
 }

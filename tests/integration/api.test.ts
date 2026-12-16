@@ -81,6 +81,23 @@ describe('대화(데모 데이터)', () => {
     expect(h.db.count('audit_log', "action = 'task.approve'")).toBe(1);
   });
 
+  it('음성 승인은 2분 안에만, 기록에 음성임을 남긴다(화면 승인은 그대로)', async () => {
+    const h = await createHarness({ now: NOW, env: { APP_MODE: 'demo', RANG_WORKFLOWS: JSON.stringify([{ key: 'chiply', label: '칩플리', repo: 'Logic-Phantom/CHIPLY', workflow: 'daily.yml' }]) } });
+    await h.login();
+    const first = (await h.chat('칩플리 다시 돌려줘')).find((e) => e.type === 'approval') as unknown as { task: { id: string } };
+    h.clock.now = new Date(NOW.getTime() + 3 * 60_000);
+    const late = await h.request('POST', `/api/tasks/${first.task.id}/approve`, { via: 'voice' });
+    expect(late.status).toBe(409);
+    expect(h.db.count('audit_log', "action LIKE 'task.approve%'")).toBe(0);
+    // 같은 카드도 화면 버튼으로는 승인된다
+    expect((await h.request('POST', `/api/tasks/${first.task.id}/approve`)).status).toBe(200);
+    const second = (await h.chat('칩플리 다시 돌려줘')).find((e) => e.type === 'approval') as unknown as { task: { id: string } };
+    h.clock.now = new Date(h.clock.now.getTime() + 30_000);
+    const ok = (await (await h.request('POST', `/api/tasks/${second.task.id}/approve`, { via: 'voice' })).json()) as { data: { events: { text: string }[] } };
+    expect(ok.data.events.map((e) => e.text)).toContain('승인함(음성)');
+    expect(h.db.count('audit_log', "action = 'task.approve.voice'")).toBe(1);
+  });
+
   it('A3 일정은 항상 승인 카드', async () => {
     const h = await createHarness({ now: NOW, env: { APP_MODE: 'demo' } });
     await h.login();

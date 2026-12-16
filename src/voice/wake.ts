@@ -17,3 +17,17 @@ export function matchWake(transcript: string): WakeMatch {
   if (!m) return { matched: false, command: '' };
   return { matched: true, command: transcript.slice(m[0].length).trim() };
 }
+
+// ---------------- 음성 승인 ----------------
+// 오인식으로 실행되면 안 되므로 "승인"이라는 낱말을 분명히 말할 때만 인정한다.
+// "응", "네", "좋아" 처럼 짧고 흔한 대답은 받지 않는다(텔레비전·대화 소리로도 나온다).
+const APPROVE = /^\s*(?:랭(?:아|야)?[\s,]*)?승인(?:해|해요|해\s*줘|할게|할게요|합니다|이요|이야)?[\s.!~]*$/;
+const REJECT = /^\s*(?:랭(?:아|야)?[\s,]*)?(?:거절|취소)(?:해|해요|해\s*줘|할게|할게요|합니다|이요|이야)?[\s.!~]*$|^\s*(?:하지\s*마|안\s*해)(?:요)?[\s.!~]*$/;
+
+export type VoiceDecision = 'approve' | 'reject' | null;
+
+export function matchDecision(transcript: string): VoiceDecision {
+  if (APPROVE.test(transcript)) return 'approve';
+  if (REJECT.test(transcript)) return 'reject';
+  return null;
+}
