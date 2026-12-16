@@ -65,6 +65,8 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 8. **프로덕션 게시**(7일 만료 없애기): `브랜딩`에 애플리케이션 홈페이지 `{PUBLIC_BASE_URL}`, 개인정보처리방침 `{PUBLIC_BASE_URL}/privacy`(`public/privacy.html`, 배포 필요), 승인된 도메인(예: `xxx.workers.dev`) → 저장 → `대상` → [앱 게시] → 확인 → 랭 설정에서 **다시 연결**(테스트 때 받은 토큰은 여전히 7일짜리라서).
    - Google 확인(심사)은 받지 않는다. 본인 1명만 쓰므로 "확인되지 않은 앱" 경고를 감수한다(사용자 한도 100명).
 
+- 드라이브(내 정보 출처, D-29): Google Cloud 프로젝트에서 **Google Drive API** 를 사용 설정하고, OAuth 동의 화면의 데이터 액세스에 `.../auth/drive.readonly` 를 추가한 뒤 설정 → 캘린더 → 다시 연결에서 드라이브 읽기에 동의한다.
+
 ### 3-2. Claude 맡기기 (PC 러너, 선택)
 랭이 답할 수 없는 검색·조사를 이 PC 의 Claude Code 에 맡긴다(DECISIONS D-28). 추가 비용 없음(쓰는 Claude 구독 사용량을 씀).
 1. 무작위 토큰을 만들어 두 곳에 같은 값으로 넣는다(화면에 출력하지 않는다): Worker 비밀 `RANG_RUNNER_TOKEN`, PC 의 `%USERPROFILE%\.rang\runner.json` → `{ "baseUrl": "https://<배포 주소>", "token": "<같은 값>" }`.

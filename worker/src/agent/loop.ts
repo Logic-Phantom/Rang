@@ -22,6 +22,7 @@ function topic(word: string): string {
 }
 import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline } from '../claude/jobs';
 import { askLinkEvent, claudePrompt } from './tools/claude';
+import { aboutMeMatch } from '../knowledge/knowledge';
 import { leaksRaw, Vault, type Json } from './vault';
 
 export interface AgentInput {
@@ -59,6 +60,7 @@ const SYSTEM = (s: SettingsDto) =>
     '4) 데이터가 없거나 오늘 것이 아니면 메우지 말고 "확인 필요"라고 말한다.',
     '5) 결제·송금·비밀번호/인증번호 입력·남에게 메시지 보내기는 하지 않는다.',
     '6) 3문장 이내. 장식용 이모지는 쓰지 않는다.',
+    '7) 사용자 본인(만든 프로젝트·앱·자동화, 저장소, 블로그 글, 포트폴리오)에 대한 질문은 about_me 를 부른다.',
   ].join('\n');
 
 /** 텍스트를 문장 단위로 잘라 흘려보낸다(체감 스트리밍) */
@@ -85,6 +87,12 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     for (const c of chunks(text)) yield { type: 'delta', text: c };
     await logTurn(env.DB, now, 'rang', text, 'blocked');
     yield { type: 'done', provider: 'rules' };
+    return;
+  }
+
+  // ---- 사용자에 대한 것(저장소 이름·글 제목·포트폴리오 속 이름이 나오면): 웹·일반 지식으로 보내기 전에 내 자료에서 ----
+  if ((parsed.kind === 'none' || (parsed.kind === 'tool' && parsed.tool === 'claude_ask')) && (await aboutMeMatch(env, input.text))) {
+    yield* executeAndAnswer(ctx, 'about_me', { query: input.text }, 'rules');
     return;
   }
 
@@ -309,7 +317,7 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
 }
 
 /** LLM 에 넘길 도구 목록: 늘 쓰는 기본 도구 + 말에 맞는 묶음만(요청 토큰·뉴런 절약). 맞는 묶음이 없으면 기본만 */
-const BASE_TOOLS = ['briefing_today', 'weather', 'fixed_cost', 'market', 'cheongyak', 'holdings', 'hq_status', 'reminder', 'memory_recall', 'memory_propose', 'daily_plan', 'changes_recent', 'help'];
+const BASE_TOOLS = ['about_me', 'briefing_today', 'weather', 'fixed_cost', 'market', 'cheongyak', 'holdings', 'hq_status', 'reminder', 'memory_recall', 'memory_propose', 'daily_plan', 'changes_recent', 'help'];
 const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(일정|캘린더|약속|회의|미팅|스케줄|비어|시간\s*(돼|되)|예약)/, tools: ['calendar_list', 'calendar_free', 'calendar_create', 'calendar_update', 'calendar_delete'] },
   { re: /(매일|매주|매월|매달|평일|주말|마다|루틴|반복)/, tools: ['routine_create', 'routine_list', 'routine_manage', 'routine_delete'] },

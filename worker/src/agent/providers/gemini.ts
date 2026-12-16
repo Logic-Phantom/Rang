@@ -10,6 +10,8 @@ export function isGeneralQuestion(text: string): boolean {
   if (/\d{4,}/.test(text)) return false;
   if (/(^|\s)(내|나의|나한테|내가|우리|저의|제가|제)\s/.test(text)) return false;
   if (/(고정비|카드|계좌|주식|평단|보유|수익|손익|기억|일정|알림|약속|엄마|아빠|친구|여친|남친|회사|월급|연봉|주소|집|병원|건강|진료|비밀번호|HQ|브리핑|청약)/i.test(text)) return false;
+  // 랭이 가진 데이터·도구로 답하는 주제(자동화·루틴·작업·변화·시장·내 사이트와 저장소)는 일반 지식이 아니다
+  if (/(자동화|워크플로|workflow|루틴|작업함|승인\s*(대기|카드)|변화\s*(감지|기록)|반도체\s*지수|SOX|포트폴리오|블로그|깃허브|github|저장소|레포|repo)/i.test(text)) return false;
   return text.length >= 4;
 }
 

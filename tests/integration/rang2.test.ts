@@ -7,7 +7,7 @@ import { runDueRoutines } from '../../worker/src/routines/engine';
 import { executeRoutine } from '../../worker/src/routines/actions';
 import { deliverPendingChanges, recordChange } from '../../worker/src/watch/store';
 import { putNotifyPrefs } from '../../worker/src/notify/notify';
-import { GCAL_SCOPE } from '../../worker/src/connectors/gcal';
+import { DRIVE_SCOPE, GCAL_SCOPE } from '../../worker/src/connectors/gcal';
 
 const NOW = new Date('2026-12-15T00:00:00Z'); // KST 09:00
 const WF = JSON.stringify([{ key: 'chiply', label: '칩플리', repo: 'o/chiply', workflow: 'daily.yml' }]);
@@ -205,7 +205,7 @@ describe('Google 캘린더', () => {
     expect(go.status).toBe(302);
     const auth = new URL(go.headers.get('location')!);
     expect(auth.origin).toBe('https://accounts.google.com');
-    expect(auth.searchParams.get('scope')).toBe(GCAL_SCOPE);
+    expect(auth.searchParams.get('scope')).toBe(`${GCAL_SCOPE} ${DRIVE_SCOPE}`); // 캘린더 + 드라이브 읽기만(사진·메일·연락처 없음)
     expect(auth.searchParams.get('code_challenge_method')).toBe('S256');
     expect(auth.searchParams.get('redirect_uri')).toBe('https://rang.example.test/api/calendar/callback');
     const state = auth.searchParams.get('state')!;

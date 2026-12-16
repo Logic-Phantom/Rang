@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CHANGE_CATEGORIES, CHANGE_CATEGORY_LABEL, type CalendarStatusDto, type ClaudeRunnerStatusDto, type NotifyPrefsDto, type RoutineDto, type SettingsDto } from '@shared/types';
+import { CHANGE_CATEGORIES, CHANGE_CATEGORY_LABEL, type CalendarStatusDto, type ClaudeRunnerStatusDto, type KnowledgeStatusDto, type NotifyPrefsDto, type RoutineDto, type SettingsDto } from '@shared/types';
 import { COPY } from '@/copy';
 import { face } from '@/face/controller';
 import { api } from '@/lib/api';
@@ -139,6 +139,7 @@ export function SettingsPage({ session }: { session: SessionDto }) {
 
         <CalendarSection onMsg={setMsg} />
         <ClaudeSection />
+        <KnowledgeSection onMsg={setMsg} />
         <RoutineSection onMsg={setMsg} />
         <NotifySection onMsg={setMsg} />
 
@@ -282,6 +283,72 @@ function kakaoCode(detail: string, status: number): string {
 }
 
 // ---------------- Rang 2.0 설정 ----------------
+/** 내 정보 출처: 주소 목록 편집, 모은 자료 수, 지금 동기화 */
+function KnowledgeSection({ onMsg }: { onMsg: (m: string) => void }) {
+  const T = COPY.settings;
+  const [st, setSt] = useState<KnowledgeStatusDto | null>(null);
+  const [form, setForm] = useState({ portfolio: '', blog: '', github: '' });
+  const [busy, setBusy] = useState(false);
+  const apply = (s: KnowledgeStatusDto) => {
+    setSt(s);
+    setForm({ portfolio: s.sources.portfolio.join('\n'), blog: s.sources.blog.join('\n'), github: s.sources.github.join('\n') });
+  };
+  useEffect(() => {
+    api<KnowledgeStatusDto>('/api/knowledge')
+      .then(apply)
+      .catch(() => setSt(null));
+  }, []);
+  const lines = (s: string) => s.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  const run = async (fn: () => Promise<KnowledgeStatusDto>) => {
+    setBusy(true);
+    try {
+      apply(await fn());
+      onMsg(COPY.settings.saved);
+    } catch (e) {
+      onMsg((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const counts = st
+    ? (Object.keys(T.knowledgeLabel) as (keyof typeof T.knowledgeLabel)[])
+        .filter((k) => st.counts[k])
+        .map((k) => `${T.knowledgeLabel[k]} ${st.counts[k]}`)
+        .join(' · ') || T.knowledgeNone
+    : T.checking;
+  return (
+    <Section title={T.sections.knowledge}>
+      <p className="note">{T.knowledgeLead}</p>
+      <p className="mono">{T.knowledgeCounts(counts)}</p>
+      {st && <p className="note">{st.drive ? T.knowledgeDriveOn : T.knowledgeDriveOff}</p>}
+      {st?.lastSyncAt && <p className="mono note">{T.knowledgeLast(kstDate(st.lastSyncAt, true))}</p>}
+      {!!st?.pending && <p className="note">{T.knowledgePending(st.pending)}</p>}
+      {st &&
+        Object.entries(st.errors).map(([k, m]) => (
+          <p key={k} className="alert-line" role="status">
+            <span className="mono">!</span>
+            {T.knowledgeError(k, m)}
+          </p>
+        ))}
+      {(['portfolio', 'blog', 'github'] as const).map((k) => (
+        <div key={k} className="field">
+          <label className="mono label" htmlFor={`kn-${k}`}>
+            {k === 'portfolio' ? T.knowledgePortfolio : k === 'blog' ? T.knowledgeBlog : T.knowledgeGithub}
+          </label>
+          <textarea id={`kn-${k}`} className="mono" rows={2} value={form[k]} spellCheck={false} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
+        </div>
+      ))}
+      <div className="actions">
+        <button className="btn" type="button" disabled={busy} onClick={() => run(() => api<KnowledgeStatusDto>('/api/knowledge/sources', { method: 'PUT', body: { portfolio: lines(form.portfolio), blog: lines(form.blog), github: lines(form.github) } }))}>
+          {T.knowledgeSave}
+        </button>
+        <button className="btn btn-primary" type="button" disabled={busy} onClick={() => run(() => api<KnowledgeStatusDto>('/api/knowledge/sync', { method: 'POST' }))}>
+          {busy ? T.knowledgeSyncing : T.knowledgeSync}
+        </button>
+      </div>
+    </Section>
+  );
+}
+
 /** PC 러너 상태(읽기만). 켜고 끄는 것은 PC 쪽에서 한다 */
 function ClaudeSection() {
   const T = COPY.settings;

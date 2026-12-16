@@ -30,6 +30,7 @@ import { requireSession, type AppContext, type AppVars } from '../security/sessi
 const VOICE_APPROVAL_RISKS = new Set(['A1', 'A2', 'A3']);
 const VOICE_APPROVAL_MS = 120_000;
 /** 러너가 돌려주는 결과(길이는 finishJob 이 다시 자른다) */
+const knowledgeSources = z.object({ portfolio: z.array(z.string().max(500)).max(5), blog: z.array(z.string().max(500)).max(5), github: z.array(z.string().max(200)).max(3) });
 const runnerResult = z.object({
   ok: z.boolean(),
   text: z.string().max(20_000).optional(),
@@ -45,6 +46,7 @@ async function viaVoice(req: Request): Promise<boolean> {
   }
 }
 import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
+import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
 
 async function settingsOf(env: Env): Promise<SettingsDto> {
@@ -192,6 +194,23 @@ export function apiRoutes(deps: AppDeps) {
   });
   app.get('/api/claude/status', async (c) => c.json({ ok: true, data: await runnerOnline(c.env, deps.now()) }));
   app.get('/api/claude/jobs', async (c) => c.json({ ok: true, data: await listJobs(c.env, 20) }));
+
+  // ---------------- 내 정보(D-29) ----------------
+  app.get('/api/knowledge', async (c) => c.json({ ok: true, data: await knowledgeStatus(c.env) }));
+  app.put('/api/knowledge/sources', async (c) => {
+    const body = knowledgeSources.parse(await c.req.json());
+    await putSources(c.env, deps.now(), body);
+    await audit(c.env.DB, deps.now(), 'knowledge.sources', null, `${body.portfolio.length}/${body.blog.length}/${body.github.length}`);
+    return c.json({ ok: true, data: await knowledgeStatus(c.env) });
+  });
+  /** 지금 동기화: 목록을 새로 고치고 남은 본문을 한 번(예산만큼) 읽는다. 나머지는 Agenda 가 5분 간격으로 */
+  app.post('/api/knowledge/sync', async (c) => {
+    const st = await knowledgeStatus(c.env);
+    if (st.lastSyncAt && deps.now().getTime() - Date.parse(st.lastSyncAt) < 30_000) throw conflict('방금 동기화했어요. 잠시 뒤에 다시 눌러 주세요.');
+    await syncKnowledge(c.env, deps, { force: true });
+    await pokeAgenda(c.env);
+    return c.json({ ok: true, data: await knowledgeStatus(c.env) });
+  });
 
   // ---------------- 기억 ----------------
   app.get('/api/memory', async (c) => c.json({ ok: true, data: await listMemories(c.env.DB) }));

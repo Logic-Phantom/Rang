@@ -10,6 +10,7 @@ import { extract, keySentences } from '../../research/extract';
 import { FetchBlocked, safeFetch } from '../../research/safeFetch';
 import { dispatchWorkflow, workflowList, type WorkflowEntry } from '../../workflows/tracker';
 import { calendarCreate, calendarDelete, calendarFree, calendarList, calendarUpdate } from './calendar';
+import { aboutMe } from './aboutMe';
 import { CLAUDE_TOOLS } from './claude';
 import { RANG2_TOOLS } from './rang2';
 import { listHoldings } from '../holdings';
@@ -495,7 +496,9 @@ const help: ToolDef = {
         '— 구글 캘린더 (“내일 일정 뭐 있어?”, “토요일 6시 저녁 약속 잡아줘”, 승인 후)',
         '— 기억 (“기억해: 커피는 디카페인”)',
         '— 자동화 재실행(승인 후)과 결과 추적 (“칩플리 돌린 거 어떻게 됐어?”)·최근 변화',
-        '— 자료 조사·비교 (URL 1~5개, 웹 전체 검색은 안 함)',
+        '— 자료 조사·비교 (URL 1~5개)',
+        '— 나에 대해: 포트폴리오·기술 블로그·GitHub 저장소·지난 브리핑/HQ 기록 (“내 블로그에 MCP 글 있어?”, “내가 만든 앱 뭐 있어?”)',
+        '— 랭 데이터로 모르는 것은 PC 의 Claude 가 웹에서 찾아 답함 (“최신 맥북 리뷰 찾아줘”)',
         '— 해지·예매 넘겨받기 카드, 통화 대본',
         say(ctx, '결제·비밀번호 입력·남에게 메시지 보내기는 하지 않아요.', '결제·비밀번호 입력·남에게 메시지 보내기는 안 해.'),
       ].join('\n'),
@@ -505,7 +508,7 @@ const help: ToolDef = {
 };
 
 export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
-  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, ...RANG2_TOOLS, ...CLAUDE_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
 );
 
 export function getTool(name: string): ToolDef<Record<string, unknown>> | null {

@@ -14,6 +14,7 @@ import { nextDetectionAt, runDetection } from '../watch/engine';
 import { deliverPendingChanges, nextDeliveryAt, pruneChanges } from '../watch/store';
 import { nextExecutionCheckAt, pollExecutions, pruneExecutions } from '../workflows/tracker';
 import { expireJobs, nextJobDeadline, pruneJobs } from '../claude/jobs';
+import { nextKnowledgeAt, syncKnowledge } from '../knowledge/knowledge';
 import { sendPushAll } from './webpush';
 
 interface AlarmStateLike {
@@ -27,16 +28,17 @@ const HOUSEKEEPING_KEY = 'agenda.last_housekeeping';
 /** 다음에 깨어날 시각: 각 일정 중 가장 이른 것. 과거면 1초 뒤 */
 export async function nextWakeAt(env: Env, now: Date): Promise<number> {
   const nowMs = now.getTime();
-  const [reminder, routine, exec, delivery, detect, claudeJob] = await Promise.all([
+  const [reminder, routine, exec, delivery, detect, claudeJob, knowledge] = await Promise.all([
     nextReminderAt(env.DB),
     nextRoutineAt(env.DB),
     nextExecutionCheckAt(env),
     nextDeliveryAt(env, now),
     env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextDetectionAt(env, now),
     nextJobDeadline(env),
+    env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextKnowledgeAt(env),
   ]);
   const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Infinity);
-  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, nowMs + HOUSEKEEPING_MS);
+  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, nowMs + HOUSEKEEPING_MS);
   return Math.max(target, nowMs + 1000);
 }
 
@@ -57,6 +59,7 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
   if (env.APP_MODE !== 'demo') await stepRun('detection', () => runDetection(env, deps));
   await stepRun('delivery', () => deliverPendingChanges(env, deps));
   await stepRun('claudeJobs', () => expireJobs(env, deps));
+  if (env.APP_MODE !== 'demo' && (await nextKnowledgeAt(env)) <= deps.now().getTime()) await stepRun('knowledge', () => syncKnowledge(env, deps));
   await stepRun('housekeeping', async () => {
     const now = deps.now();
     const last = await getSetting<string | null>(env.DB, HOUSEKEEPING_KEY, null);

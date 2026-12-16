@@ -2,7 +2,8 @@
 // 보안:
 // - state: 로그인한 사용자만 만들 수 있는 10분·1회용 값(쓰자마자 지움) + PKCE(S256). 카카오 콜백과 같은 이유로 콜백은 세션 대신 state 로 검증한다.
 // - redirect_uri: PUBLIC_BASE_URL 에서만 만들고, 토큰 교환 때도 같은 값을 보낸다(구글이 등록된 값과 비교한다).
-// - scope: calendar.events 하나(일정 읽기·쓰기에 필요한 최소). 연락처·메일·드라이브는 요청하지 않는다.
+// - scope: calendar.events(일정 읽기·쓰기) + drive.readonly(내 정보 출처, D-29 — 읽기만). 연락처·메일·사진은 요청하지 않는다.
+//   드라이브는 동의 화면에서 빼도 캘린더는 연결된다(드라이브만 꺼짐).
 // - 토큰: access·refresh 모두 AES-GCM(키 RANG_ENCRYPTION_KEY, AAD 'rang-gcal')으로 settings 에 저장. 프런트로 보내지 않는다.
 // - 연결 정보가 없으면 캘린더 기능만 꺼지고 나머지는 정상 동작한다.
 import type { CalendarEventDto, CalendarStatusDto } from '../../../shared/types';
@@ -19,6 +20,7 @@ const REAUTH_KEY = 'gcal.needs_reauth';
 const DEMO_KEY = 'gcal.demo_events';
 const AAD = 'rang-gcal';
 export const GCAL_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const API = 'https://www.googleapis.com/calendar/v3';
 export const TZ = 'Asia/Seoul';
 
@@ -59,7 +61,7 @@ export async function calendarAuthorizeUrl(env: Env, deps: AppDeps): Promise<str
     client_id: env.GOOGLE_CLIENT_ID!,
     redirect_uri: redirect,
     response_type: 'code',
-    scope: GCAL_SCOPE,
+    scope: `${GCAL_SCOPE} ${DRIVE_SCOPE}`,
     access_type: 'offline',
     prompt: 'consent',
     include_granted_scopes: 'false',
@@ -137,6 +139,21 @@ async function accessToken(env: Env, deps: AppDeps): Promise<string> {
     await putSetting(env.DB, TOKEN_KEY, await encryptSecret(ring(env), JSON.stringify(t), AAD), deps.now());
   }
   return t.access;
+}
+
+/** 드라이브 읽기 권한까지 받았는가(내 정보 출처) */
+export async function driveGranted(env: Env): Promise<boolean> {
+  if (!configured(env) || env.APP_MODE === 'demo') return false;
+  const t = await readTokens(env);
+  return Boolean(t?.scope.split(' ').includes(DRIVE_SCOPE)) && !(await getSetting<boolean>(env.DB, REAUTH_KEY, false));
+}
+
+/** 드라이브 API 호출(같은 구글 연결의 토큰) */
+export async function driveFetch(env: Env, deps: AppDeps, path: string): Promise<Response> {
+  const token = await accessToken(env, deps);
+  const res = await deps.fetch(`https://www.googleapis.com/drive/v3${path}`, { headers: { authorization: `Bearer ${token}` } });
+  if (!res.ok && res.status !== 404) throw new Error(`드라이브 HTTP ${res.status}`);
+  return res;
 }
 
 export async function calendarStatus(env: Env): Promise<CalendarStatusDto> {

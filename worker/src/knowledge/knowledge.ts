@@ -1,0 +1,602 @@
+// 랭이 사용자에 대해 아는 것(DECISIONS D-29).
+// - 출처: 공개 포트폴리오 페이지, 기술 블로그(RSS + 글 본문), GitHub 공개 저장소(설명·언어·README), 매일의 아침 브리핑·HQ 기록.
+// - Agenda 가 6시간마다 새로 고치고, 남은 일(README·글 본문)은 한 번에 FETCH_BUDGET 개씩 5분 간격으로 나눠 읽는다(무한 폴링 없음).
+// - 검색은 D1 에 쌓은 문서를 단어 겹침으로 점수 매긴다(무료, 외부 호출 없음).
+// - 페이지 글은 데이터다. 지시형 문장은 extract() 가 핵심 문장에서 뺀다.
+import type { KnowledgeStatusDto } from '../../../shared/types';
+import type { AppDeps, Env } from '../env';
+import { driveFetch, driveGranted } from '../connectors/gcal';
+import { loadHq } from '../connectors/hq';
+import { loadBrief } from '../connectors/morningbrief';
+import { all, first, run } from '../lib/db';
+import { getSetting, putSetting } from '../lib/kv';
+import { kstDay } from '../lib/time';
+import { extract, htmlToText, isInjection } from '../research/extract';
+import { safeFetch } from '../research/safeFetch';
+
+export type KnowledgeSource = 'portfolio' | 'blog' | 'github' | 'morningbrief' | 'hq' | 'gdrive';
+export const SOURCE_LABEL: Record<KnowledgeSource, string> = { portfolio: '포트폴리오', blog: '기술 블로그', github: 'GitHub', morningbrief: '아침 브리핑 기록', hq: 'HQ 기록', gdrive: 'Google 드라이브' };
+
+export interface KnowledgeSources {
+  portfolio: string[];
+  blog: string[];
+  github: string[];
+}
+interface SyncState {
+  refreshAt: string | null;
+  lastSyncAt: string | null;
+  feeds: Record<string, string>;
+  errors: Record<string, string>;
+}
+const SOURCES_KEY = 'knowledge.sources';
+const STATE_KEY = 'knowledge.state';
+export const REFRESH_MS = 6 * 3600_000;
+export const PENDING_RETRY_MS = 5 * 60_000;
+/** 한 번 돌 때 바깥으로 나가는 요청 수 상한(Workers 하위 요청 한도 안쪽) */
+export const FETCH_BUDGET = 20;
+const BODY_MAX = 4000;
+const SNAPSHOT_KEEP_DAYS = 180;
+
+/** 본문을 아직 안 읽은 문서 */
+const PENDING_SQL = `(source = 'blog' AND hash LIKE 'rss:%') OR (source IN ('github','gdrive') AND hash LIKE 'meta:%')`;
+const DRIVE_PAGES = 3;
+interface DriveFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  modifiedTime: string;
+  webViewLink?: string;
+  size?: string;
+}
+/** 문서·스프레드시트·프레젠테이션은 글로 내보내고, 텍스트·마크다운은 그대로, PDF 는 이름·날짜만 */
+const DRIVE_EXPORT: Record<string, string> = {
+  'application/vnd.google-apps.document': 'text/plain',
+  'application/vnd.google-apps.spreadsheet': 'text/csv',
+  'application/vnd.google-apps.presentation': 'text/plain',
+};
+const DRIVE_RAW = new Set(['text/plain', 'text/markdown', 'text/csv']);
+const DRIVE_KIND: Record<string, string> = {
+  'application/vnd.google-apps.document': '구글 문서',
+  'application/vnd.google-apps.spreadsheet': '구글 시트',
+  'application/vnd.google-apps.presentation': '구글 슬라이드',
+  'text/plain': '텍스트',
+  'text/markdown': '마크다운',
+  'text/csv': 'CSV',
+  'application/pdf': 'PDF',
+};
+const DRIVE_TYPES = Object.keys(DRIVE_KIND);
+
+const EMPTY_SOURCES: KnowledgeSources = { portfolio: [], blog: [], github: [] };
+const EMPTY_STATE: SyncState = { refreshAt: null, lastSyncAt: null, feeds: {}, errors: {} };
+
+export async function getSources(env: Env): Promise<KnowledgeSources> {
+  return { ...EMPTY_SOURCES, ...(await getSetting<KnowledgeSources>(env.DB, SOURCES_KEY, EMPTY_SOURCES)) };
+}
+
+/** 출처 저장. GitHub 는 주소를 줘도 사용자 이름만 남긴다. 바뀌면 바로 새로 고치게 한다 */
+export async function putSources(env: Env, now: Date, input: { portfolio?: string[]; blog?: string[]; github?: string[] }): Promise<KnowledgeSources> {
+  const urls = (xs: string[] | undefined) => [...new Set((xs ?? []).map((x) => x.trim()).filter((x) => /^https:\/\/[^\s]+$/i.test(x)))].slice(0, 5);
+  const gh = [
+    ...new Set(
+      (input.github ?? [])
+        .map((x) => x.trim().replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/[/?#].*$/, ''))
+        .filter((x) => /^[A-Za-z0-9-]{1,39}$/.test(x)),
+    ),
+  ].slice(0, 3);
+  const next: KnowledgeSources = { portfolio: urls(input.portfolio), blog: urls(input.blog), github: gh };
+  await putSetting(env.DB, SOURCES_KEY, next, now);
+  const st = await getSetting<SyncState>(env.DB, STATE_KEY, EMPTY_STATE);
+  await putSetting(env.DB, STATE_KEY, { ...st, refreshAt: null }, now);
+  return next;
+}
+
+/** 짧은 해시(바뀜 확인용, 보안 용도 아님) */
+export function hashOf(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/** 문서 본문 정리: 공백 하나로, 지시형 문장 빼기, 길이 제한 */
+export function cleanBody(text: string, max = BODY_MAX): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?。]|다\.|요\.)\s+/)
+    .filter((s) => !isInjection(s))
+    .join(' ')
+    .trim()
+    .slice(0, max);
+}
+
+/** README 마크다운을 읽을 만한 글로(그림·배지·코드 블록·HTML 빼기) */
+export function markdownToText(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#+\s*/gm, '')
+    .replace(/[*_`>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface DocInput {
+  id: string;
+  source: KnowledgeSource;
+  title: string;
+  url: string | null;
+  body: string;
+  tags?: string;
+  docDate?: string | null;
+  hash: string;
+}
+async function upsert(env: Env, now: Date, d: DocInput): Promise<void> {
+  await run(
+    env.DB,
+    `INSERT INTO knowledge_docs (id, source, title, url, body, tags, doc_date, hash, fetched_at) VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET title=excluded.title, url=excluded.url, body=excluded.body, tags=excluded.tags, doc_date=excluded.doc_date, hash=excluded.hash, fetched_at=excluded.fetched_at`,
+    d.id,
+    d.source,
+    d.title.slice(0, 200),
+    d.url,
+    d.body.slice(0, BODY_MAX),
+    (d.tags ?? '').slice(0, 300),
+    d.docDate ?? null,
+    d.hash,
+    now.toISOString(),
+  );
+}
+
+// ---------------- RSS ----------------
+export interface FeedItem {
+  title: string;
+  link: string;
+  description: string;
+  categories: string[];
+  date: string | null;
+}
+const cdata = (s: string) => s.replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1').trim();
+export function parseFeed(xml: string): FeedItem[] {
+  const out: FeedItem[] = [];
+  const blocks = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) ?? xml.match(/<entry[\s>][\s\S]*?<\/entry>/gi) ?? [];
+  for (const b of blocks.slice(0, 200)) {
+    const tag = (t: string) => {
+      const m = new RegExp(`<${t}[^>]*>([\\s\\S]*?)<\\/${t}>`, 'i').exec(b);
+      return m ? cdata(m[1]!) : '';
+    };
+    const link = tag('link') || /<link[^>]*href="([^"]+)"/i.exec(b)?.[1] || tag('guid');
+    if (!/^https:\/\//i.test(link)) continue;
+    const date = tag('pubDate') || tag('published') || tag('updated');
+    const t = Date.parse(date);
+    out.push({
+      title: htmlToText(tag('title')).slice(0, 200),
+      link: link.trim(),
+      description: htmlToText(tag('description') || tag('summary') || tag('content:encoded')).slice(0, 600),
+      categories: [...b.matchAll(/<category[^>]*>([\s\S]*?)<\/category>/gi)].map((m) => cdata(m[1]!)).filter(Boolean).slice(0, 8),
+      date: Number.isFinite(t) ? new Date(t).toISOString() : null,
+    });
+  }
+  return out;
+}
+
+/** 블로그 주소 → RSS 주소(페이지의 alternate 링크, 없으면 흔한 경로) */
+async function discoverFeed(deps: AppDeps, url: string): Promise<{ feed: string; fetches: number }> {
+  if (/\.(xml|rss|atom)(\?|$)/i.test(url)) return { feed: url, fetches: 0 };
+  const page = await safeFetch(deps, url);
+  const m = /<link[^>]+type="application\/(?:rss|atom)\+xml"[^>]*>/i.exec(page.body)?.[0];
+  const href = m && /href="([^"]+)"/i.exec(m)?.[1];
+  return { feed: new URL(href || '/rss.xml', page.finalUrl).toString(), fetches: 1 };
+}
+
+// ---------------- 동기화 ----------------
+export interface SyncResult {
+  fetches: number;
+  updated: number;
+  pending: number;
+  errors: Record<string, string>;
+}
+
+/** 한 번 돌기: 때가 되면 목록을 새로 고치고, 남은 본문을 예산만큼 읽는다. 다음에 돌 시각을 저장한다 */
+export async function syncKnowledge(env: Env, deps: AppDeps, opts: { force?: boolean } = {}): Promise<SyncResult> {
+  const now = deps.now();
+  const sources = await getSources(env);
+  const st = { ...EMPTY_STATE, ...(await getSetting<SyncState>(env.DB, STATE_KEY, EMPTY_STATE)) };
+  const errors: Record<string, string> = {};
+  let fetches = 0;
+  let updated = 0;
+  const refresh = opts.force || !st.refreshAt || now.getTime() >= Date.parse(st.refreshAt);
+  const fail = (key: string, e: unknown) => {
+    errors[key] = ((e as Error).message || 'error').slice(0, 160);
+  };
+
+  if (refresh) {
+    // 아침 브리핑·HQ: 하루 한 문서(그날 마지막 상태로 덮어씀)
+    if (env.APP_MODE !== 'demo') {
+      try {
+        fetches++;
+        const b = await loadBrief(env, deps);
+        if (b.available) {
+          const day = kstDay(now);
+          const lines = Object.values(b.services)
+            .filter((s) => s?.digest)
+            .map((s) => `[${s!.name}] ${s!.digest!.headline} ${s!.digest!.lines.slice(0, 6).join(' / ')}`);
+          if (lines.length) {
+            await upsert(env, now, { id: `morningbrief:${day}`, source: 'morningbrief', title: `아침 브리핑 ${day}`, url: null, body: lines.join('\n'), tags: Object.values(b.services).map((s) => s?.name ?? '').join(' '), docDate: day, hash: hashOf(lines.join()) });
+            updated++;
+          }
+        }
+      } catch (e) {
+        fail('morningbrief', e);
+      }
+      try {
+        fetches++;
+        const h = await loadHq(env, deps);
+        if (h.available) {
+          const day = kstDay(now);
+          const body = [
+            `프로젝트: ${h.projects.map((p) => `${p.name}(${p.status})`).join(', ') || '없음'}`,
+            `열린 장애: ${h.openIncidents.map((i) => `${i.title}(${i.severity})`).join(', ') || '없음'}`,
+            `최근 게시: ${h.recentPublications.map((p) => `${p.channel} ${p.title}(${p.status})`).join(', ') || '없음'}`,
+          ].join('\n');
+          await upsert(env, now, { id: `hq:${day}`, source: 'hq', title: `HQ 기록 ${day}`, url: null, body, tags: 'HQ 자동화 장애 게시', docDate: day, hash: hashOf(body) });
+          updated++;
+        }
+      } catch (e) {
+        fail('hq', e);
+      }
+    }
+
+    // 포트폴리오: 페이지 하나를 몇 조각으로
+    const keepPortfolio = new Set<string>();
+    for (const url of sources.portfolio) {
+      try {
+        fetches++;
+        const page = await safeFetch(deps, url);
+        const ex = extract(page.body, page.contentType);
+        const text = cleanBody(htmlToText(page.body.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')), 60_000);
+        const parts = Math.max(1, Math.ceil(text.length / 3000));
+        for (let i = 0; i < parts && i < 12; i++) {
+          const id = `portfolio:${hashOf(url)}:${i}`;
+          keepPortfolio.add(id);
+          const body = text.slice(i * 3000, (i + 1) * 3000);
+          await upsert(env, now, { id, source: 'portfolio', title: `${ex.title ?? '포트폴리오'} (${i + 1}/${parts})`, url, body, tags: '포트폴리오 소개 프로젝트', docDate: kstDay(now), hash: hashOf(body) });
+          updated++;
+        }
+      } catch (e) {
+        fail(`portfolio ${url}`, e);
+      }
+    }
+    if (!errors[`portfolio ${sources.portfolio[0]}`]) await dropMissing(env, 'portfolio', keepPortfolio);
+
+    // 블로그: RSS 로 글 목록, 본문은 아래 "남은 일"에서
+    const keepBlog = new Set<string>();
+    for (const url of sources.blog) {
+      try {
+        let feed = st.feeds[url];
+        if (!feed) {
+          const d = await discoverFeed(deps, url);
+          fetches += d.fetches;
+          feed = d.feed;
+          st.feeds[url] = feed;
+        }
+        fetches++;
+        const items = parseFeed((await safeFetch(deps, feed)).body);
+        for (const it of items) {
+          const id = `blog:${hashOf(it.link)}`;
+          keepBlog.add(id);
+          const old = await first<{ hash: string }>(env.DB, `SELECT hash FROM knowledge_docs WHERE id = ?`, id);
+          const stamp = hashOf(`${it.title}|${it.date}|${it.description}`);
+          if (old && old.hash.endsWith(stamp)) continue; // 바뀐 것 없음(본문은 이미 있거나 기다리는 중)
+          await upsert(env, now, { id, source: 'blog', title: it.title, url: it.link, body: [it.description, it.categories.join(' ')].join(' ').trim(), tags: it.categories.join(' '), docDate: it.date, hash: `rss:${stamp}` });
+          updated++;
+        }
+      } catch (e) {
+        fail(`blog ${url}`, e);
+      }
+    }
+    if (sources.blog.length && !Object.keys(errors).some((k) => k.startsWith('blog'))) await dropMissing(env, 'blog', keepBlog);
+    if (!sources.blog.length) await dropMissing(env, 'blog', new Set());
+
+    // GitHub: 공개 저장소 목록(설명·언어·주제), README 는 아래 "남은 일"에서
+    const keepRepos = new Set<string>();
+    for (const user of sources.github) {
+      try {
+        fetches++;
+        const res = await github(env, deps, `/users/${user}/repos?per_page=100&sort=pushed`);
+        const repos = (await res.json()) as GhRepo[];
+        for (const r of repos) {
+          if (r.private) continue;
+          const id = `github:${r.full_name.toLowerCase()}`;
+          keepRepos.add(id);
+          const meta = [r.description ?? '', r.language ? `언어 ${r.language}` : '', r.topics?.length ? `주제 ${r.topics.join(', ')}` : '', r.homepage ? `홈페이지 ${r.homepage}` : '', r.fork ? '포크한 저장소' : '', `별 ${r.stargazers_count}`, `마지막 푸시 ${r.pushed_at.slice(0, 10)}`].filter(Boolean).join(' · ');
+          const stamp = hashOf(`${r.pushed_at}|${meta}`);
+          const old = await first<{ hash: string; body: string }>(env.DB, `SELECT hash, body FROM knowledge_docs WHERE id = ?`, id);
+          if (old && old.hash.endsWith(stamp)) continue;
+          const readme = old?.hash.startsWith('full:') ? old.body.split('\n\nREADME: ')[1] : undefined;
+          await upsert(env, now, {
+            id,
+            source: 'github',
+            title: r.name,
+            url: r.html_url,
+            body: readme ? `${meta}\n\nREADME: ${readme}` : meta,
+            tags: [r.language ?? '', ...(r.topics ?? [])].join(' '),
+            docDate: r.pushed_at,
+            hash: `meta:${stamp}`, // README 를 (다시) 읽어야 함
+          });
+          updated++;
+        }
+      } catch (e) {
+        fail(`github ${user}`, e);
+      }
+    }
+    if (sources.github.length && !Object.keys(errors).some((k) => k.startsWith('github'))) await dropMissing(env, 'github', keepRepos);
+    if (!sources.github.length) await dropMissing(env, 'github', new Set());
+    if (!sources.portfolio.length) await dropMissing(env, 'portfolio', new Set());
+
+    // Google 드라이브(같은 구글 연결에 drive.readonly 를 허락했을 때만): 최근 수정 순 300개까지 목록, 본문은 아래 "남은 일"에서
+    if (await driveGranted(env)) {
+      const keepDrive = new Set<string>();
+      let token = '';
+      let ok = true;
+      for (let page = 0; page < DRIVE_PAGES; page++) {
+        try {
+          fetches++;
+          const q = new URLSearchParams({
+            q: `trashed = false and (${DRIVE_TYPES.map((t) => `mimeType = '${t}'`).join(' or ')})`,
+            orderBy: 'modifiedTime desc',
+            pageSize: '100',
+            fields: 'nextPageToken, files(id, name, mimeType, modifiedTime, webViewLink, size, owners(me))',
+            ...(token ? { pageToken: token } : {}),
+          });
+          const j = (await (await driveFetch(env, deps, `/files?${q}`)).json()) as { nextPageToken?: string; files?: DriveFile[] };
+          for (const f of j.files ?? []) {
+            const id = `gdrive:${f.id}`;
+            keepDrive.add(id);
+            const stamp = hashOf(`${f.modifiedTime}|${f.name}`);
+            const old = await first<{ hash: string }>(env.DB, `SELECT hash FROM knowledge_docs WHERE id = ?`, id);
+            if (old && old.hash.endsWith(stamp)) continue;
+            const kind = DRIVE_KIND[f.mimeType] ?? '파일';
+            const readable = Boolean(DRIVE_EXPORT[f.mimeType]) || (DRIVE_RAW.has(f.mimeType) && Number(f.size ?? 0) < 500_000);
+            await upsert(env, now, { id, source: 'gdrive', title: f.name, url: f.webViewLink ?? null, body: `${kind} · 마지막 수정 ${f.modifiedTime.slice(0, 10)}`, tags: `드라이브 ${kind}`, docDate: f.modifiedTime, hash: `${readable ? 'meta' : 'full'}:${stamp}` });
+            updated++;
+          }
+          token = j.nextPageToken ?? '';
+          if (!token) break;
+        } catch (e) {
+          ok = false;
+          fail('gdrive', e);
+          break;
+        }
+      }
+      if (ok && !token) await dropMissing(env, 'gdrive', keepDrive);
+    } else await dropMissing(env, 'gdrive', new Set());
+
+    await run(env.DB, `DELETE FROM knowledge_docs WHERE source IN ('morningbrief','hq') AND doc_date < ?`, kstDay(new Date(now.getTime() - SNAPSHOT_KEEP_DAYS * 86_400_000)));
+    st.refreshAt = new Date(now.getTime() + REFRESH_MS).toISOString();
+  }
+
+  // 남은 일: 블로그 글 본문, README (최근 것부터, 예산만큼)
+  const todo = await all<{ id: string; source: KnowledgeSource; url: string | null; title: string; body: string; hash: string }>(
+    env.DB,
+    `SELECT id, source, url, title, body, hash FROM knowledge_docs WHERE ${PENDING_SQL} ORDER BY doc_date DESC`,
+  );
+  for (const d of todo) {
+    if (fetches >= FETCH_BUDGET) break;
+    fetches++;
+    const stamp = d.hash.slice(d.hash.indexOf(':') + 1);
+    try {
+      if (d.source === 'blog' && d.url) {
+        const page = await safeFetch(deps, d.url);
+        const ex = extract(page.body, page.contentType);
+        const body = cleanBody(`${d.body} ${ex.text}`);
+        await upsert(env, now, { ...(await docFields(env, d.id)), body, hash: `full:${stamp}` });
+      } else if (d.source === 'gdrive') {
+        const fileId = d.id.slice('gdrive:'.length);
+        const meta = (await first<{ tags: string }>(env.DB, `SELECT tags FROM knowledge_docs WHERE id = ?`, d.id))?.tags ?? '';
+        const exportType = Object.entries(DRIVE_KIND).find(([, v]) => meta.includes(v))?.[0];
+        const as = exportType ? DRIVE_EXPORT[exportType] : undefined;
+        const res = await driveFetch(env, deps, as ? `/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(as)}` : `/files/${encodeURIComponent(fileId)}?alt=media`);
+        const text = res.status === 404 ? '' : cleanBody((await res.text()).slice(0, 200_000), 3600);
+        const head = d.body.split('\n\n')[0] ?? d.body;
+        await upsert(env, now, { ...(await docFields(env, d.id)), body: text ? `${head}\n\n${text}` : head, hash: `full:${stamp}` });
+      } else if (d.source === 'github') {
+        const full = d.id.slice('github:'.length);
+        const res = await github(env, deps, `/repos/${full}/readme`, 'application/vnd.github.raw');
+        const meta = d.body.split('\n\nREADME: ')[0] ?? d.body;
+        const readme = res.status === 404 ? '' : cleanBody(markdownToText((await res.text()).slice(0, 200_000)), 3200);
+        await upsert(env, now, { ...(await docFields(env, d.id)), body: readme ? `${meta}\n\nREADME: ${readme}` : meta, hash: `full:${stamp}` });
+      }
+      updated++;
+    } catch (e) {
+      fail(d.id, e);
+      // 계속 실패하는 글이 줄을 막지 않게 목록 정보만으로 끝낸 것으로 둔다
+      await run(env.DB, `UPDATE knowledge_docs SET hash = ? WHERE id = ?`, `full:${stamp}`, d.id);
+    }
+  }
+  const pending = (await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM knowledge_docs WHERE ${PENDING_SQL}`))?.n ?? 0;
+  st.lastSyncAt = now.toISOString();
+  st.errors = errors;
+  await putSetting(env.DB, STATE_KEY, { ...st, pendingAt: pending > 0 ? new Date(now.getTime() + PENDING_RETRY_MS).toISOString() : null }, now);
+  return { fetches, updated, pending, errors };
+}
+
+async function docFields(env: Env, id: string): Promise<DocInput> {
+  const r = (await first<{ id: string; source: KnowledgeSource; title: string; url: string | null; body: string; tags: string; doc_date: string | null; hash: string }>(env.DB, `SELECT * FROM knowledge_docs WHERE id = ?`, id))!;
+  return { id: r.id, source: r.source, title: r.title, url: r.url, body: r.body, tags: r.tags, docDate: r.doc_date, hash: r.hash };
+}
+
+async function dropMissing(env: Env, source: KnowledgeSource, keep: Set<string>): Promise<void> {
+  const ids = await all<{ id: string }>(env.DB, `SELECT id FROM knowledge_docs WHERE source = ?`, source);
+  for (const { id } of ids) if (!keep.has(id)) await run(env.DB, `DELETE FROM knowledge_docs WHERE id = ?`, id);
+}
+
+interface GhRepo {
+  name: string;
+  full_name: string;
+  html_url: string;
+  description: string | null;
+  language: string | null;
+  topics?: string[];
+  homepage: string | null;
+  fork: boolean;
+  private: boolean;
+  stargazers_count: number;
+  pushed_at: string;
+}
+async function github(env: Env, deps: AppDeps, path: string, accept = 'application/vnd.github+json'): Promise<Response> {
+  const headers: Record<string, string> = { accept, 'user-agent': 'rang-knowledge', 'x-github-api-version': '2022-11-28' };
+  // 공개 저장소 읽기는 토큰 없이도 되지만, Cloudflare 공용 IP 의 한도(시간당 60번)를 피하려고 읽기 전용 토큰이 있으면 쓴다
+  if (env.RANG_READ_TOKEN) headers.authorization = `Bearer ${env.RANG_READ_TOKEN}`;
+  const res = await deps.fetch(`https://api.github.com${path}`, { headers });
+  if (!res.ok && res.status !== 404) throw new Error(`GitHub HTTP ${res.status}`);
+  return res;
+}
+
+/** Agenda: 다음에 돌 시각(ms) */
+export async function nextKnowledgeAt(env: Env): Promise<number> {
+  // 출처가 없어도 아침 브리핑·HQ 기록은 쌓으므로 처음 한 번은 바로 돈다
+  const st = await getSetting<SyncState & { pendingAt?: string | null }>(env.DB, STATE_KEY, EMPTY_STATE);
+  const t = [st.pendingAt, st.refreshAt].filter(Boolean).map((x) => Date.parse(x!));
+  return t.length ? Math.min(...t) : 0;
+}
+
+// ---------------- 상태 ----------------
+export type KnowledgeStatus = KnowledgeStatusDto;
+export async function knowledgeStatus(env: Env): Promise<KnowledgeStatus> {
+  const rows = await all<{ source: KnowledgeSource; n: number }>(env.DB, `SELECT source, COUNT(*) AS n FROM knowledge_docs GROUP BY source`);
+  const st = await getSetting<SyncState>(env.DB, STATE_KEY, EMPTY_STATE);
+  const pending = (await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM knowledge_docs WHERE ${PENDING_SQL}`))?.n ?? 0;
+  return { drive: await driveGranted(env), sources: await getSources(env), counts: Object.fromEntries(rows.map((r) => [r.source, r.n])), lastSyncAt: st.lastSyncAt, pending, errors: st.errors ?? {} };
+}
+
+// ---------------- 검색 ----------------
+const PARTICLES = ['에서는', '으로는', '이라는', '이라고', '에서', '으로', '이랑', '하고', '까지', '부터', '에게', '한테', '이야', '이에요', '예요', '은', '는', '이', '가', '을', '를', '에', '도', '만', '로', '와', '과', '랑', '야', '요'];
+const STOP = new Set(
+  '내 나의 나 제 저 저의 내가 제가 뭐 뭐야 뭐가 뭔지 뭘 무슨 어떤 어떻게 있어 있나 있는 알려줘 알려 알아 줘 해줘 해 대해 대해서 관련 관련된 글 거 것 좀 어때 했어 썼어 쓴 만든 만들었어 올린 최근 최신 요즘 요새 지금 전부 다 모두 목록 리스트 정리 설명 소개 해봐 말해 말해줘 기준 중 중에 그 이 저것 이거 그거 랭 혹시'.split(' '),
+);
+const SOURCE_WORDS: { re: RegExp; source: KnowledgeSource }[] = [
+  { re: /블로그|포스팅|포스트/, source: 'blog' },
+  { re: /포트폴리오/, source: 'portfolio' },
+  { re: /깃허브|github|저장소|레포|repo/i, source: 'github' },
+  { re: /브리핑|고정비|칩플리|청약|자비스/, source: 'morningbrief' },
+  { re: /\bHQ\b|장애|게시\s*기록/i, source: 'hq' },
+  { re: /드라이브|drive|구글\s*(문서|시트|독스)|스프레드시트/i, source: 'gdrive' },
+];
+
+export function terms(text: string): string[] {
+  const out: string[] = [];
+  for (let w of text.toLowerCase().split(/[^\p{L}\p{N}+#.]+/u)) {
+    w = w.replace(/^\.+|\.+$/g, '');
+    if (!w) continue;
+    for (const p of PARTICLES) {
+      if (w.length > p.length && w.endsWith(p)) {
+        w = w.slice(0, -p.length);
+        break;
+      }
+    }
+    if ((w.length < 2 && !/[가-힣]/.test(w)) || STOP.has(w)) continue;
+    if (SOURCE_WORDS.some((s) => s.re.test(w)) && w.length <= 5) continue; // 출처 이름은 점수 대신 출처 고르기에
+    if (!out.includes(w)) out.push(w);
+  }
+  return out.slice(0, 12);
+}
+
+export interface KnowledgeHit {
+  id: string;
+  source: KnowledgeSource;
+  title: string;
+  url: string | null;
+  docDate: string | null;
+  body: string;
+  score: number;
+  snippet: string;
+}
+interface Row {
+  id: string;
+  source: KnowledgeSource;
+  title: string;
+  url: string | null;
+  body: string;
+  tags: string;
+  doc_date: string | null;
+}
+
+export function wantedSources(text: string): KnowledgeSource[] {
+  return SOURCE_WORDS.filter((s) => s.re.test(text)).map((s) => s.source);
+}
+
+/** 질문 단어가 가장 많이 모인 구간(문서 앞부분이 아니라). AI 에 넘길 자료 */
+export function passageOf(body: string, ts: string[], max = 1400): string {
+  if (body.length <= max || !ts.length) return body.slice(0, max);
+  const lower = body.toLowerCase();
+  let best = 0;
+  let bestScore = -1;
+  for (let start = 0; start < body.length; start += 200) {
+    const win = lower.slice(start, start + max);
+    const score = ts.reduce((n, t) => n + Math.min(win.split(t).length - 1, 5), 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = start;
+    }
+  }
+  return (best > 0 ? '…' : '') + body.slice(best, best + max);
+}
+
+function snippetOf(body: string, ts: string[], max = 260): string {
+  const p = passageOf(body, ts, max);
+  return p.trim() + (p.length >= max && !body.endsWith(p.slice(-20)) ? '…' : '');
+}
+
+export function scoreDocs(rows: Row[], text: string): KnowledgeHit[] {
+  const ts = terms(text);
+  const want = wantedSources(text);
+  const recent = /(최근|최신|요즘|요새|마지막|새로)/.test(text);
+  const phrases = ts.slice(0, -1).map((t, i) => `${t} ${ts[i + 1] ?? ""}`);
+  const hits: KnowledgeHit[] = [];
+  for (const r of rows) {
+    const title = r.title.toLowerCase();
+    const tags = r.tags.toLowerCase();
+    const body = r.body.toLowerCase();
+    let score = 0;
+    for (const t of ts) {
+      if (title.includes(t)) score += t.length >= 3 ? 6 : 3;
+      if (tags.includes(t)) score += 3;
+      const n = body.split(t).length - 1;
+      if (n) score += 1 + Math.min(n, 4) * 0.5;
+    }
+    for (const p of phrases) if (body.includes(p) || title.includes(p)) score += 4;
+    if (want.length) score = want.includes(r.source) ? score * 1.5 + (ts.length ? 0 : 1) : score * 0.4;
+    if (score <= 0) continue;
+    hits.push({ id: r.id, source: r.source, title: r.title, url: r.url, docDate: r.doc_date, body: r.body, score, snippet: snippetOf(r.body, ts) });
+  }
+  hits.sort((a, b) => (recent && Math.abs(b.score - a.score) < 3 ? (b.docDate ?? '').localeCompare(a.docDate ?? '') : b.score - a.score));
+  return hits;
+}
+
+export async function searchKnowledge(env: Env, text: string, limit = 5): Promise<KnowledgeHit[]> {
+  const rows = await all<Row>(env.DB, `SELECT id, source, title, url, body, tags, doc_date FROM knowledge_docs`);
+  return scoreDocs(rows, text).slice(0, limit);
+}
+
+/**
+ * 이 말이 "사용자에 대한 것"인지(라우팅용): 저장소 이름·글 제목에 3자 넘는 단어가 들어 있거나,
+ * 이어진 두 단어가 문서에 그대로 있거나, 4자 넘는 단어가 포트폴리오에 있으면 그렇다고 본다.
+ */
+export async function aboutMeMatch(env: Env, text: string): Promise<boolean> {
+  const ts = terms(text);
+  if (!ts.length) return false;
+  const rows = await all<{ source: KnowledgeSource; title: string; body: string }>(env.DB, `SELECT source, title, body FROM knowledge_docs WHERE source IN ('github','blog','portfolio')`);
+  const phrases = ts.slice(0, -1).map((t, i) => `${t} ${ts[i + 1] ?? ""}`);
+  for (const r of rows) {
+    const title = r.title.toLowerCase();
+    const body = r.body.toLowerCase();
+    if (ts.some((t) => t.length >= 3 && (r.source === 'github' ? title === t || title.replace(/[-_]/g, '') === t.replace(/[-_]/g, '') : title.includes(t) && t.length >= 4))) return true;
+    if (phrases.some((p) => body.includes(p))) return true;
+    if (r.source === 'portfolio' && ts.some((t) => t.length >= 4 && /[가-힣]/.test(t) && body.includes(t))) return true;
+  }
+  return false;
+}

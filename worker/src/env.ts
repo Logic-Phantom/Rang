@@ -28,6 +28,8 @@ export interface Env {
   /** Workers AI 기본·대체 모델(벤치마크 후 확정, docs/DECISIONS.md D-04) */
   AI_MODEL?: string;
   AI_FALLBACK_MODEL?: string;
+  /** 요약·글쓰기용(생각 단계 없는 모델) */
+  AI_WRITER_MODEL?: string;
   /** JARVIS와 같은 별칭과 대체 순서 */
   GEMINI_MODEL?: string;
   GEMINI_FALLBACK_MODEL?: string;

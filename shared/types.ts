@@ -370,3 +370,16 @@ export interface ClaudeRunnerStatusDto {
   online: boolean;
   seenAt: string | null;
 }
+
+// ---------------- 내 정보(D-29) ----------------
+export type KnowledgeSourceKey = 'portfolio' | 'blog' | 'github' | 'morningbrief' | 'hq' | 'gdrive';
+export interface KnowledgeStatusDto {
+  sources: { portfolio: string[]; blog: string[]; github: string[] };
+  counts: Partial<Record<KnowledgeSourceKey, number>>;
+  lastSyncAt: string | null;
+  /** 아직 본문(README·글)을 읽지 않은 문서 수 */
+  pending: number;
+  errors: Record<string, string>;
+  /** 구글 연결에 드라이브 읽기 권한이 있는가 */
+  drive: boolean;
+}

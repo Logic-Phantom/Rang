@@ -231,6 +231,23 @@ p {
 .field select option {
   background: var(--plate);
 }
+.field textarea {
+  display: block;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule-2);
+  border-radius: 0;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.field textarea:focus {
+  border-bottom-color: var(--ink);
+}
 .field input:focus,
 .field select:focus,
 .line-input:focus {
