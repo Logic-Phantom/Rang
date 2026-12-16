@@ -17,7 +17,7 @@
 - **실행 추적**(2.0): 재실행을 승인하면 "요청 접수"에서 멈추지 않고 GitHub run 을 찾아 성공·실패·실패 단계까지 확인한다. 실패하면 중요 변화로 알리고 다시 시도 승인 카드를 제안한다.
 - **오늘의 실행 계획**(2.0): "오늘 할 일 정리해 줘" → 가장 중요한 일 3개·일정·놓치기 쉬운 일·확인이 필요한 항목. 규칙만으로 만든다(AI 0회). 콘솔을 열면 먼저 보여 준다.
 - **변화 감지**(2.0): 자동화 실패 전환·새 장애·고정비 급증·시장 급변·청약 마감/변경·연결 만료를 감지. 중요한 것은 바로, 나머지는 3시간마다 묶어서, 조용한 시간에는 미뤄서 나에게만 알린다.
-- **Google 캘린더**(2.0): 일정 보기·빈 시간·만들기·바꾸기·지우기(쓰기는 모두 A3 승인, 카드에 보인 시각 그대로 실행). 코드는 완성, **OAuth 설정은 사용자 몫**([SETUP 3-1](docs/SETUP.md)).
+- **Google 캘린더**(2.0): 일정 보기·빈 시간·만들기·바꾸기·지우기(쓰기는 모두 A3 승인, 카드에 보인 시각 그대로 실행). **운영 연결됨**(2026-12-16, 기본 캘린더 읽기 확인). 설정 방법은 [SETUP 3-1](docs/SETUP.md).
 - **반복 루틴**(2.0): "평일 퇴근 시간에 운동 가라고 알려줘", "매주 월요일 9시에 지난주 자동화 결과 정리해 줘". 나에게만 알린다.
 - **조사 2.0**: 준 URL 최대 5개를 안전하게 읽어(내부망 차단·리다이렉트 재검사·크기·시간 제한, 페이지 속 지시문 무시) 9개 섹션 보고서로 비교. 웹 전체 검색은 하지 않는다(유료라서).
 - **승인 정책 A0~A4**: 읽기는 바로, 재실행·외부 쓰기는 카드로 승인, 결제·비밀번호·인증번호·남에게 메시지는 항상 거절.
@@ -60,7 +60,9 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run build` | 통과(3D 청크 크기 경고는 기존과 같음) |
 | `npm run check:layout` | 로그인·콘솔 × 360·768·1280 통과 |
 | 데모 서버 직접 확인 | 오늘 할 일 정리, 루틴 만들기→승인→설정 목록, 작업함 RUNS·CHANGES, 기억 화면, 콘솔 오류 없음 |
-| **운영 미확인** | 배포 안 함. 실제 GitHub run 추적, Google OAuth·일정 API, 실제 웹 읽기는 가짜 응답 테스트로만 확인 |
+| 운영 배포 | [PR #2](https://github.com/Logic-Phantom/Rang/pull/2) 병합 → 배포 `f4928c95`, 원격 D1 `0002_rang2.sql` 적용(새 표 5개 확인), `/api/health` `ready:true` |
+| 운영 Google 캘린더 | OAuth 연결(PKCE·`calendar.events`) → 설정 "연결됨", 대화 "내일 일정"·"이번 주 일정"이 실제 기본 캘린더를 읽어 답함 |
+| **운영 미확인** | 실제 GitHub run 추적(다음 재실행 승인 때), 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 감지 알림 실제 발송 |
 
 ## 검증 결과 (2026-12-15, 로컬, 디자인 개편 후)
 | 항목 | 결과 |
@@ -76,7 +78,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 
 ## 배포 상태
 - 주소: https://rang.dlacoaud96.workers.dev (D1 `rang` 생성·마이그레이션 완료)
-- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값), `RANG_READ_TOKEN`, `RANG_DISPATCH_TOKEN`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` → `/api/health`가 `ready:true`
+- 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값), `RANG_READ_TOKEN`, `RANG_DISPATCH_TOKEN`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` → `/api/health`가 `ready:true`
 - HQ Service Binding 연결됨(`env.HQ` → automatehq)
 - Workers AI 기본·대체·후보 모델 3개 모두 이 계정에서 호출되고 한국어 질문에 맞는 도구를 고르는 것 확인([D-04](docs/DECISIONS.md))
 
@@ -96,6 +98,9 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 11 | 카카오 콜백 401 수정(SameSite=Strict 쿠키가 교차 사이트 복귀에 안 실림 → 콜백은 1회용 state로 검증) → 배포 `2190e533` | 테스트 114개 통과(콜백 통합 테스트 2개 추가). 카카오 연결 `connected:true`, 리프레시 토큰 만료 2027-02-13 |
 | 12 | 카카오 실제 발송 시험(1분 뒤 리마인더) → 배포 `51bd455d` | 첫 연결은 동의 화면에서 선택 항목 `talk_message`가 빠져 `-402 insufficient scopes`. 다시 연결해 동의 후 **카톡 수신 확인**(작업 상태 done). 마지막 발송 오류를 `/api/kakao/status`의 `lastError`로 남기게 함. 알림 문구 "테스트라고"→"테스트기" 오류 수정(명사 인용은 "라고"만 뗌) |
 | 13 | 설정 → 알림에 카카오 연결 상태 추가 → 배포 `6726dd13` | 연결 여부·유지 날짜·마지막 실패 코드·다시 연결 버튼. 데모에서 PC·휴대폰 화면, 연결됨+`-402` 오류 상태까지 확인 |
+| 14 | Rang 2.0 [PR #2](https://github.com/Logic-Phantom/Rang/pull/2) 병합 → 원격 D1 `0002_rang2.sql` → 배포 `f4928c95` (2026-12-16) | 새 표 5개 생성, 기존 데이터 변경 없음. `/api/health` `ready:true`, 새 API 는 로그인 보호(401) |
+| 15 | Google 캘린더 설정(2026-12-16): Cloud 프로젝트 `rang`(결제 계정 없음), Calendar API 사용, 동의 화면 외부·테스트(테스트 사용자 본인), 웹 클라이언트 `rang-web` → 비밀 2개 등록 → 설정에서 연결 | "Google 캘린더 · 연결됨", 대화에서 내일·이번 주 일정 실제 조회(기본 캘린더) |
+| 16 | 개인정보처리방침 페이지 `/privacy` 추가 → 배포 `d6adcb59` → Google 동의 화면 브랜딩(홈페이지·방침 링크) → **프로덕션 게시** → 다시 연결 | 테스트 상태의 7일 토큰 만료가 없어짐 |
 
 **배운 것**: PowerShell에서 `$값 | wrangler secret put`으로 넣으면 값 앞에 BOM(U+FEFF)이 붙어 GitHub 인증이 401로 실패한다. Git Bash에서 `printf '%s'`로 넣거나, `wrangler secret put` 실행 뒤 직접 붙여 넣는다. 확인 중 Worker 로그에 값이 찍혀 토큰을 재발급했다(이전 값 무효).
 
@@ -111,8 +116,9 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] AutoMateHQ PR 병합 + HQ 배포: https://github.com/Logic-Phantom/AutoMateHQ/pull/3 (읽기 스냅샷, 명세 [integrations/automatehq](integrations/automatehq/README.md))
 - [x] 카카오 개발자 콘솔에 **새 앱** 만들기(기존 앱 변경 금지) → 앱 `랭`, 랭 설정에서 연결 완료
 - [ ] 휴대폰에서 랭을 홈 화면에 추가하고 설정 → 알림 → 켜기(웹 푸시 구독은 기기에서만 할 수 있다)
-- [ ] **Rang 2.0 배포 결정**: 커밋 후 `npm run deploy`(원격 D1 에 `0002_rang2.sql` — 열 추가·새 표만)
-- [ ] **Google 캘린더**: Cloud 콘솔 새 프로젝트 → Calendar API → 동의 화면(테스트, 본인만) → OAuth 클라이언트(Redirect URI `{PUBLIC_BASE_URL}/api/calendar/callback`) → `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 등록 → 설정에서 연결([SETUP 3-1](docs/SETUP.md))
+- [x] **Rang 2.0 배포**: PR #2 병합 → `npm run deploy`(원격 D1 에 `0002_rang2.sql` — 열 추가·새 표만)
+- [x] **Google 캘린더**: Cloud 프로젝트 `rang` → Calendar API → 동의 화면(외부·테스트, 테스트 사용자 본인만) → OAuth 클라이언트 `rang-web` → `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 등록 → 설정에서 연결([SETUP 3-1](docs/SETUP.md))
+- [x] Google 동의 화면을 **프로덕션**으로 게시(개인정보처리방침 `/privacy` 추가) → 연결이 7일마다 끊기지 않는다
 
 ## 무료 한도 (추정)
 | 자원 | 무료 한도 | 랭 설정 |
@@ -133,8 +139,9 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 
 ## 남은 위험 · 확인 안 한 것
 - Workers AI 모델은 호출 확인됨. 도구 28개(말에 맞는 묶음만 전달)를 붙인 상태의 한국어 정확도는 아직 벤치마크 전
-- Rang 2.0 은 **운영에 배포하지 않았고**, GitHub run 추적·Google 캘린더·웹 읽기를 실제 서비스와 주고받아 보지 않았다
-- Google 테스트 상태 앱의 리프레시 토큰은 7일 만료 → 랭이 "다시 연결 필요"로 알린다
+- Rang 2.0 운영에서 GitHub run 추적·일정 쓰기·웹 읽기는 아직 실제로 해 보지 않았다(캘린더 읽기만 확인)
+- 동의 화면의 데이터 액세스 범위 저장이 콘솔에서 실패해 비워 뒀다. 랭이 연결할 때 `calendar.events`를 직접 요청하므로 동작에는 문제없고, 연결 때 "확인되지 않은 앱" 경고가 뜬다([고급] → 이동)
+- Google 앱은 프로덕션이지만 Google 확인(심사)은 받지 않았다. 연결 때 "확인되지 않은 앱" 경고가 뜨고([고급] → 이동), 사용자 한도 100명(랭은 1명). 권한이 취소되거나 6개월 넘게 안 쓰면 랭이 "다시 연결 필요"로 알린다
 - 조사의 DNS 리바인딩은 막지 못한다(Workers 는 원래 사설망에 닿지 않아 위험 낮음)
 - 휴대폰 실기기 fps, iOS 웹 푸시 실제 수신, 워크플로 재실행 실제 실행, 카카오 인앱 브라우저 동작, 휴대폰 키보드가 올라왔을 때 로그인 화면
 - 기억 검색은 임베딩 없이 2-글자 조각 점수(수백 개 규모 기준, DECISIONS D-19)

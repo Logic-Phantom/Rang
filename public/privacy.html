@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>랭 개인정보처리방침</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  @font-face { font-family: Pretendard; font-weight: 400; src: url(/fonts/Pretendard-Light.subset.woff2) format('woff2'); }
+  @font-face { font-family: Pretendard; font-weight: 500; src: url(/fonts/Pretendard-Medium.subset.woff2) format('woff2'); }
+  @font-face { font-family: Pretendard; font-weight: 700; src: url(/fonts/Pretendard-Bold.subset.woff2) format('woff2'); }
+  html { background: #000; color: #fff; }
+  body { margin: 0 auto; max-width: 720px; padding: 44px 20px 72px; font: 400 15px/1.7 Pretendard, system-ui, sans-serif; }
+  h1 { font-size: 28px; font-weight: 500; margin: 0 0 13px; }
+  h2 { font-size: 20px; font-weight: 500; margin: 44px 0 13px; border-top: 1px solid #fff; padding-top: 20px; }
+  p, li { color: #fff; }
+  .meta { font-size: 13px; }
+  a { color: #fff; }
+</style>
+</head>
+<body>
+<h1>랭 개인정보처리방침</h1>
+<p class="meta">시행일 2026년 12월 16일</p>
+
+<p>랭(Rang)은 운영자 한 명이 자기 자신만을 위해 쓰는 개인 비서입니다. 다른 사람의 가입을 받지 않으며, 운영자 외의 사람이 로그인할 수 없습니다.</p>
+
+<h2>Google 캘린더 데이터</h2>
+<ul>
+  <li>요청하는 권한은 <code>calendar.events</code>(일정 보기·만들기·바꾸기·지우기) 하나입니다.</li>
+  <li>일정은 운영자가 대화로 물을 때와 오늘의 계획을 만들 때만 읽고, 서버 메모리에 최대 2분 동안만 둡니다. 일정 내용을 데이터베이스에 저장하지 않습니다.</li>
+  <li>일정 만들기·바꾸기·지우기는 운영자가 화면의 승인 버튼을 누른 경우에만 합니다.</li>
+  <li>Google에서 받은 액세스·리프레시 토큰은 AES-GCM으로 암호화해 저장하고, 브라우저로 보내지 않습니다.</li>
+  <li>Google 사용자 데이터를 다른 사람이나 서비스에 판매·공유·전송하지 않으며, 광고나 AI 모델 학습에 쓰지 않습니다. 랭의 Google API 사용은 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 서비스 사용자 데이터 정책</a>(제한적 사용 요구사항 포함)을 따릅니다.</li>
+</ul>
+
+<h2>그 밖의 데이터</h2>
+<ul>
+  <li>대화 원문은 7일 뒤 삭제하고 날짜별 개수만 남깁니다.</li>
+  <li>자동화 실행 기록은 90일, 변화 알림은 30일, 루틴 실행 기록은 60일 뒤 삭제합니다.</li>
+  <li>기억은 운영자가 승인한 것만 저장하고, 화면에서 언제든 지울 수 있습니다.</li>
+</ul>
+
+<h2>연결 해제와 삭제</h2>
+<p>랭 설정 → 캘린더 → 연결 끊기를 누르면 Google에 토큰 폐기를 요청하고 저장된 토큰을 지웁니다. Google 계정의 <a href="https://myaccount.google.com/permissions">타사 앱 액세스</a>에서도 언제든 권한을 없앨 수 있습니다.</p>
+
+<h2>문의</h2>
+<p>이 방침은 <a href="https://github.com/Logic-Phantom/Rang">랭 저장소</a>에서 관리합니다. 문의는 저장소 이슈로 남겨 주세요.</p>
+</body>
+</html>

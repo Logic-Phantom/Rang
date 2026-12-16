@@ -187,7 +187,7 @@ Rang 2.0: `calendar_list` · `calendar_free`(A0) · `calendar_create` · `calend
 | 카카오 | 랭 전용 카카오 앱(ID 1695728) 나에게 보내기, 토큰은 AES-GCM으로 settings에 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` |
 | 웹 푸시 | VAPID ES256, 공개키는 vars | `VAPID_PRIVATE_KEY` |
 | 실행 추적 | GitHub Actions runs·jobs 읽기 | `RANG_DISPATCH_TOKEN`(같은 토큰, Actions 읽기 포함) |
-| Google 캘린더 | OAuth PKCE, 범위 `calendar.events`, **설정 전(코드만)** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| Google 캘린더 | OAuth PKCE, 범위 `calendar.events`. Cloud 프로젝트 `rang`, 클라이언트 `rang-web`, 동의 화면 **프로덕션**(Google 확인 없음, 사용자 한도 100명), 방침 `/privacy`. **운영 연결됨** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | 조사 | 사용자가 준 URL 만 안전 읽기 | 없음(vars `RESEARCH_DAILY_FETCH_LIMIT`) |
 | 암호화 | 보유 종목·카카오 토큰·Google 토큰 | `RANG_ENCRYPTION_KEY`(+ 교체용 `_PREVIOUS`) |
 | 로그인 | PBKDF2 해시 | `ADMIN_PASSWORD_HASH` |
@@ -230,7 +230,8 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 | 무료 한도 근접 | 화면에 `ECO` 태그. `NEURON_DAILY_LIMIT`, `GEMINI_DAILY_LIMIT`(vars) |
 | 디자인 수정 후 | `npm test`(디자인 규칙) + `npm run check:layout` |
 | 실행이 `unknown` | 랭이 run 을 하나로 특정하지 못했다(같은 시각에 여러 개 등). 작업함 RUNS 의 GitHub 링크로 직접 확인. 다시 시도는 승인 카드로 |
-| 캘린더 "다시 연결 필요" | Google 테스트 앱의 리프레시 토큰은 7일 만료. 설정 → 캘린더 → 연결 |
+| 캘린더 "다시 연결 필요" | 권한 취소·비밀번호 변경·6개월 미사용 등으로 리프레시 토큰이 무효가 된 경우. 설정 → 캘린더 → 다시 연결. "확인되지 않은 앱" 경고는 [고급] → [rang(으)로 이동] |
+| Google Client Secret 교체 | Cloud 콘솔(프로젝트 `rang`) → Google 인증 플랫폼 → 클라이언트 → `rang-web` → 보안 비밀 추가 → `wrangler secret put GOOGLE_CLIENT_SECRET` → 옛 비밀 사용 중지 |
 | 변화 알림이 너무 많음 | 설정 → 변화 알림에서 분류 끄기·임계값 올리기·조용한 시간. 작업함 CHANGES 에서 모두 확인 |
 | 루틴이 안 돎 | 설정 → 루틴에서 멈춤 여부·다음 실행 시각 확인. 서버가 1시간 넘게 늦으면 그 회차는 `missed`로 넘어간다 |
 
@@ -262,13 +263,17 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 
 모든 단계의 배포 버전은 README "배포 기록" 표에 있다.
 
-## 12-2. 2026-12-16 Rang 2.0 (로컬 구현·테스트·문서까지, **배포·커밋 안 함**)
+## 12-2. 2026-12-16 Rang 2.0 (PR #2 병합 → 배포 `f4928c95`)
 
 기존 아키텍처를 유지한 채 실행 추적·오늘의 계획·변화 감지·Google 캘린더·반복 루틴·기억 2.0·조사 2.0 을 붙였다. 결정은 DECISIONS D-15~D-25.
 - 검사: `npm test` 226/226, `tsc -b`·`eslint .` 오류 0, `npm run build` 통과, `check:layout` 6화면 통과.
 - 데모 서버에서 직접: "오늘 할 일 정리해 줘" → 섹션별 계획, "매일 오전 7시에 오늘 할 일 정리해 줘" → 확인 카드 → 승인 → 설정의 루틴 목록·다음 실행 시각, 작업함 RUNS·CHANGES, 기억 화면.
 - 진행 중 고친 문제: "월요일"의 "일"을 일요일로 읽던 루틴 해석, "운동 가라고" → "운동 가기" 문구, "오이 좋아해"의 주제어(조사 "이"로 잘못 뗌), 근거 검사가 여러 줄 답의 줄바꿈을 지우던 것, "엄마한테 일정 보내줘"가 차단되지 않던 것(A4 추가), 계획에서 일정이 위로 올라가면 [일정]이 "없음"으로 보이던 것.
-- **운영에서 확인 안 한 것**: 실제 GitHub run 매칭·`return_run_details` 응답 모양, Google OAuth 왕복·일정 API, 실제 웹 페이지 읽기, 원격 D1 마이그레이션, Agenda 알람의 운영 동작.
+- 배포: PR #2 병합(`ae42322`) → `npm run deploy` → 원격 D1 `0002_rang2.sql` 적용(새 표 5개 확인) → 버전 `f4928c95`.
+- Google 캘린더: Cloud 프로젝트 `rang`(결제 계정 없음) → Calendar API 사용 → 동의 화면(외부·테스트, 테스트 사용자 본인) → 웹 클라이언트 `rang-web`(Redirect URI `/api/calendar/callback`) → 비밀 2개 등록 → 설정에서 연결. 대화로 내일·이번 주 일정 실제 조회 확인.
+  - 이어서 홈페이지·개인정보처리방침(`/privacy`, 배포 `d6adcb59`)을 브랜딩에 넣고 **프로덕션으로 게시** → 다시 연결(7일 만료 없앰).
+  - **문제**: 동의 화면의 데이터 액세스 범위(`calendar.events`) 저장이 콘솔에서 세 번 실패해 비워 뒀다. 테스트 상태에서는 랭이 승인 URL 에서 범위를 직접 요청하므로 동작에 문제없고, 연결 때 "확인되지 않은 앱" 경고만 뜬다.
+- **운영에서 아직 확인 안 한 것**: 실제 GitHub run 매칭·`return_run_details` 응답 모양(다음 재실행 승인 때), 일정 만들기·바꾸기·지우기, 실제 웹 페이지 읽기, 변화 감지 알림의 실제 발송.
 
 ## 13. 남은 일 · 확인 안 한 것
 
@@ -276,8 +281,8 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 - [ ] 휴대폰 실기기 fps, 키보드가 올라왔을 때 로그인 화면, iOS 웹 푸시 실제 수신.
 - [ ] 워크플로 재실행 실제 실행(돌리면 해당 서비스 카톡이 다시 갈 수 있어 일부러 안 함).
 - [ ] 도구 28개(묶음별 전달)를 붙인 상태의 Workers AI 한국어 정확도 벤치마크.
-- [ ] **Rang 2.0 배포**: 커밋 → `npm run deploy`(원격 D1 에 `0002_rang2.sql` 적용 포함). 사용자 승인 후.
-- [ ] **Google 캘린더 설정**: SETUP 3-1(Cloud 프로젝트·동의 화면·OAuth 클라이언트·비밀 2개) → 설정에서 연결. 그 전까지 캘린더만 "설정되지 않음".
+- [x] Rang 2.0 배포(`f4928c95`)와 Google 캘린더 연결(2026-12-16).
+- [x] 동의 화면을 프로덕션으로 게시(개인정보처리방침 `public/privacy.html` → `/privacy`). 테스트 상태의 7일 만료가 없어졌다. Google 확인(심사)은 받지 않아 연결 때 "확인되지 않은 앱" 경고가 뜬다. 방침 내용을 바꾸면 이 파일을 고쳐 배포한다.
 - [ ] 첫 실제 재실행 때 run 이 연결되는지(작업함 RUNS 에 GitHub 링크가 붙는지) 확인.
 - [ ] 기억 수천 개 규모에서 bigram 검색 속도(지금은 전부 읽어 점수, 수백 개 기준).
 - [ ] 조사의 DNS 리바인딩은 막지 못함(PRIVACY).
