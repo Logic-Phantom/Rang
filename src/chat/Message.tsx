@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { refreshSession } from '@/app/session';
 import type { ChatMessage } from './useChat';
+import { AgentTaskCard } from '@/app/AgentTasks';
 
 export function Message({
   m,
@@ -39,6 +40,7 @@ export function Message({
       </span>
       <div className="msg-body">{m.text || (m.pending ? <span className="caret" aria-hidden="true" /> : '')}</div>
       {m.sources.length > 0 && <Chips sources={m.sources} />}
+      {m.agentTask && <AgentTaskCard task={m.agentTask} />}
       {m.approval && <ApprovalCard task={m.approval} onEdit={onEdit} onDone={(task) => onUpdate((x) => ({ ...x, approval: task }))} />}
       {m.memory && <MemoryCard memory={m.memory} onDone={() => onUpdate((x) => ({ ...x, memory: undefined }))} />}
       {m.handoff && (

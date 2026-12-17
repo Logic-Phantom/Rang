@@ -1,0 +1,38 @@
+{"text":"잠깐 멈춰","tool":"task_control","args":{"op":"pause"}}
+{"text":"랭아 잠깐 멈춰","tool":"task_control","args":{"op":"pause"}}
+{"text":"그 작업 멈춰 줘","tool":"task_control","args":{"op":"pause"}}
+{"text":"계속해","tool":"task_control","args":{"op":"resume"}}
+{"text":"이어서 진행해 줘","tool":"task_control","args":{"op":"resume"}}
+{"text":"취소해","tool":"task_control","args":{"op":"cancel"}}
+{"text":"그 작업 취소해 줘","tool":"task_control","args":{"op":"cancel"}}
+{"text":"마지막 단계부터 다시 해","tool":"task_control","args":{"op":"retry"}}
+{"text":"이 단계는 건너뛰어","tool":"task_control","args":{"op":"skip"}}
+{"text":"다음 단계 진행해","tool":"task_control","args":{"op":"next"}}
+{"text":"이건 나중에 해","tool":"task_control","args":{"op":"later"}}
+{"text":"그 단계 다 했어","tool":"task_control","args":{"op":"done"}}
+{"text":"지금 어디까지 했어?","tool":"task_status"}
+{"text":"지금까지 뭐 했어?","tool":"task_status"}
+{"text":"상태 알려줘","tool":"task_status"}
+{"text":"맡긴 작업 어떻게 됐어?","tool":"task_status"}
+{"text":"진행 중인 작업 보여 줘","tool":"task_status"}
+{"text":"이번 주 일정 확인하고 중요한 것만 정리해 줘","tool":"task_create"}
+{"text":"자동화 상태 확인하고 실패한 것 해결 방안 정리해 줘","tool":"task_create"}
+{"text":"생활비 분석해서 줄일 방법 알려 줘","tool":"task_create"}
+{"text":"이거 작업으로 맡길게 블로그 글감 정리","tool":"task_create"}
+{"text":"목표: 올해 안에 정보처리기사 따기","tool":"goal_create"}
+{"text":"올해 안에 토익 900 넘고 싶어","tool":"goal_create"}
+{"text":"내 목표 진행률 알려 줘","tool":"goal_list"}
+{"text":"제안할 거 있어?","tool":"suggestion_list"}
+{"text":"그 제안 왜 했어? 근거 알려 줘","tool":"suggestion_list"}
+{"text":"오늘 네가 실행한 일 보여 줘","tool":"activity_query","args":{"range":"today"}}
+{"text":"실패한 작업 뭐 있어?","tool":"activity_query","args":{"range":"failed"}}
+{"text":"내가 승인했던 작업 보여 줘","tool":"activity_query","args":{"range":"approved"}}
+{"text":"지난달 완료한 목표 알려 줘","tool":"activity_query","args":{"range":"goals_done"}}
+{"text":"랭 상태 점검해 줘","tool":"system_check"}
+{"text":"다음부터는 일정 알림을 30분 전에 해 줘","tool":"memory_propose"}
+{"text":"루틴 멈춰","tool":"routine_manage"}
+{"text":"회의 취소해 줘","tool":"calendar_delete"}
+{"text":"HQ 상태 알려줘","tool":"hq_status"}
+{"text":"오늘 일정 알려줘","tool":"calendar_list"}
+{"text":"자동화 결과 어떻게 됐어?","tool":"workflow_status"}
+{"text":"구독 취소하고 싶어","tool":"handoff"}

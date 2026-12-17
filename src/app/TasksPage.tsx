@@ -1,4 +1,5 @@
 // 작업함: 승인 대기(반전 띠, 맨 위) → 진행 중 → 완료. 각 작업은 한 줄 요약 + 오른쪽 모노 시각, 누르면 진행 기록이 펼쳐진다.
+// 랭 3.0: 승인 대기 바로 아래에 여러 단계 작업(AGENT TASKS)·제안, 맨 아래에 활동 기록.
 // Rang 2.0: 그 아래에 실행 추적(RUNS: GitHub 실제 결과·다시 시도), 변화 감지(CHANGES: 확인), 루틴 실행 기록을 둔다.
 import { useCallback, useEffect, useState } from 'react';
 import { CHANGE_CATEGORY_LABEL, CLAUDE_JOB_STATUS_LABEL, EXECUTION_STATUS_LABEL, RISK_LABEL, TASK_STATUS_LABEL, type ChangeEventDto, type ClaudeJobDto, type RoutineRunDto, type TaskDto, type WorkflowExecutionDto } from '@shared/types';
@@ -6,6 +7,7 @@ import { ApprovalCard } from '@/chat/Message';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
 import { PageHead } from './PageHead';
+import { ActivitySection, AgentTaskSection, SuggestionSection } from './AgentTasks';
 import { refreshSession } from './session';
 
 const fmt = (iso: string) =>
@@ -21,6 +23,7 @@ export function TasksPage() {
   const [runs, setRuns] = useState<RoutineRunDto[] | null>(null);
   const [jobs, setJobs] = useState<ClaudeJobDto[] | null>(null);
   const [note, setNote] = useState('');
+  const [agentKey, setAgentKey] = useState(0);
   const load = useCallback(() => {
     api<TaskDto[]>('/api/tasks')
       .then(setTasks)
@@ -99,6 +102,8 @@ export function TasksPage() {
             </div>
           </section>
         )}
+        <AgentTaskSection key={agentKey} onError={setError} />
+        <SuggestionSection onError={setError} onAccepted={() => setAgentKey((k) => k + 1)} />
         {tasks && tasks.length > 0 && (
           <>
             <TaskSection title={COPY.tasks.running} label={TASK_STATUS_LABEL.running} tasks={running} onCancel={cancel} />
@@ -109,6 +114,7 @@ export function TasksPage() {
         {execs && <ExecutionSection execs={execs} onRetry={retry} />}
         {changes && <ChangeSection changes={changes} onAck={ack} />}
         {runs && runs.length > 0 && <RoutineRunSection runs={runs} />}
+        <ActivitySection />
       </div>
     </main>
   );

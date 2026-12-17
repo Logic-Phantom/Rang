@@ -4,6 +4,7 @@ import { parseWhen } from './timeparse';
 import { ROUTINE_RE } from '../routines/schedule';
 import { reminderMessage, stripWhen } from './tools/registry';
 import { wantsChrome } from '../claude/jobs';
+import { agentIntent } from './intents3';
 
 export type Parsed =
   | { kind: 'tool'; tool: string; args: Record<string, unknown>; intent: string }
@@ -95,6 +96,10 @@ export function parseIntent(raw: string, now: Date): Parsed {
     const when = parseWhen(text, now);
     if (when) return { kind: 'tool', tool: 'reminder', args: { when: when.phrase, message: reminderMessage(text, when.phrase) }, intent: 'reminder' };
   }
+
+  // 랭 3.0: 작업 제어·상태·목표·제안·기록·진단·복합 요청(기존 기능 단어가 섞이면 건너뛴다)
+  const a3 = agentIntent(text);
+  if (a3) return { kind: 'tool', ...a3 };
 
   for (const r of RULES) {
     if (!r.re.test(text)) continue;

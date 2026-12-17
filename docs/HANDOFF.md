@@ -155,12 +155,21 @@ docs/                     이 문서, ARCHITECTURE, DECISIONS, SETUP, PRIVACY, D
 | `GET/PUT /api/notify/prefs` | 알림 분류·조용한 시간·임계값·청약 키워드 |
 | `GET/POST /api/routines` · `PATCH/DELETE /api/routines/:id` · `GET /api/routines/runs` | 반복 루틴 |
 | `GET /api/calendar/status|connect|callback|events` · `POST /api/calendar/disconnect` | Google 캘린더(콜백은 세션 예외, 1회용 state 로 검증) |
+| (3.0) `GET /api/agent-tasks?filter=` · `GET /api/agent-tasks/:id` · `POST /api/agent-tasks/:id/pause|resume|cancel|retry|skip|advance|handoff` | 여러 단계 작업(작업함 AGENT TASKS) |
+| (3.0) `GET /api/connectors` · `PUT /api/connectors/:id/actions/:action` · `PUT /api/connectors/:id/enabled` | 커넥터 허브·권한(mode null = 기본값으로 회수) |
+| (3.0) `GET/POST /api/goals` · `PATCH/DELETE /api/goals/:id` · `POST /api/goals/:id/steps` · `PUT /api/goals/:id/steps/:step` | 목표 |
+| (3.0) `GET /api/suggestions` · `POST /api/suggestions/:id/accept|dismiss|snooze` · `GET/PUT /api/proactive/prefs` · `GET/PUT /api/agent-tasks-notify` | 제안·설정 |
+| (3.0) `GET /api/activity` · `GET /api/diagnostics` · `POST /api/diagnostics/run` · `GET /api/agent/overview` | 활동 기록·자기 진단·콘솔 요약 |
 
-## 7. 에이전트 도구 28개 (`agent/tools/registry.ts`, `calendar.ts`, `rang2.ts`)
+## 7. 에이전트 도구 41개 (`agent/tools/registry.ts`, `calendar.ts`, `rang2.ts`, `claude.ts`, `agent3.ts`)
 
 기존: `briefing_today` · `weather` · `fixed_cost` · `market`(SOX·종목) · `cheongyak` · `holdings` · `hq_status` · `reminder` · `memory_propose` · `memory_recall` · `workflow_rerun`(A2, 이제 실행 추적) · `handoff` · `call_script` · `research`(안전 읽기로 교체) · `help`
 
 Rang 2.0: `calendar_list` · `calendar_free`(A0) · `calendar_create` · `calendar_update` · `calendar_delete`(A3) · `daily_plan` · `workflow_status` · `changes_recent` · `routine_list`(A0) · `routine_create` · `routine_delete`(A1 + 확인 카드) · `routine_manage`(A1, 멈추기·다시 켜기·건너뛰기) · `research_compare`(A1, 여러 URL 비교)
+
+그 뒤: `about_me`(A0) · `claude_ask`(A2) · `claude_browse`(A3) · `claude_result`(A0)
+
+Rang 3.0(`agent3.ts`): `task_create`(A1) · `task_status`(A0) · `task_control`(A1, 멈춤·재개·취소·다시·건너뛰기·다음·나중에·직접 완료 — 승인은 하지 않음) · `goal_create`(A1) · `goal_list` · `suggestion_list` · `activity_query` · `system_check`(A0) · `web_handoff`(A1, 사용자에게 넘기는 웹 단계)
 
 - 도구의 `plan()`은 `resolvedArgs`(카드에 보인 해석 값 그대로 실행)와 `refuse`(카드 없이 이유만)를 돌려줄 수 있다(DECISIONS D-18).
 - LLM 에는 `toolsFor(text)`로 말에 맞는 묶음만 넘긴다(D-20).
@@ -275,12 +284,24 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
   - **문제**: 동의 화면의 데이터 액세스 범위(`calendar.events`) 저장이 콘솔에서 세 번 실패해 비워 뒀다. 테스트 상태에서는 랭이 승인 URL 에서 범위를 직접 요청하므로 동작에 문제없고, 연결 때 "확인되지 않은 앱" 경고만 뜬다.
 - **운영에서 아직 확인 안 한 것**: 실제 GitHub run 매칭·`return_run_details` 응답 모양(다음 재실행 승인 때), 일정 만들기·바꾸기·지우기, 실제 웹 페이지 읽기, 변화 감지 알림의 실제 발송.
 
+## 12-3. 2026-12-17 Rang 3.0 (로컬까지, 운영 미적용)
+
+"이거 처리해 줘" 한 번으로 작업 보관·단계 실행·중간 대화·승인·결과 보고. 결정은 DECISIONS D-30~D-36.
+- 기준선: vitest 278/278, `tsc -b`·`eslint .` 0(README 의 226 은 2.0 직후 숫자였다).
+- 새 파일: `migrations/0006_rang3.sql`(새 표 8개), `taskengine/`(states·store·planner·runner·report·control), `hub/registry.ts`, `proactive/`(goals·suggestions), `activity/log.ts`, `diag/selfcheck.ts`, `agent/intents3.ts`, `agent/tools/agent3.ts`, `routes/agent3.ts`, 화면 `src/app/AgentTasks.tsx`·`Agent3Settings.tsx`·`controls.tsx`.
+- 기존 파일에 더한 것(추가만): `loop.ts`(허브 정책 합치기·한 번만 허용 소모·승인 실행 직전 권한 회수 검사·리마인더 예약 함수 분리), `parser.ts`(3.0 의도 한 줄), `api.ts`(승인 전 guard·승인/거절 뒤 이어 하기·3.0 라우트 등록), `Agenda.ts`(작업·제안·진단 시각과 정리), `shared/types.ts`(ChatEvent `agent_task` 와 3.0 타입), 화면(작업함·설정·콘솔·대화 카드), `copy.ts`.
+- 검사: vitest 378/378, `tsc -b`·`eslint .` 0, build 통과, `check:layout` 6화면 통과, 데모 서버에서 대화→작업→작업함·설정 확인.
+- **하지 않은 것**: 원격 D1 0006 적용, 배포, 실제 외부 작업. 실제 Workers AI 계획 생성, 실제 마이크 음성 명령, 작업 알림 실제 수신.
+
 ## 13. 남은 일 · 확인 안 한 것
+
+- [ ] **Rang 3.0 운영 반영**: 원격 D1 `0006_rang3.sql` → 배포(SETUP 4-1). 반영 뒤 설정 → 시스템 상태 "지금 점검".
+- [ ] 3.0 실제 확인: AI 계획("작업으로 맡길게 …"), 음성 "잠깐 멈춰/계속해", 작업 알림 수신, 제안이 6시간마다 생기는지.
 
 - [ ] **휴대폰에서 웹 푸시 켜기**(홈 화면 추가 → 설정 → 알림 → 켜기). 구독은 기기에서만 가능.
 - [ ] 휴대폰 실기기 fps, 키보드가 올라왔을 때 로그인 화면, iOS 웹 푸시 실제 수신.
 - [ ] 워크플로 재실행 실제 실행(돌리면 해당 서비스 카톡이 다시 갈 수 있어 일부러 안 함).
-- [ ] 도구 28개(묶음별 전달)를 붙인 상태의 Workers AI 한국어 정확도 벤치마크.
+- [ ] 도구 41개(묶음별 전달)를 붙인 상태의 Workers AI 한국어 정확도 벤치마크.
 - [x] Rang 2.0 배포(`f4928c95`)와 Google 캘린더 연결(2026-12-16).
 - [x] 동의 화면을 프로덕션으로 게시(개인정보처리방침 `public/privacy.html` → `/privacy`). 테스트 상태의 7일 만료가 없어졌다. Google 확인(심사)은 받지 않아 연결 때 "확인되지 않은 앱" 경고가 뜬다. 방침 내용을 바꾸면 이 파일을 고쳐 배포한다.
 - [ ] 첫 실제 재실행 때 run 이 연결되는지(작업함 RUNS 에 GitHub 링크가 붙는지) 확인.

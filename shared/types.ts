@@ -91,7 +91,9 @@ export type ChatEvent =
   | { type: 'memory_confirm'; kind: MemoryKind; text: string; category?: MemoryCategory; importance?: MemoryImportance; expiresAt?: string | null; conflict?: { id: string; text: string } | null }
   | { type: 'handoff'; title: string; links: SourceChip[]; checklist: string[]; /** 카드 첫 문장(없으면 기본 문구) */ lead?: string }
   | { type: 'budget'; saving: boolean }
-  | { type: 'done'; provider: string };
+  | { type: 'done'; provider: string }
+  // 랭 3.0: 장기 작업 카드(진행 단계·현재 상태). 기존 이벤트는 그대로
+  | { type: 'agent_task'; task: AgentTaskDto };
 
 
 // ---------------- 판독값(오늘 데이터) ----------------
@@ -382,4 +384,226 @@ export interface KnowledgeStatusDto {
   errors: Record<string, string>;
   /** 구글 연결에 드라이브 읽기 권한이 있는가 */
   drive: boolean;
+}
+
+// =====================================================================
+// 랭 3.0 (추가만 한다. 위 정의는 바꾸지 않는다)
+// =====================================================================
+
+// ---------------- Task Engine ----------------
+export const AGENT_TASK_STATUSES = ['draft', 'planning', 'pending_approval', 'queued', 'running', 'waiting_user', 'paused', 'completed', 'failed', 'cancelled', 'expired'] as const;
+export type AgentTaskStatus = (typeof AGENT_TASK_STATUSES)[number];
+export const AGENT_TASK_STATUS_LABEL: Record<AgentTaskStatus, string> = {
+  draft: '초안',
+  planning: '계획 중',
+  pending_approval: '승인 대기',
+  queued: '대기 중',
+  running: '진행 중',
+  waiting_user: '확인 필요',
+  paused: '멈춤',
+  completed: '완료',
+  failed: '실패',
+  cancelled: '취소됨',
+  expired: '만료',
+};
+/** 끝난 상태: 더 이상 실행·전이가 없다 */
+export const AGENT_TASK_TERMINAL: AgentTaskStatus[] = ['completed', 'failed', 'cancelled', 'expired'];
+export type AgentStepStatus = 'pending' | 'running' | 'waiting_approval' | 'waiting_user' | 'done' | 'failed' | 'skipped' | 'cancelled';
+export const AGENT_STEP_STATUS_LABEL: Record<AgentStepStatus, string> = {
+  pending: '대기',
+  running: '실행 중',
+  waiting_approval: '승인 대기',
+  waiting_user: '확인 필요',
+  done: '완료',
+  failed: '실패',
+  skipped: '건너뜀',
+  cancelled: '취소됨',
+};
+export type AgentTaskSource = 'chat' | 'voice' | 'suggestion' | 'goal' | 'api';
+export interface AgentStepDto {
+  id: string;
+  seq: number;
+  title: string;
+  tool: string;
+  toolLabel: string;
+  risk: Risk;
+  requiresApproval: boolean;
+  status: AgentStepStatus;
+  output: string | null;
+  error: string | null;
+  attempts: number;
+  approvalTaskId: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** 사용자에게 넘긴 단계(로그인·직접 확인)의 안내 */
+  handoff?: { title: string; links: SourceChip[]; checklist: string[] } | null;
+}
+export interface AgentTaskDto {
+  id: string;
+  title: string;
+  description: string;
+  taskType: string;
+  status: AgentTaskStatus;
+  priority: number;
+  source: AgentTaskSource;
+  goalId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  nextRunAt: string | null;
+  deadline: string | null;
+  currentStep: number;
+  totalSteps: number;
+  summary: string | null;
+  error: string | null;
+  retryCount: number;
+  approvalState: 'none' | 'waiting' | 'approved' | 'rejected';
+  waitingReason: string | null;
+  lastActivityAt: string;
+  steps: AgentStepDto[];
+}
+
+// ---------------- Connector & Permission Hub ----------------
+export type ConnectorStatus = 'connected' | 'needs_connection' | 'auth_expired' | 'rate_limited' | 'temporary_error' | 'disabled';
+export const CONNECTOR_STATUS_LABEL: Record<ConnectorStatus, string> = {
+  connected: '연결됨',
+  needs_connection: '연결 필요',
+  auth_expired: '인증 만료',
+  rate_limited: '사용량 제한',
+  temporary_error: '일시적 오류',
+  disabled: '꺼짐',
+};
+export type PermissionMode = 'allow' | 'ask' | 'deny';
+export const PERMISSION_MODE_LABEL: Record<PermissionMode, string> = { allow: '허용', ask: '매번 승인', deny: '거부' };
+export interface ConnectorActionDto {
+  id: string;
+  label: string;
+  tools: string[];
+  risk: Risk;
+  /** 이 액션에 고를 수 있는 모드(A3 는 허용이 없다, A4 는 항상 차단) */
+  modes: PermissionMode[];
+  mode: PermissionMode;
+  /** 사용자가 바꾼 값인지(아니면 기본값) */
+  custom: boolean;
+  expiresAt: string | null;
+  once: boolean;
+}
+export interface ConnectorDto {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  authType: 'none' | 'oauth' | 'token' | 'binding' | 'runner';
+  status: ConnectorStatus;
+  enabled: boolean;
+  usageLimit: string | null;
+  lastConnectedAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  manageHref: string | null;
+  actions: ConnectorActionDto[];
+}
+
+// ---------------- 목표 · 제안 ----------------
+export const GOAL_CATEGORIES = ['study', 'health', 'money', 'project', 'life', 'general'] as const;
+export type GoalCategory = (typeof GOAL_CATEGORIES)[number];
+export const GOAL_CATEGORY_LABEL: Record<GoalCategory, string> = { study: '공부·자격증', health: '건강', money: '돈', project: '프로젝트', life: '생활', general: '일반' };
+export type GoalStatus = 'active' | 'paused' | 'done' | 'dropped';
+export const GOAL_STATUS_LABEL: Record<GoalStatus, string> = { active: '진행 중', paused: '멈춤', done: '달성', dropped: '그만둠' };
+export interface GoalStepDto {
+  id: string;
+  seq: number;
+  title: string;
+  status: 'todo' | 'done' | 'skipped';
+  doneAt: string | null;
+  doneBy: 'user' | 'task' | null;
+  taskId: string | null;
+}
+export interface GoalDto {
+  id: string;
+  title: string;
+  description: string;
+  category: GoalCategory;
+  status: GoalStatus;
+  priority: number;
+  createdAt: string;
+  targetDate: string | null;
+  /** 끝낸 단계 / 전체 단계(건너뛴 단계 제외). 단계가 없으면 null — 지어내지 않는다 */
+  progress: { done: number; total: number; percent: number } | null;
+  nextAction: string | null;
+  completedAt: string | null;
+  steps: GoalStepDto[];
+  relatedTaskIds: string[];
+}
+export type SuggestionStatus = 'new' | 'accepted' | 'dismissed' | 'snoozed' | 'expired' | 'converted_to_task';
+export interface SuggestionDto {
+  id: string;
+  kind: string;
+  title: string;
+  reason: string;
+  source: Record<string, unknown>;
+  relatedGoalId: string | null;
+  relatedTaskId: string | null;
+  priority: number;
+  status: SuggestionStatus;
+  createdAt: string;
+  expiresAt: string | null;
+  /** 수락하면 작업으로 만들 수 있는가 */
+  actionable: boolean;
+}
+export interface ProactivePrefsDto {
+  enabled: boolean;
+  kinds: Record<string, boolean>;
+  /** 하루 새 제안 최대 수 */
+  maxPerDay: number;
+}
+export const DEFAULT_PROACTIVE_PREFS: ProactivePrefsDto = {
+  enabled: true,
+  kinds: { goal_stalled: true, goal_deadline: true, task_stuck: true, automation_failing: true, fixedcost_up: true, approval_waiting: true },
+  maxPerDay: 3,
+};
+export interface TaskNotifyPrefsDto {
+  /** 사용자 확인이 필요할 때(승인·직접 확인) 알림 */
+  waiting: boolean;
+  completed: boolean;
+  failed: boolean;
+}
+export const DEFAULT_TASK_NOTIFY_PREFS: TaskNotifyPrefsDto = { waiting: true, completed: false, failed: true };
+
+// ---------------- 활동 기록 · 자기 진단 ----------------
+export interface ActivityDto {
+  id: number;
+  at: string;
+  kind: string;
+  actor: 'user' | 'rang' | 'system';
+  taskId: string | null;
+  goalId: string | null;
+  suggestionId: string | null;
+  tool: string | null;
+  summary: string;
+}
+export type HealthState = 'healthy' | 'degraded' | 'disconnected' | 'error' | 'unknown';
+export const HEALTH_STATE_LABEL: Record<HealthState, string> = { healthy: '정상', degraded: '저하', disconnected: '연결 안 됨', error: '오류', unknown: '확인 불가' };
+export interface HealthCheckDto {
+  key: string;
+  label: string;
+  state: HealthState;
+  detail: string;
+  /** 사람이 할 일(자동으로 고치지 않는다) */
+  fix: string | null;
+}
+export interface DiagnosticsDto {
+  at: string;
+  mode: 'quick' | 'full';
+  overall: HealthState;
+  checks: HealthCheckDto[];
+  usage: { neurons: number; neuronLimit: number; gemini: number; geminiLimit: number; fetches: number; fetchLimit: number };
+}
+/** 콘솔 요약: 진행 중 작업·확인 필요·제안·시스템 이상(외부 호출 없이 DB 만) */
+export interface AgentOverviewDto {
+  running: { id: string; title: string; status: AgentTaskStatus; currentStep: number; totalSteps: number }[];
+  waiting: { id: string; title: string; reason: string | null }[];
+  suggestion: { id: string; title: string; reason: string } | null;
+  system: { overall: HealthState; at: string | null; issues: string[] };
 }
