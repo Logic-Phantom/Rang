@@ -4,6 +4,8 @@
 // - 우선순위 가중치는 PLAN_RULES 에 모아 두고 settings 'plan.rules' 로 덮어쓸 수 있다.
 // - MorningBrief 의 카톡 브리핑을 다시 보내지 않는다. 이 계획은 화면·대화·루틴(사용자가 만든 것)으로만 나간다.
 import type { DailyPlanDto, PlanItemDto, PlanSection } from '../../../shared/types';
+import type { UpcomingDto } from '../../../shared/life';
+import { upcoming } from '../life/due';
 import { awaitingApprovals, remindersBetween, searchMemories } from '../agent/repo';
 import { CalendarNotConnected, calendarStatus, listEvents, notConnectedText, type CalEvent } from '../connectors/gcal';
 import { loadHq } from '../connectors/hq';
@@ -34,6 +36,11 @@ export const PLAN_RULES = {
   missingData: 30,
   eventLater: 25,
   routineToday: 20,
+  /** 랭 4.0: 생활 장부 마감(오늘·내일), 기념일·약속(오늘·내일), 목표 가격 도달 */
+  lifeDueSoon: 72,
+  lifeDateSoon: 58,
+  lifeThisWeek: 42,
+  priceReached: 22,
   /** 가장 중요한 일에 올릴 개수 */
   topCount: 3,
 };
@@ -68,6 +75,8 @@ interface Collected {
   calendarNote: string | null;
   routines: { title: string; next: string }[];
   memories: { id: string; text: string; importance: string; expiresAt: string | null; category: string }[];
+  /** 랭 4.0 생활 정보(없으면 생략) */
+  life?: UpcomingDto[];
 }
 
 /** 순수 함수: 모은 데이터 → 점수 매긴 항목·요약(테스트 대상) */
@@ -150,6 +159,19 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
   }
   sources.push({ key: 'hq', label: 'HQ', state: c.hqIncidents ? 'ok' : 'missing', updatedAt: c.hqAt, note: null });
   sources.push({ key: 'calendar', label: '캘린더', state: c.events ? 'ok' : 'disconnected', updatedAt: c.events ? now.toISOString() : null, note: c.calendarNote });
+  // 생활 정보: 오늘 실제로 처리할 것만(마감 오늘·내일, 기념일 오늘·내일, 목표 가격 도달). 이번 주 계획이면 7일 안
+  for (const u of c.life ?? []) {
+    if (u.type === 'price') {
+      add('optional', 'price', `가격 감시: ${u.title} ${u.label}`, rules.priceReached, { href: u.href });
+      continue;
+    }
+    if (u.daysLeft == null) continue;
+    const soon = u.daysLeft <= 1;
+    if (range === 'today' && !soon) continue;
+    const when = u.daysLeft === 0 ? '오늘' : u.daysLeft === 1 ? '내일' : `${u.daysLeft}일 뒤`;
+    const score = soon ? (u.type === 'date' ? rules.lifeDateSoon : rules.lifeDueSoon) : rules.lifeThisWeek;
+    add(u.type === 'date' ? 'schedule' : 'easy_to_miss', u.type === 'date' ? 'life_date' : 'life_due', `${when} ${u.title} ${u.label}`, score, { href: u.href, at: u.date ? `${u.date}T00:00:00+09:00` : null });
+  }
   // 루틴(선택)
   for (const r of c.routines) add('optional', 'routine', `${hhmm(r.next)} 루틴: ${r.title}`, rules.routineToday, { href: '/settings', at: r.next });
 
@@ -197,6 +219,7 @@ export async function collectPlan(env: Env, deps: AppDeps, range: 'today' | 'wee
     safe(listRoutines(env.DB), []),
     safe(searchMemories(env.DB, now, { limit: 100 }), []),
   ]);
+  const life = await safe(upcoming(env, now, range === 'today' ? 1 : 7), [] as UpcomingDto[]);
   // 같은 워크플로는 가장 최근 것만(재실행했으면 이전 실패는 빼기)
   const seen = new Set<string>();
   const executions = execRows.filter((e) => e.retried === 0 && !seen.has(e.key) && (seen.add(e.key), true));
@@ -223,6 +246,7 @@ export async function collectPlan(env: Env, deps: AppDeps, range: 'today' | 'wee
     calendarNote,
     routines: routines.filter((r) => !r.paused && r.nextRunAt && new Date(r.nextRunAt) >= now && new Date(r.nextRunAt) < end).map((r) => ({ title: r.title, next: r.nextRunAt! })),
     memories: memories.map((m) => ({ id: m.id, text: m.text, importance: m.importance, expiresAt: m.expiresAt, category: m.category })),
+    life,
   };
 }
 

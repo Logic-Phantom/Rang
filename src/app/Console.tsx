@@ -2,6 +2,7 @@
 // 휴대폰: 인사 → 두상(40vh) → 판독값 가로 스크롤 → 대화 시트(기본은 최근 메시지 1개) → 하단 고정 입력.
 import { useEffect, useRef, useState } from 'react';
 import { HEALTH_STATE_LABEL, type AgentOverviewDto, type Readout } from '@shared/types';
+import type { LifeOverviewDto } from '@shared/life';
 import { COPY } from '@/copy';
 import { Message } from '@/chat/Message';
 import { useChat } from '@/chat/useChat';
@@ -54,6 +55,15 @@ export function Console({ session }: { session: SessionDto }) {
     api<AgentOverviewDto>('/api/agent/overview')
       .then(setOverview)
       .catch(() => setOverview(null));
+  }, [busy]);
+
+  // 랭 4.0: 생활 정보(Inbox 확인 대기·오늘·내일 마감). 없으면 칸을 만들지 않는다
+  const [life, setLife] = useState<LifeOverviewDto | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    api<LifeOverviewDto>('/api/life/overview')
+      .then(setLife)
+      .catch(() => setLife(null));
   }, [busy]);
 
   // 선제 브리핑: 하루 첫 접속 때 랭이 먼저 요약한다
@@ -210,7 +220,7 @@ export function Console({ session }: { session: SessionDto }) {
               <span className="r-delta">{COPY.stateSr.working}</span>
             </span>
           )}
-          {agentReadouts(overview).map((r) => (
+          {[...agentReadouts(overview), ...lifeReadouts(life)].map((r) => (
             <a key={r.key} className="readout" data-state={r.state} href={r.href} onClick={linkHandler} title={r.title}>
               <span className="r-label">{r.label}</span>
               <b className="r-value">{r.value}</b>
@@ -311,6 +321,24 @@ export function Console({ session }: { session: SessionDto }) {
 }
 
 /** 콘솔 판독값 줄에 붙는 3.0 요약(있을 때만). 얼굴·대화 배치는 건드리지 않는다 */
+function lifeReadouts(o: LifeOverviewDto | null) {
+  if (!o) return [];
+  const inbox = o.inboxNew + o.inboxNeedsConfirm;
+  if (!inbox && !o.today.length && !o.priceReached) return [];
+  const first = o.today[0];
+  return [
+    {
+      key: 'life',
+      label: COPY.life.consoleTitle,
+      value: String(o.today.length || inbox),
+      delta: first ? first.title.slice(0, 14) : COPY.life.consoleInbox(o.inboxNew, o.inboxNeedsConfirm),
+      href: '/life',
+      title: [COPY.life.consoleInbox(o.inboxNew, o.inboxNeedsConfirm), ...o.today.map((u) => `${u.title} ${u.label}`)].join(' · '),
+      state: (o.inboxNeedsConfirm || o.today.length ? 'stale' : 'ok') as 'ok' | 'stale',
+    },
+  ];
+}
+
 function agentReadouts(o: AgentOverviewDto | null) {
   if (!o) return [];
   const C = COPY.console3;

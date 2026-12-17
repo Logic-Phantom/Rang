@@ -50,6 +50,8 @@ export interface Env {
   GOOGLE_CALENDAR_ID?: string;
   /** 조사 도구의 하루 외부 페이지 가져오기 한도(기본 60) */
   RESEARCH_DAILY_FETCH_LIMIT?: string;
+  /** 랭 4.0: 이미지 글자 읽기에 쓸 Workers AI 비전 모델. 없으면 이미지 읽기를 끄고 직접 입력으로 안내한다(D-42) */
+  LIFE_VISION_MODEL?: string;
 
   // ---- secrets ----
   ADMIN_PASSWORD_HASH?: string;

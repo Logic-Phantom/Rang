@@ -22,6 +22,7 @@ import { pruneAgentTasks } from '../taskengine/store';
 import { generateSuggestions, nextProactiveAt, pruneSuggestions } from '../proactive/suggestions';
 import { nextDiagnosticsAt, runDiagnostics } from '../diag/selfcheck';
 import { pruneActivity } from '../activity/log';
+import { nextLifeScanAt, runLifeTick } from '../life/due';
 
 interface AlarmStateLike {
   storage: { getAlarm(): Promise<number | null>; setAlarm(t: number): Promise<void>; deleteAlarm(): Promise<void> };
@@ -49,8 +50,10 @@ export async function nextWakeAt(env: Env, now: Date): Promise<number> {
     env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextProactiveAt(env).catch(() => Infinity),
     env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextDiagnosticsAt(env).catch(() => Infinity),
   ]);
+  // 랭 4.0: 생활 점검(하루 1회)·가격 확인. 마이그레이션 0008 전이면 건너뛴다
+  const life = await nextLifeScanAt(env, now).catch(() => Infinity);
   const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Infinity);
-  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, nowMs + HOUSEKEEPING_MS);
+  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, life, nowMs + HOUSEKEEPING_MS);
   return Math.max(target, nowMs + 1000);
 }
 
@@ -77,6 +80,8 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
   if (dueTask && new Date(dueTask).getTime() <= deps.now().getTime()) await stepRun('agentTasks', () => runDueAgentTasks(env, deps));
   if (env.APP_MODE !== 'demo' && (await nextProactiveAt(env).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('proactive', () => generateSuggestions(env, deps));
   if (env.APP_MODE !== 'demo' && (await nextDiagnosticsAt(env).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('diagnostics', async () => (await runDiagnostics(env, deps, 'quick')).overall);
+  // 랭 4.0: 생활 점검·가격 확인(기한이 됐을 때만)
+  if ((await nextLifeScanAt(env, deps.now()).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('life', () => runLifeTick(env, deps));
   await stepRun('housekeeping', async () => {
     const now = deps.now();
     const last = await getSetting<string | null>(env.DB, HOUSEKEEPING_KEY, null);

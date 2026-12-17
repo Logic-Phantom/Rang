@@ -1805,3 +1805,18 @@ html.face-debug .stage {
   padding-top: 24px;
   border-top: 1px solid var(--rule);
 }
+
+/* 랭 4.0 생활: 줄 제목 버튼(펼치기) */
+.line-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.line-link:hover,
+.line-link[aria-expanded='true'] {
+  text-decoration: underline;
+}

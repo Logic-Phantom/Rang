@@ -1,0 +1,26 @@
+{"text":"이 링크 저장해 줘 https://shop.example.com/item/123","tool":"inbox_add"}
+{"text":"이 문자 내용 저장해 줘: 12월 20일 오후 7시 성수 레스토랑 예약 확정","tool":"inbox_add"}
+{"text":"이 영수증 보관해 줘","tool":"inbox_add"}
+{"text":"나중에 살 거라서 이 무선 이어폰 링크 기억해 둬 https://shop.example.com/p/9","tool":"inbox_add"}
+{"text":"다음 달 15일이 친구 생일이야","tool":"inbox_add"}
+{"text":"1월 3일이 엄마 생신이에요","tool":"inbox_add"}
+{"text":"이 제품 10만 원 이하가 되면 알려줘 https://shop.example.com/item/77","tool":"price_watch_add","args":{"url":"https://shop.example.com/item/77","target":"10만 원"}}
+{"text":"https://shop.example.com/item/5 가격 떨어지면 알려줘","tool":"price_watch_add"}
+{"text":"내 구독 뭐 있어?","tool":"life_query","args":{"topic":"subscription"}}
+{"text":"정기 결제 목록 보여줘","tool":"life_query","args":{"topic":"subscription"}}
+{"text":"보험 정리해 줘","tool":"life_query","args":{"topic":"insurance"}}
+{"text":"곧 만료되는 보험 있어?","tool":"life_query","args":{"topic":"insurance"}}
+{"text":"계약 만료되는 거 있어?","tool":"life_query","args":{"topic":"contract"}}
+{"text":"보증 기간 남은 제품 알려줘","tool":"life_query","args":{"topic":"warranty"}}
+{"text":"반품 기한 남은 거 있어?","tool":"life_query","args":{"topic":"return"}}
+{"text":"택배 언제 와?","tool":"life_query","args":{"topic":"delivery"}}
+{"text":"차 정기검사 언제야?","tool":"life_query","args":{"topic":"vehicle"}}
+{"text":"여권 만료 언제야?","tool":"life_query","args":{"topic":"document"}}
+{"text":"다음 달 고정 결제 얼마야?","tool":"life_query","args":{"topic":"monthly_fixed"}}
+{"text":"곧 만료되는 거 알려줘","tool":"life_query","args":{"topic":"upcoming"}}
+{"text":"이번 달 기념일 있어?","tool":"people_dates"}
+{"text":"가족 생일 언제야?","tool":"people_dates","args":{"familyOnly":true}}
+{"text":"다음 주에 선물 준비해야 하는 사람 있어?","tool":"people_dates"}
+{"text":"사고 싶은 거 목록 보여줘","tool":"price_watch_list"}
+{"text":"목표 가격 도달한 거 있어?","tool":"price_watch_list"}
+{"text":"메일에서 예약 정보 찾아줘","tool":"mail_status"}

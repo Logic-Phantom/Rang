@@ -5,6 +5,7 @@ import { ROUTINE_RE } from '../routines/schedule';
 import { reminderMessage, stripWhen } from './tools/registry';
 import { wantsChrome } from '../claude/jobs';
 import { agentIntent } from './intents3';
+import { lifeIntent } from './intentsLife';
 
 export type Parsed =
   | { kind: 'tool'; tool: string; args: Record<string, unknown>; intent: string }
@@ -90,6 +91,10 @@ export function parseIntent(raw: string, now: Date): Parsed {
   if (ROUTINE_RE.test(text) && /(알려|알림|보내|정리|챙겨|만들어|등록|해\s*줘|해줘|줘$|깨워)/.test(text) && !/(루틴|반복\s*알림).{0,12}(뭐|목록|보여|멈춰|중지|재개|삭제|지워|건너뛰|켜|꺼)/.test(text)) {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
+
+  // 랭 4.0: 생활 정보 수집·조회(좁은 규칙. 기억해:·루틴은 위에서 이미 처리)
+  const life = lifeIntent(text);
+  if (life) return { kind: 'tool', ...life };
 
   // 예약 알림: "알려줘/알림/깨워" + 해석 가능한 시각. 일정·계획·변화 조회("내일 일정 알려줘")는 제외
   if (/(알려\s*줘|알려\s*주세요|알림\s*(줘|해|맞춰)|리마인드|깨워\s*줘)/.test(text) && !/(일정|약속).{0,6}(잡아|등록)/.test(text) && !/((일정|스케줄|캘린더|할\s*일|계획|변화|루틴|실행\s*결과).{0,6}(알려|보여))/.test(text)) {

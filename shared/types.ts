@@ -560,7 +560,7 @@ export interface ProactivePrefsDto {
 }
 export const DEFAULT_PROACTIVE_PREFS: ProactivePrefsDto = {
   enabled: true,
-  kinds: { goal_stalled: true, goal_deadline: true, task_stuck: true, automation_failing: true, fixedcost_up: true, approval_waiting: true },
+  kinds: { goal_stalled: true, goal_deadline: true, task_stuck: true, automation_failing: true, fixedcost_up: true, approval_waiting: true, anniversary_prep: true },
   maxPerDay: 3,
 };
 export interface TaskNotifyPrefsDto {

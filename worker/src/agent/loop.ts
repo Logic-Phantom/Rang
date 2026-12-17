@@ -337,6 +337,8 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(작업|단계|맡|처리해|멈춰|계속|취소|다시|진행)/, tools: ['task_create', 'task_status', 'task_control'] },
   { re: /(목표|하고\s*싶|제안|근거|기록|실행한|승인한|점검|진단|상태)/, tools: ['goal_create', 'goal_list', 'suggestion_list', 'activity_query', 'system_check'] },
   { re: /(로그인|결제|예약|구매|가입)/, tools: ['web_handoff'] },
+  // 랭 4.0: 생활 정보
+  { re: /(저장|보관|링크|문자|메일|영수증|쿠폰|구독|보험|계약|보증|반품|배송|택배|차량|검사|여권|면허|만료|갱신|고정\s*결제|기념일|생일|선물|약속|사고\s*싶|가격|최저가|이하)/, tools: ['inbox_add', 'life_query', 'people_dates', 'price_watch_list', 'price_watch_add', 'mail_status'] },
 ];
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);

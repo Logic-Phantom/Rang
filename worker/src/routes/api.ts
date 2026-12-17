@@ -49,6 +49,7 @@ import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAutho
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
 import { agent3Routes } from './agent3';
+import { lifeRoutes } from './life';
 import { pairSessionRoutes } from './pair';
 import { guardApproval, onApprovalResolved } from '../taskengine/control';
 
@@ -464,6 +465,7 @@ export function apiRoutes(deps: AppDeps) {
 
   // ---------------- 랭 3.0 ----------------
   agent3Routes(app, deps);
+  lifeRoutes(app, deps);
 
   // ---------------- 기기 연결(QR) ----------------
   pairSessionRoutes(app, deps);
