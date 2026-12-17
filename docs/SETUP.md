@@ -86,7 +86,7 @@ npm run deploy
 
 Rang 2.0 은 마이그레이션 `0002_rang2.sql`(열 추가·새 표만, 기존 표·데이터 변경 없음)을 함께 올린다. 2026-12-16 운영에 배포했다(버전 `f4928c95`, 원격 D1 에 `0002` 적용).
 
-### 4-1. Rang 3.0 운영 반영 (사용자 승인 후, 아직 하지 않음)
+### 4-1. Rang 3.0 운영 반영 (2026-12-17 적용·배포 `382fc29c`)
 `0006_rang3.sql` 은 **새 표 8개만** 만든다(`agent_tasks`, `agent_task_steps`, `connector_state`, `connector_permissions`, `goals`, `goal_steps`, `suggestions`, `activity_log`). 기존 표·데이터는 바꾸지 않는다.
 ```powershell
 npm run build

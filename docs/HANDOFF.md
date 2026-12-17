@@ -284,18 +284,20 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
   - **문제**: 동의 화면의 데이터 액세스 범위(`calendar.events`) 저장이 콘솔에서 세 번 실패해 비워 뒀다. 테스트 상태에서는 랭이 승인 URL 에서 범위를 직접 요청하므로 동작에 문제없고, 연결 때 "확인되지 않은 앱" 경고만 뜬다.
 - **운영에서 아직 확인 안 한 것**: 실제 GitHub run 매칭·`return_run_details` 응답 모양(다음 재실행 승인 때), 일정 만들기·바꾸기·지우기, 실제 웹 페이지 읽기, 변화 감지 알림의 실제 발송.
 
-## 12-3. 2026-12-17 Rang 3.0 (로컬까지, 운영 미적용)
+## 12-3. 2026-12-17 Rang 3.0 (브랜치 `feat/rang-3.0` → 원격 D1 0006 → 배포 `382fc29c`)
 
 "이거 처리해 줘" 한 번으로 작업 보관·단계 실행·중간 대화·승인·결과 보고. 결정은 DECISIONS D-30~D-36.
 - 기준선: vitest 278/278, `tsc -b`·`eslint .` 0(README 의 226 은 2.0 직후 숫자였다).
 - 새 파일: `migrations/0006_rang3.sql`(새 표 8개), `taskengine/`(states·store·planner·runner·report·control), `hub/registry.ts`, `proactive/`(goals·suggestions), `activity/log.ts`, `diag/selfcheck.ts`, `agent/intents3.ts`, `agent/tools/agent3.ts`, `routes/agent3.ts`, 화면 `src/app/AgentTasks.tsx`·`Agent3Settings.tsx`·`controls.tsx`.
 - 기존 파일에 더한 것(추가만): `loop.ts`(허브 정책 합치기·한 번만 허용 소모·승인 실행 직전 권한 회수 검사·리마인더 예약 함수 분리), `parser.ts`(3.0 의도 한 줄), `api.ts`(승인 전 guard·승인/거절 뒤 이어 하기·3.0 라우트 등록), `Agenda.ts`(작업·제안·진단 시각과 정리), `shared/types.ts`(ChatEvent `agent_task` 와 3.0 타입), 화면(작업함·설정·콘솔·대화 카드), `copy.ts`.
 - 검사: vitest 378/378, `tsc -b`·`eslint .` 0, build 통과, `check:layout` 6화면 통과, 데모 서버에서 대화→작업→작업함·설정 확인.
-- **하지 않은 것**: 원격 D1 0006 적용, 배포, 실제 외부 작업. 실제 Workers AI 계획 생성, 실제 마이크 음성 명령, 작업 알림 실제 수신.
+- 배포(사용자 요청): 원격 대기 마이그레이션이 0006 하나인 것을 확인 → `npm run deploy` → 새 표 8개, `ready:true`. 운영 화면에서 작업 등록(실제 캘린더 읽기)·상태 점검·작업 상태·오늘 실행 기록·작업함·설정 확인(읽기만, 외부 쓰기 승인은 하지 않음).
+- **하지 않은 것**: 승인 단계 실제 실행, 실제 Workers AI 계획 생성, 실제 마이크 음성 명령, 작업 알림 실제 수신. main 병합.
 
 ## 13. 남은 일 · 확인 안 한 것
 
-- [ ] **Rang 3.0 운영 반영**: 원격 D1 `0006_rang3.sql` → 배포(SETUP 4-1). 반영 뒤 설정 → 시스템 상태 "지금 점검".
+- [x] Rang 3.0 운영 반영(2026-12-17, `382fc29c`).
+- [ ] `feat/rang-3.0` 을 main 에 병합.
 - [ ] 3.0 실제 확인: AI 계획("작업으로 맡길게 …"), 음성 "잠깐 멈춰/계속해", 작업 알림 수신, 제안이 6시간마다 생기는지.
 
 - [ ] **휴대폰에서 웹 푸시 켜기**(홈 화면 추가 → 설정 → 알림 → 켜기). 구독은 기기에서만 가능.
