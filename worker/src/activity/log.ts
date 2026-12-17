@@ -6,6 +6,17 @@ import { redact } from '../security/redact';
 
 export type ActivityKind =
   | 'request'
+  | 'late_result'
+  | 'step_verified'
+  | 'step_blocked'
+  | 'job_failed'
+  | 'job_recovered'
+  | 'backup'
+  | 'restore'
+  | 'data_deleted'
+  | 'automation_fired'
+  | 'alert_action'
+  | 'mode_changed'
   | 'task_created'
   | 'task_planned'
   | 'step_started'

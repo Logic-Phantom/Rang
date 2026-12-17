@@ -16,7 +16,10 @@ import { recordActivity } from '../activity/log';
 import { getNotifyPrefs, isQuietHour, notifyMe } from '../notify/notify';
 import { SETTINGS_KEY } from '../routes/auth';
 import { pokeAgenda } from '../agenda/Agenda';
-import { argsHash, getSteps, getTaskRow, saveCheckpoint, setStep, transition, type StepRow, type TaskRow } from './store';
+import { argsHash, getSteps, getTaskRow, runStepOf, saveCheckpoint, setStep, setVerify, transition, type StepRow, type TaskRow } from './store';
+import { BLOCKED_MARK, computeOutcome, OUTCOME_LABEL, readiness, stopsTask } from '../verify/graph';
+import { verifyAfterRun } from '../verify/check';
+import { featureOn } from '../lib/features';
 import { buildReport } from './report';
 import { onTaskCompleted } from '../proactive/goals';
 
@@ -158,7 +161,34 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
     // 멈춤·취소는 단계 사이에서 바로 반영된다
     if (!task || task.status !== 'running') return { ran, status: task?.status ?? 'not_claimed' };
     const steps = await getSteps(env.DB, taskId);
-    const next = steps.find((s) => s.status === 'pending');
+    const graphMode = steps.some((s) => s.depends_on != null);
+    let next = steps.find((s) => s.status === 'pending');
+    if (graphMode) {
+      // 랭 4.1: 의존성 방식 — 작업을 멈춰야 하는 실패·거절이 있으면 남은 단계를 모두 막는다
+      const rs = steps.map(runStepOf);
+      const stopper = rs.find(stopsTask);
+      if (stopper) {
+        for (const p of steps.filter((x) => x.status === 'pending')) {
+          await setStep(env.DB, p.id, { status: 'skipped', error: `${BLOCKED_MARK} ${stopper.seq}의 실패·거절로 작업을 멈춰 실행하지 않음`, finished_at: deps.now().toISOString() }, ['pending']);
+          await setVerify(env, p.id, 'blocked', `선행 ${stopper.seq} 중단`);
+        }
+        next = undefined;
+      } else {
+        // 선행이 끝난(성공 또는 막힘) 첫 단계. 선행을 기다리는 단계는 건너뛰고 독립 단계를 먼저
+        next = steps.find((x) => x.status === 'pending' && readiness(runStepOf(x), rs).state !== 'wait');
+        if (next) {
+          const r = readiness(runStepOf(next), rs);
+          if (r.state === 'blocked') {
+            await setStep(env.DB, next.id, { status: 'skipped', error: r.reason, finished_at: deps.now().toISOString() }, ['pending']);
+            await setVerify(env, next.id, 'blocked', r.reason);
+            await recordActivity(env.DB, deps.now(), { kind: 'step_blocked', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `“${next.title}” ${r.reason}` });
+            await saveCheckpoint(env.DB, deps.now(), taskId);
+            ran++;
+            continue;
+          }
+        }
+      }
+    }
     if (!next) {
       const waitingApproval = steps.some((s) => s.status === 'waiting_approval');
       const waitingUser = steps.some((s) => s.status === 'waiting_user');
@@ -171,7 +201,7 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
       return { ran, status: (await getTaskRow(env.DB, taskId))?.status ?? 'completed' };
     }
     const prev = steps.filter((s) => s.seq < next.seq).at(-1);
-    if (!conditionMet(next, prev)) {
+    if (!graphMode && !conditionMet(next, prev)) {
       await setStep(env.DB, next.id, { status: 'skipped', error: '앞 단계 결과로 조건이 맞지 않아 건너뜀', finished_at: deps.now().toISOString() }, ['pending']);
       await recordActivity(env.DB, deps.now(), { kind: 'step_skipped', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `“${next.title}” 건너뜀(조건 안 맞음)` });
       await saveCheckpoint(env.DB, deps.now(), taskId);
@@ -181,16 +211,21 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
     // 단계 차지: 이미 다른 실행이 가져갔으면 넘어간다(같은 단계 중복 실행 방지)
     const got = await run(env.DB, `UPDATE agent_task_steps SET status = 'running', started_at = ?, attempts = attempts + 1 WHERE id = ? AND status = 'pending'`, deps.now().toISOString(), next.id);
     if (got.meta.changes === 0) continue;
+    const cur = next;
     await recordActivity(env.DB, deps.now(), { kind: 'step_started', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `${next.seq}단계 “${next.title}” 시작` });
     const out = await executeStep(env, deps, settings, task, { ...next, status: 'running', attempts: next.attempts + 1 });
     ran++;
     const t2 = deps.now();
     switch (out.kind) {
-      case 'done':
+      case 'done': {
         await setStep(env.DB, next.id, { status: 'done', output_text: redact(out.output.text, 1500), output_json: JSON.stringify(slimOutput(out.output)), error: null, finished_at: t2.toISOString() }, ['running']);
+        // 랭 4.1: 내부·외부 쓰기는 다시 읽어 확인(읽기 단계는 not_needed)
+        const v = await verifyAfterRun(env, deps, cur.tool, JSON.parse(cur.args_json) as Record<string, unknown>, out.output).catch((e) => ({ status: 'unknown' as const, detail: (e as Error).message }));
+        await setVerify(env, cur.id, v.status, v.detail);
         await saveCheckpoint(env.DB, t2, taskId);
         await recordActivity(env.DB, t2, { kind: 'step_done', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `${next.seq}단계 “${next.title}” 완료` });
         break;
+      }
       case 'blocked':
         await setStep(env.DB, next.id, { status: 'skipped', error: out.reason, finished_at: t2.toISOString() }, ['running']);
         await saveCheckpoint(env.DB, t2, taskId);
@@ -221,6 +256,11 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
         }
         await setStep(env.DB, next.id, { status: 'failed', error: out.error, finished_at: t2.toISOString() }, ['running']);
         await saveCheckpoint(env.DB, t2, taskId);
+        if (graphMode && cur.on_failure !== 'stop') {
+          // 랭 4.1: 이 단계에 기대는 단계만 막고 독립 단계는 계속(다음 반복에서 막힘 처리)
+          await recordActivity(env.DB, t2, { kind: 'step_failed', actor: 'system', taskId, stepId: next.id, tool: next.tool, summary: `“${next.title}” 실패(의존 단계만 막음): ${out.error}` });
+          break;
+        }
         await transition(env.DB, t2, taskId, ['running'], 'failed', { error_message: `${next.seq}단계 “${next.title}” 실패: ${out.error}`, lease_until: null });
         await recordActivity(env.DB, t2, { kind: 'task_failed', actor: 'system', taskId, stepId: next.id, tool: next.tool, summary: `“${task.title}” 실패: ${next.title} — ${out.error}` });
         await notifyTask(env, deps, taskId, 'failed', opts.interactive);
@@ -255,8 +295,17 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
 async function finish(env: Env, deps: AppDeps, task: TaskRow, steps: StepRow[], interactive?: boolean) {
   const now = deps.now();
   const summary = buildReport(task, steps);
-  const ok = await transition(env.DB, now, task.id, ['running'], 'completed', { execution_summary: summary, completed_at: now.toISOString(), lease_until: null, waiting_reason: null, error_message: null });
+  // 랭 4.1: 최종 결과(부분 완료·거절·확인 불가는 성공이 아님). 의존성 방식에서 필수 단계가 하나도 성공 못 했으면 실패
+  const graphMode = steps.some((s) => s.depends_on != null);
+  const { outcome } = computeOutcome(steps.map(runStepOf));
+  const to = graphMode && outcome === 'failed' ? 'failed' : 'completed';
+  const ok = await transition(env.DB, now, task.id, ['running'], to, { execution_summary: `${summary}\n결과: ${OUTCOME_LABEL[outcome]}`, completed_at: now.toISOString(), lease_until: null, waiting_reason: null, error_message: to === 'failed' ? '필수 단계가 하나도 성공하지 못했어요.' : null });
   if (!ok) return;
+  if (await featureOn(env.DB, 'verify')) await run(env.DB, `UPDATE agent_tasks SET outcome = ? WHERE id = ?`, outcome, task.id);
+  if (to === 'failed') {
+    await notifyTask(env, deps, task.id, 'failed', interactive);
+    return;
+  }
   await saveCheckpoint(env.DB, now, task.id);
   await recordActivity(env.DB, now, { kind: 'task_completed', actor: 'rang', taskId: task.id, goalId: task.goal_id, summary: `“${task.title}” 완료(${steps.filter((s) => s.status === 'done').length}/${steps.length}단계)` });
   await onTaskCompleted(env, now, task.id).catch((err) => console.error('goal_link_failed', (err as Error).message));

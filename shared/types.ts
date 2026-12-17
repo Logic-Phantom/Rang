@@ -437,6 +437,11 @@ export interface AgentStepDto {
   finishedAt: string | null;
   /** 사용자에게 넘긴 단계(로그인·직접 확인)의 안내 */
   handoff?: { title: string; links: SourceChip[]; checklist: string[] } | null;
+  /** 랭 4.1: 선행 단계 번호(null = 이전 방식), 필수 여부, 실행 후 검증 상태 */
+  dependsOn?: number[] | null;
+  required?: boolean;
+  verifyStatus?: StepVerifyStatus | string | null;
+  verifyDetail?: string | null;
 }
 export interface AgentTaskDto {
   id: string;
@@ -461,6 +466,8 @@ export interface AgentTaskDto {
   approvalState: 'none' | 'waiting' | 'approved' | 'rejected';
   waitingReason: string | null;
   lastActivityAt: string;
+  /** 랭 4.1: 최종 결과(상태 11종과 별개). 부분 완료·거절·확인 불가는 성공이 아니다 */
+  outcome?: TaskOutcome | null;
   steps: AgentStepDto[];
 }
 
@@ -607,3 +614,23 @@ export interface AgentOverviewDto {
   suggestion: { id: string; title: string; reason: string } | null;
   system: { overall: HealthState; at: string | null; issues: string[] };
 }
+
+// ---------------- 랭 4.1 ----------------
+export type StepVerifyStatus = 'not_needed' | 'pending' | 'verified' | 'mismatch' | 'unknown' | 'blocked';
+export type TaskOutcome = 'succeeded' | 'partial' | 'rejected' | 'failed' | 'unknown' | 'cancelled';
+export const STEP_VERIFY_LABEL: Record<StepVerifyStatus, string> = {
+  not_needed: '',
+  pending: '추적 중',
+  verified: '확인됨',
+  mismatch: '결과 다름',
+  unknown: '확인 불가',
+  blocked: '선행 단계 때문에 막힘',
+};
+export const TASK_OUTCOME_LABEL: Record<TaskOutcome, string> = {
+  succeeded: '모두 확인됨',
+  partial: '부분 완료',
+  rejected: '거절됨',
+  failed: '실패',
+  unknown: '확인 불가',
+  cancelled: '취소됨',
+};

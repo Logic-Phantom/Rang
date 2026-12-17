@@ -408,6 +408,9 @@ export const COPY = {
 
   // 랭 3.0: 여러 단계 작업·커넥터 허브·목표·제안·자기 진단
   agent: {
+    outcome: (label: string) => `결과 ${label}`,
+    dependsOn: (seqs: number[]) => `${seqs.join('·')}단계 뒤`,
+    optional: '선택',
     tasks: 'AGENT TASKS',
     cardBand: 'TASK',
     tasksLead: '여러 단계로 맡긴 일. 단계마다 결과를 저장하고, 외부에 영향을 주는 단계는 승인 뒤에만 실행합니다.',

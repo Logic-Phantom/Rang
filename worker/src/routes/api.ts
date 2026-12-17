@@ -52,6 +52,8 @@ import { agent3Routes } from './agent3';
 import { lifeRoutes } from './life';
 import { pairSessionRoutes } from './pair';
 import { guardApproval, onApprovalResolved } from '../taskengine/control';
+import { checkCard, recordCardVerification, reissueCalendarCard } from '../verify/card';
+import { VERIFY_LABEL, verifyAfterRun } from '../verify/check';
 
 async function settingsOf(env: Env): Promise<SettingsDto> {
   return { ...DEFAULT_SETTINGS, ...(await getSetting<Partial<SettingsDto>>(env.DB, SETTINGS_KEY, {})) };
@@ -135,15 +137,30 @@ export function apiRoutes(deps: AppDeps) {
     // 랭 3.0: 작업 단계 카드면 작업이 멈춤·취소·만료됐는지, 카드 내용이 실행할 내용과 같은지 먼저 본다
     const refused = await guardApproval(c.env, now, row);
     if (refused) throw conflict(refused);
+    // 랭 4.1: 만료·내용 변조·대상 변경을 캐시 없이 다시 확인한다. 대상이 바뀌었으면 새 카드로 다시 보여 준다
+    const card = await checkCard(c.env, deps, row.id);
+    if (!card.ok) {
+      const newCardId = card.reissue ? await reissueCalendarCard(c.env, deps, row.id).catch(() => null) : null;
+      await audit(c.env.DB, now, 'task.approve.refused', row.id, card.code);
+      throw conflict(card.reason, { code: card.code, newCardId });
+    }
     // 원자적으로 차지한다: 승인 버튼을 두 번 눌러도(두 탭·재전송) 실행은 한 번만
     const claimed = (await run(c.env.DB, `UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ? AND status = 'awaiting_approval'`, now.toISOString(), row.id)).meta.changes > 0;
     if (!claimed) throw conflict('이미 처리된 작업입니다.');
     await addTaskEvent(c.env.DB, now, row.id, 'approved', voice ? '승인함(음성)' : '승인함');
     await audit(c.env.DB, now, voice ? 'task.approve.voice' : 'task.approve', row.id, row.tool);
     try {
-      const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, JSON.parse(row.plan_json), row.id);
+      const args = JSON.parse(row.plan_json) as Record<string, unknown>;
+      const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, args, row.id);
       const f = out.facts as { ok?: boolean; pending?: boolean };
-      const ok = f.ok !== false;
+      // 랭 4.1: 실행 결과를 캐시 없이 다시 읽어 확인한다(성공이라 말하기 전에)
+      const verify = await verifyAfterRun(c.env, deps, row.tool, args, out);
+      await recordCardVerification(c.env, row.id, verify.status, verify.detail);
+      if (verify.status === 'mismatch' || verify.status === 'unknown') {
+        out.text = `${out.text}\n확인 결과: ${VERIFY_LABEL[verify.status]} — ${verify.detail}`.trim();
+        out.alert = true;
+      }
+      const ok = f.ok !== false && verify.status !== 'mismatch';
       if (ok && f.pending) {
         // 외부 실행이 접수만 됐다: 작업은 running 으로 두고 실행 추적기가 끝날 때 done/failed 로 닫는다
         await setTaskStatus(c.env.DB, deps.now(), row.id, 'running', out.facts);
@@ -153,7 +170,7 @@ export function apiRoutes(deps: AppDeps) {
         await setTaskStatus(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.facts);
       }
       // 랭 3.0: 작업 단계 카드였다면 단계 결과를 남기고 작업을 이어 간다(아니면 아무 일도 하지 않음)
-      await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok, pending: ok && !!f.pending, text: out.text, voice }).catch(() => undefined);
+      await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok, pending: ok && !!f.pending, text: out.text, voice, verify }).catch(() => undefined);
     } catch (err) {
       await addTaskEvent(c.env.DB, deps.now(), row.id, 'failed', `실행 실패: ${redact((err as Error).message, 120)}`);
       await setTaskStatus(c.env.DB, deps.now(), row.id, 'failed');

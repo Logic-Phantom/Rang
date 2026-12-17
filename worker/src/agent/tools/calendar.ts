@@ -3,13 +3,14 @@
 import { z } from 'zod';
 import type { SourceChip } from '../../../../shared/types';
 import { pokeAgenda } from '../../agenda/Agenda';
-import { CalendarNotConnected, calendarStatus, createEvent, deleteEvent, listEvents, notConnectedText, overlaps, updateEvent, type CalEvent } from '../../connectors/gcal';
-import { run } from '../../lib/db';
+import { CalendarNotConnected, calendarStatus, createEvent, deleteEvent, findByRangKey, getEvent, listEvents, notConnectedText, overlaps, updateEvent, type CalEvent } from '../../connectors/gcal';
+import { first, run } from '../../lib/db';
 import { fmtKst, fromKst, kstParts } from '../../lib/time';
 import { similarity } from '../../memory/memory2';
 import { createTask } from '../repo';
 import { parseWhen } from '../timeparse';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
+import { withEffect } from '../../verify/effects';
 
 const CAL_CHIP: SourceChip = { label: 'Google 캘린더', href: 'https://calendar.google.com/' };
 const hm = (iso: string) => {
@@ -67,7 +68,15 @@ async function findEvent(ctx: ToolContext, query: string): Promise<{ hit: CalEve
   const now = ctx.deps.now();
   const p = kstParts(now);
   const events = await listEvents(ctx.env, ctx.deps, fromKst(p.y, p.m, p.d), new Date(now.getTime() + 30 * 86400_000));
-  const q = query.replace(/(일정|약속|회의|미팅|을|를|은|는|좀|해\s*줘|해줘|취소|삭제|지워|옮겨|바꿔|변경|미뤄|당겨|으로|로)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // \b 는 한글 뒤에서 맞지 않는다 → 공백·끝 앞에서만 떼고, 날짜·시각 표현도 이름 비교에서 뺀다
+  const q =
+    query
+      .replace(/(오늘|내일|모레|이번\s*주|다음\s*주|\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일|오전|오후|저녁|아침|\d{1,2}\s*시(\s*\d{1,2}\s*분|\s*반)?)(으로|로|에)?/g, ' ')
+      .replace(/\s*(취소|삭제|지워|옮겨|바꿔|변경|미뤄|당겨|빼)[가-힣\s]*$/, ' ')
+      .replace(/(일정|약속|회의|미팅|좀)(을|를|은|는|으로|로)?(?=\s|$)/g, ' ')
+      .replace(/(을|를|은|는|으로|로)(?=\s|$)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || query.trim();
   const day = /(오늘|내일|모레|\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일)/.test(query) ? rangeOf(query, now) : null;
   const pool = day ? events.filter((e) => new Date(e.start) < day.to && new Date(e.end) > day.from) : events;
   const scored = pool.map((e) => ({ e, s: e.title.includes(q) || (q && q.includes(e.title)) ? 1 : similarity(e.title, q) })).filter((x) => x.s >= 0.4);
@@ -185,11 +194,23 @@ export const calendarCreate: ToolDef<z.infer<typeof createArgs>> = {
     const w = args.start && args.end ? { start: args.start, end: args.end, allDay: !!args.allDay } : resolveWhen(args.when, ctx.deps.now(), args.durationMin ?? 60);
     if (!w) return { facts: { ok: false }, sensitive: [], text: say(ctx, '일정 시각을 이해하지 못해 만들지 않았어요.', '시각을 못 알아들어서 안 만들었어.'), sources: [] };
     try {
-      const e = await createEvent(ctx.env, ctx.deps, { title: args.title, start: w.start, end: w.end, allDay: w.allDay });
+      // 승인 카드 id 를 멱등 키로: 응답이 끊겨 다시 승인·재시도해도 일정은 하나만(R41-01)
+      const rangKey = ctx.taskId ? `rk_${ctx.taskId}` : undefined;
+      let e: Awaited<ReturnType<typeof createEvent>>;
+      if (rangKey) {
+        const r = await withEffect(ctx.env, ctx.deps.now, { key: `gcal:create:${rangKey}`, tool: 'calendar_create', cardId: ctx.taskId, targetRef: 'gcal:new' }, () => createEvent(ctx.env, ctx.deps, { title: args.title, start: w.start, end: w.end, allDay: w.allDay, rangKey }), () => findByRangKey(ctx.env, ctx.deps, rangKey));
+        if (r.kind === 'unknown') return { facts: { ok: false, unknown: true }, sensitive: [], text: r.detail, sources: [CAL_CHIP], alert: true };
+        if (r.kind === 'already') {
+          const got = await getEvent(ctx.env, ctx.deps, r.externalId);
+          if (!got) return { facts: { ok: false, unknown: true }, sensitive: [], text: say(ctx, '앞선 요청으로 만든 일정을 다시 확인하지 못했어요. 캘린더에서 직접 확인해 주세요.', '앞서 만든 일정을 다시 확인 못 했어. 캘린더에서 봐 줘.'), sources: [CAL_CHIP], alert: true };
+          e = got;
+        } else e = r.value;
+      } else e = await createEvent(ctx.env, ctx.deps, { title: args.title, start: w.start, end: w.end, allDay: w.allDay });
       let reminder = '';
       if (args.remindBeforeMin !== undefined && !w.allDay) {
         const at = new Date(new Date(w.start).getTime() - args.remindBeforeMin * 60_000);
-        if (at > ctx.deps.now()) {
+        const dupReminder = await first<{ id: string }>(ctx.env.DB, `SELECT id FROM tasks WHERE tool = 'reminder' AND status = 'planned' AND plan_json LIKE ?`, `%"eventId":${JSON.stringify(e.id)}%`);
+        if (at > ctx.deps.now() && !dupReminder) {
           await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${args.title}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: `${args.title} ${args.remindBeforeMin}분 전`, eventId: e.id }, what: `${fmtKst(at)}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: at.toISOString() });
           await pokeAgenda(ctx.env).catch(() => undefined);
           reminder = ` ${args.remindBeforeMin}분 전에 알려 드릴게요.`;
@@ -287,6 +308,7 @@ export const calendarDelete: ToolDef<z.infer<typeof deleteArgs>> = {
     try {
       const r = await deleteEvent(ctx.env, ctx.deps, args.eventId, args.etag ?? null);
       if (r === 'conflict') return { facts: { ok: false, conflict: true }, sensitive: [], text: say(ctx, '승인하는 사이에 일정이 바뀌어서 지우지 않았어요.', '그사이 일정이 바뀌어서 안 지웠어.'), sources: [CAL_CHIP], alert: true };
+      if (r === 'forbidden') return { facts: { ok: false, forbidden: true }, sensitive: [], text: say(ctx, '이 일정을 지울 권한이 없어 지우지 않았어요(공유받은 일정이나 읽기 전용 캘린더). 일정은 그대로 있어요.', '지울 권한이 없어서 안 지웠어. 일정은 그대로야.'), sources: [CAL_CHIP], alert: true };
       // 연결된 예약 알림도 정리
       await run(ctx.env.DB, `UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE tool = 'reminder' AND status = 'planned' AND plan_json LIKE ?`, ctx.deps.now().toISOString(), `%"eventId":${JSON.stringify(args.eventId)}%`);
       return { facts: { ok: true, deleted: r === 'deleted' }, sensitive: [], text: r === 'deleted' ? say(ctx, `“${args.title ?? '일정'}”을 지웠어요.`, `“${args.title ?? '일정'}” 지웠어.`) : say(ctx, '그 일정은 이미 없어요.', '그 일정 이미 없어.'), sources: [CAL_CHIP] };

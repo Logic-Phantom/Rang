@@ -4,6 +4,21 @@ import { all, first, run, type Db } from '../lib/db';
 import { newId } from '../lib/time';
 import { getTool } from '../agent/tools/registry';
 import { canTransition, OPEN_STATUSES } from './states';
+import { validateGraph, type RunStep } from '../verify/graph';
+import { featureOn } from '../lib/features';
+
+export class PlanGraphError extends Error {}
+
+/** 저장된 단계 → 의존성 계산용 */
+export function runStepOf(s: StepRow): RunStep {
+  let deps: number[] | null;
+  try {
+    deps = s.depends_on != null ? (JSON.parse(s.depends_on) as number[]) : null;
+  } catch {
+    deps = null;
+  }
+  return { seq: s.seq, status: s.status, error: s.error, dependsOn: deps, required: s.required !== 0, onFailure: s.on_failure ?? 'block', onRejected: s.on_rejected ?? 'block', verifyStatus: s.verify_status ?? null };
+}
 
 export interface TaskRow {
   id: string;
@@ -53,6 +68,13 @@ export interface StepRow {
   approval_task_id: string | null;
   started_at: string | null;
   finished_at: string | null;
+  // 랭 4.1(0009). 이전 DB 에서는 undefined
+  depends_on?: string | null;
+  required?: number;
+  on_failure?: 'block' | 'stop';
+  on_rejected?: 'block' | 'stop';
+  verify_status?: string | null;
+  verify_detail?: string | null;
 }
 
 export interface PlanStepInput {
@@ -60,6 +82,11 @@ export interface PlanStepInput {
   tool: string;
   args: Record<string, unknown>;
   runIf?: StepRow['run_if'];
+  /** 랭 4.1: 선행 단계 번호(1부터). 하나라도 있으면 의존성 방식으로 실행한다 */
+  dependsOn?: number[];
+  required?: boolean;
+  onFailure?: 'block' | 'stop';
+  onRejected?: 'block' | 'stop';
 }
 export interface PlanInput {
   title: string;
@@ -69,21 +96,8 @@ export interface PlanInput {
   priority?: number;
 }
 
-/** 키 순서와 무관한 JSON(승인 카드와 실행 인자 비교용) */
-export function canonical(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (v && typeof v === 'object')
-    return `{${Object.keys(v as Record<string, unknown>)
-      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
-      .join(',')}}`;
-  return JSON.stringify(v ?? null);
-}
-export async function argsHash(args: unknown): Promise<string> {
-  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(args))));
-  return Array.from(d.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
-}
+export { canonical, argsHash } from '../lib/hash';
+import { argsHash } from '../lib/hash';
 
 /** 읽기 전용(A0) 도구는 끊긴 뒤 다시 돌려도 안전하다. 그 밖은 외부 결과를 모르면 사용자에게 묻는다 */
 export const isResumable = (risk: Risk) => risk === 'A0';
@@ -95,6 +109,15 @@ export async function createAgentTask(
 ): Promise<{ id: string; created: boolean }> {
   const existing = await first<{ id: string }>(db, `SELECT id FROM agent_tasks WHERE idempotency_key = ?`, input.idempotencyKey);
   if (existing) return { id: existing.id, created: false };
+  // 랭 4.1: 의존성 검사(없는 참조·자기 참조·순환 거절) 후 선행이 먼저 오도록 정렬
+  const graph = input.plan.steps.some((s) => s.dependsOn !== undefined || s.required !== undefined || s.onFailure !== undefined || s.onRejected !== undefined);
+  if (graph) {
+    const v = validateGraph(input.plan.steps);
+    if (!v.ok) throw new PlanGraphError(v.error.message);
+    if (!(await featureOn(db, 'verify'))) throw new PlanGraphError('단계 의존성 기능이 꺼져 있어요(0009 마이그레이션 전이거나 롤백 플래그).');
+    const newSeq = new Map(v.order.map((old, i) => [old, i + 1]));
+    input = { ...input, plan: { ...input.plan, steps: v.order.map((old) => { const st = input.plan.steps[old - 1]!; return { ...st, dependsOn: (st.dependsOn ?? []).map((d) => newSeq.get(d)!) }; }) } };
+  }
   const id = newId('at');
   const at = now.toISOString();
   const status = input.status ?? 'queued';
@@ -112,9 +135,13 @@ export async function createAgentTask(
     const tool = getTool(s.tool);
     const risk: Risk = tool?.risk ?? 'A4';
     stmts.push(
-      db
-        .prepare(`INSERT INTO agent_task_steps (id, task_id, seq, title, tool, args_json, args_hash, run_if, risk, requires_approval, status, resumable) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .bind(newId('st'), id, seq, s.title.slice(0, 80), s.tool, JSON.stringify(s.args), await argsHash(s.args), s.runIf ?? 'always', risk, risk === 'A2' || risk === 'A3' ? 1 : 0, 'pending', isResumable(risk) ? 1 : 0),
+      graph
+        ? db
+            .prepare(`INSERT INTO agent_task_steps (id, task_id, seq, title, tool, args_json, args_hash, run_if, risk, requires_approval, status, resumable, depends_on, required, on_failure, on_rejected) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(newId('st'), id, seq, s.title.slice(0, 80), s.tool, JSON.stringify(s.args), await argsHash(s.args), 'always', risk, risk === 'A2' || risk === 'A3' ? 1 : 0, 'pending', isResumable(risk) ? 1 : 0, JSON.stringify(s.dependsOn ?? []), s.required === false ? 0 : 1, s.onFailure ?? 'block', s.onRejected ?? 'block')
+        : db
+            .prepare(`INSERT INTO agent_task_steps (id, task_id, seq, title, tool, args_json, args_hash, run_if, risk, requires_approval, status, resumable) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(newId('st'), id, seq, s.title.slice(0, 80), s.tool, JSON.stringify(s.args), await argsHash(s.args), s.runIf ?? 'always', risk, risk === 'A2' || risk === 'A3' ? 1 : 0, 'pending', isResumable(risk) ? 1 : 0),
     );
   }
   try {
@@ -205,6 +232,7 @@ export function toDto(t: TaskRow, steps: StepRow[]): AgentTaskDto {
     approvalState: t.approval_state,
     waitingReason: t.waiting_reason,
     lastActivityAt: t.last_activity_at,
+    outcome: (t as TaskRow & { outcome?: AgentTaskDto['outcome'] }).outcome ?? null,
     steps: steps.map((s) => ({
       id: s.id,
       seq: s.seq,
@@ -221,6 +249,10 @@ export function toDto(t: TaskRow, steps: StepRow[]): AgentTaskDto {
       startedAt: s.started_at,
       finishedAt: s.finished_at,
       handoff: handoffOf(s),
+      dependsOn: runStepOf(s).dependsOn,
+      required: s.required !== 0,
+      verifyStatus: s.verify_status ?? null,
+      verifyDetail: s.verify_detail ?? null,
     })),
   };
 }
@@ -253,4 +285,10 @@ export const openTasks = (db: Db) => listAgentTasks(db, { statuses: OPEN_STATUSE
 /** 끝난 지 180일 지난 작업은 지운다(단계는 CASCADE) */
 export async function pruneAgentTasks(db: Db, now: Date): Promise<number> {
   return (await run(db, `DELETE FROM agent_tasks WHERE status IN ('completed','failed','cancelled','expired') AND updated_at < ?`, new Date(now.getTime() - 180 * 86400_000).toISOString())).meta.changes;
+}
+
+/** 단계 검증 상태 저장(랭 4.1 표가 없으면 아무것도 하지 않음) */
+export async function setVerify(env: { DB: Db }, stepId: string, status: string, detail: string): Promise<void> {
+  if (!(await featureOn(env.DB, 'verify'))) return;
+  await run(env.DB, `UPDATE agent_task_steps SET verify_status = ?, verify_detail = ? WHERE id = ?`, status, detail.slice(0, 200), stepId);
 }

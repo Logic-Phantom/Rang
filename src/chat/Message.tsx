@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { COPY } from '@/copy';
 import { kstHm } from '@/lib/time';
 import { MEMORY_CATEGORIES, MEMORY_CATEGORY_LABEL, MEMORY_IMPORTANCE, MEMORY_IMPORTANCE_LABEL, MEMORY_KIND_LABEL, RISK_LABEL, type MemoryCategory, type MemoryImportance, type SourceChip, type TaskDto } from '@shared/types';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { refreshSession } from '@/app/session';
 import type { ChatMessage } from './useChat';
@@ -162,6 +162,12 @@ export function ApprovalCard({ task, onDone, onEdit }: { task: TaskDto; onDone: 
       void refreshSession();
     } catch (e) {
       setErr((e as Error).message);
+      // 랭 4.1: 승인 직전 대상이 바뀌었으면 서버가 새 카드를 만들었다 → 그 카드로 바꿔 변경 전후를 다시 보여 준다
+      const newId = e instanceof ApiError ? (e.details as { newCardId?: string } | undefined)?.newCardId : undefined;
+      if (newId) {
+        const fresh = (await api<TaskDto[]>('/api/tasks').catch(() => [] as TaskDto[])).find((x) => x.id === newId);
+        if (fresh) onDone(fresh);
+      }
     } finally {
       setBusy(false);
     }
