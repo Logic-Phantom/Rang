@@ -11,7 +11,7 @@ const WIDTHS = [
 ];
 // 화면마다 얼굴과 겹치면 안 되는 요소
 const UI = {
-  login: ['.login-top', '.login-title', '.login-form', '.login-foot'],
+  login: ['.login-top', '.login-form', '.login-foot'],
   console: ['.topbar', '.greet .g1', '.greet .g2', '.readouts', '.panel'],
 };
 // 기대하는 탭 순서(앞부분): 접근 가능한 이름이나 id

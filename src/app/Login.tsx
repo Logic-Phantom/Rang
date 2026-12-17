@@ -126,9 +126,8 @@ export function Login({ demo }: { demo: boolean }) {
         qrRatio={wide ? 0.46 : 0.6}
         qrCaption={pair ? COPY.pair.loginWait(fmtLeft(left)) : undefined}
       />
-      <h1 className="login-title rise" style={{ '--i': 0 } as React.CSSProperties}>
-        <span className="t-name">{COPY.brand.name}</span>
-      </h1>
+      {/* 화면에 보이는 '랭' 제목은 두지 않는다(사용자 요청). 화면 읽기용 제목만 남긴다 */}
+      <h1 className="sr-only">{COPY.brand.name}</h1>
       <form
         className="login-form rise"
         style={{ '--i': 1 } as React.CSSProperties}

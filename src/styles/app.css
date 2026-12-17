@@ -752,26 +752,6 @@ p {
   position: absolute;
   inset: 0;
 }
-.login-title {
-  grid-column: 1 / span 4;
-  grid-row: 2;
-  align-self: center;
-  position: relative;
-  z-index: 3;
-  font-weight: 300;
-}
-.t-name {
-  display: block;
-  font-size: 120px;
-  line-height: 1;
-  letter-spacing: -0.04em;
-}
-.t-tag {
-  display: block;
-  margin-top: 16px;
-  font-size: 20px;
-  color: var(--ink-2);
-}
 .login-form {
   grid-column: 9 / span 4;
   grid-row: 2;
@@ -805,27 +785,13 @@ p {
   .login[data-keyboard='true'] .login-face {
     height: 35dvh;
   }
-  .login-title,
   .login-form {
     align-self: stretch;
-  }
-  .login-title {
-    margin-top: 8px;
-  }
-  .t-name {
-    font-size: 72px;
-  }
-  .t-tag {
-    margin-top: 8px;
-    font-size: 15px;
   }
   .login-form {
     margin-top: 20px;
     max-width: 480px;
     gap: 12px;
-  }
-  .t-name {
-    font-size: 72px;
   }
   .login-foot {
     margin-top: 24px;
