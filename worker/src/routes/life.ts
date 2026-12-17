@@ -83,7 +83,30 @@ const lifeInput = z.object({
   notes: z.string().max(500).nullable().optional(),
   alertOffsets: offsets.optional(),
 });
-const lifePatch = lifeInput.omit({ kind: true }).partial().extend({ status: z.enum(['active', 'ended', 'archived']).optional(), fixedcostRef: z.string().max(80).nullable().optional() });
+// PATCH 는 기본값 없이(zod 4 는 partial 뒤에도 default 를 채워 넣어 빠진 칸을 덮어쓴다)
+const lifePatch = z.object({
+  name: z.string().min(1).max(80).optional(),
+  vendor: z.string().max(60).nullable().optional(),
+  amountMinor: z.number().int().min(0).max(1e12).nullable().optional(),
+  currency: z.string().regex(/^[A-Z]{3}$/).optional(),
+  cycle: z.enum(['monthly', 'yearly', 'weekly', 'once']).nullable().optional(),
+  dates: z.record(z.string().max(40), date).optional(),
+  url: z.string().url().max(500).nullable().optional(),
+  phone: z.string().max(20).nullable().optional(),
+  reference: z.string().max(20).nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+  alertOffsets: offsets.optional(),
+  status: z.enum(['active', 'ended', 'archived']).optional(),
+  fixedcostRef: z.string().max(80).nullable().optional(),
+});
+const datePatch = z.object({
+  month: z.number().int().min(1).max(12).optional(),
+  day: z.number().int().min(1).max(31).optional(),
+  repeatYearly: z.boolean().optional(),
+  label: z.string().max(80).optional(),
+  alertOffsets: offsets.optional(),
+  solarOverride: date.nullable().optional(),
+});
 const personInput = z.object({ displayName: z.string().min(1).max(40), relationship: z.enum(RELATIONSHIP_TYPES), notes: z.string().max(300).nullable().optional(), allowDuplicate: z.boolean().optional() });
 const dateInput = z.object({
   personId: z.string().max(40).nullable().default(null),
@@ -194,7 +217,7 @@ export function lifeRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>, dep
     await pokeAgenda(c.env).catch(() => undefined);
     return c.json({ ok: true, data: d });
   });
-  app.patch('/api/dates/:id', async (c) => c.json({ ok: true, data: await guard(updateDate(c.env, deps.now(), c.req.param('id'), dateInput.pick({ month: true, day: true, repeatYearly: true, label: true, alertOffsets: true, solarOverride: true }).partial().parse(await c.req.json()))) }));
+  app.patch('/api/dates/:id', async (c) => c.json({ ok: true, data: await guard(updateDate(c.env, deps.now(), c.req.param('id'), datePatch.parse(await c.req.json()))) }));
   app.delete('/api/dates/:id', async (c) => {
     if (!(await deleteDate(c.env.DB, c.req.param('id')))) throw notFound();
     return c.json({ ok: true, data: { deleted: true } });
@@ -255,7 +278,7 @@ export function lifeRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>, dep
     return c.json({ ok: true, data: out });
   });
   app.get('/api/mail/status', (c) => {
-    const data: MailStatusDto = { gmailAvailable: false, reason: 'Gmail 연결은 기본 꺼짐이에요. 메일 내용을 붙여 넣거나 .eml 파일로 가져오면 같은 방식으로 정리돼요(docs/RANG4_GMAIL.md).', manualImport: true };
+    const data: MailStatusDto = { gmailAvailable: false, reason: 'Gmail 연결은 기본 꺼짐이에요. 메일 내용을 붙여 넣거나 .eml 파일로 가져오면 같은 방식으로 정리돼요.', manualImport: true };
     return c.json({ ok: true, data });
   });
 }

@@ -1,4 +1,5 @@
 // 화면 문구는 모두 여기 한 곳에 둔다. 화면 코드에 문장을 직접 쓰지 않는다.
+import { topicJosa } from '@shared/life';
 // 톤: 짧고 정확한 존댓말. 감탄사·이모지·들뜬 말투 없음.
 // 영문은 상태 표시와 모노 라벨에만 쓴다(이유: docs/DESIGN_CHECK.md). 영문 상태에는 스크린리더용 한국어 라벨을 함께 둔다.
 import type { FaceState } from '@shared/types';
@@ -223,7 +224,7 @@ export const COPY = {
     emlUnsupported: (cs: string) => `${cs} 문자 집합 메일은 읽지 못합니다. 메일 본문을 복사해 붙여 넣어 주세요.`,
     tooBig: '파일이 너무 큽니다.',
     duplicate: '이미 받아 둔 항목입니다.',
-    sensitiveDropped: (s: string) => `${s}은(는) 저장하지 않았습니다.`,
+    sensitiveDropped: (s: string) => `${s}${topicJosa(s)} 저장하지 않았습니다.`,
     inboxEmpty: '확인할 항목이 없습니다.',
     needsConfirm: '확인 필요',
     classified: '분류됨',

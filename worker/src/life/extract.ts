@@ -33,7 +33,7 @@ const KIND_RULES: { kind: InboxKind; re: RegExp; weight: number }[] = [
   { kind: 'reservation', re: /(예약[이가]?\s*(확정|완료|번호|안내|되었|됐)|예약되었|예약하신|체크인|check-in|booking|reservation)/i, weight: 3 },
   { kind: 'travel', re: /(항공|비행기|탑승|여행|호텔|숙소|에어비앤비|airbnb|flight|itinerary|여권)/i, weight: 2 },
   { kind: 'receipt', re: /(영수증|결제\s*완료|승인\s*번호|합계|부가세|카드\s*승인|receipt|paid)/i, weight: 3 },
-  { kind: 'purchase', re: /(주문\s*(완료|번호|내역)|구매\s*(완료|내역)|order\s*(confirmed|number))/i, weight: 3 },
+  { kind: 'purchase', re: /(주문\s*(완료|번호|내역)|주문하신|구매\s*(완료|내역)|반품|교환\s*(가능|기한)|환불|order\s*(confirmed|number))/i, weight: 3 },
   { kind: 'document', re: /(여권|운전\s*면허|면허\s*갱신|증명서|신분증|회원권|자격증|공문|고지서|통지서)/, weight: 2 },
   { kind: 'appointment', re: /(약속|진료|병원\s*예약|면접|미팅|모임|만나기로)/, weight: 2 },
   { kind: 'restaurant', re: /(맛집|식당|카페|레스토랑|메뉴|가\s*보고\s*싶|가\s*볼래|다음에\s*가)/, weight: 2 },

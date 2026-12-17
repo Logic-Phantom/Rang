@@ -155,7 +155,7 @@ export async function upcoming(env: Env, now: Date, days = 30): Promise<Upcoming
       continue;
     }
     if (d.daysLeft == null || d.daysLeft > days) continue;
-    out.push({ ref: d.id, type: 'date', kind: d.kind, title: `${d.personName ? `${d.personName} ` : ''}${d.label || DATE_KIND_LABEL[d.kind]}`, date: d.nextDate, daysLeft: d.daysLeft, label: DATE_KIND_LABEL[d.kind], href: '/life' });
+    out.push({ ref: d.id, type: 'date', kind: d.kind, title: `${d.personName ? `${d.personName} ` : ''}${d.label || DATE_KIND_LABEL[d.kind]}`, date: d.nextDate, daysLeft: d.daysLeft, label: d.calendarType === 'lunar' ? '음력' : d.repeatYearly ? '매년' : DATE_KIND_LABEL[d.kind], href: '/life' });
   }
   for (const pw of await listPrice(env, now)) {
     if (pw.targetReached && !pw.stale) out.push({ ref: pw.id, type: 'price', kind: 'price', title: pw.name, date: null, daysLeft: null, label: `목표 가격 도달 ${formatMoney(pw.lastPriceMinor, pw.currency)}`, href: '/life' });

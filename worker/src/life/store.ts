@@ -596,7 +596,7 @@ export async function priceDto(env: Env, r: PriceRow, now: Date): Promise<PriceW
     lastOkAt: r.last_ok_at,
     lastTryAt: r.last_try_at,
     lastResult: r.last_result,
-    stale: !r.last_ok_at || now.getTime() - new Date(r.last_ok_at).getTime() > PRICE_STALE_MS,
+    stale: !!r.last_ok_at && now.getTime() - new Date(r.last_ok_at).getTime() > PRICE_STALE_MS,
     targetReached: r.target_minor != null && r.last_price_minor != null && r.last_price_minor <= r.target_minor,
     checkHours: r.check_hours,
     history: hist.map((h) => ({ at: h.observed_at, priceMinor: h.price_minor, method: h.method })),

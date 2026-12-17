@@ -129,6 +129,17 @@ describe('사람·기념일', () => {
     expect(up.find((u) => u.ref === d.id)).toMatchObject({ date: '2027-01-21' });
   });
 
+  it('일부만 고치는 PATCH 는 빠진 칸(이름·날짜)을 지우지 않는다', async () => {
+    const h = await setup();
+    const p = await data<PersonDto>(await h.request('POST', '/api/people', { displayName: '테스트', relationship: 'friend' }));
+    const d = await data<{ id: string }>(await h.request('POST', '/api/dates', { personId: p.id, kind: 'anniversary', calendarType: 'lunar', month: 1, day: 3, repeatYearly: false, label: '음력 기념일' }));
+    const after = await data<{ label: string; repeatYearly: boolean; solarOverride: string }>(await h.request('PATCH', `/api/dates/${d.id}`, { solarOverride: '2027-01-31' }));
+    expect(after).toMatchObject({ label: '음력 기념일', repeatYearly: false, solarOverride: '2027-01-31' });
+    const rec = await data<LifeRecordDto>(await h.request('POST', '/api/life/records', { kind: 'subscription', name: '테스트', currency: 'USD', amountMinor: 999, cycle: 'monthly', dates: { nextPaymentDate: '2026-12-20' } }));
+    const ended = await data<LifeRecordDto>(await h.request('PATCH', `/api/life/records/${rec.id}`, { status: 'ended' }));
+    expect(ended).toMatchObject({ status: 'ended', currency: 'USD', dates: { nextPaymentDate: '2026-12-20' } });
+  });
+
   it('같은 이름은 중복 경고', async () => {
     const h = await setup();
     await h.request('POST', '/api/people', { displayName: '민지', relationship: 'friend' });
@@ -177,6 +188,13 @@ describe('대화·내보내기·삭제', () => {
     expect(a).toContain('Inbox');
     const list = await data<InboxItemDto[]>(await h.request('GET', '/api/inbox'));
     expect(list).toHaveLength(1);
+    expect(list[0]!.title).not.toContain('저장해');
+    expect(list[0]!.kind).toBe('insurance');
+    await answerText(await h.chat('이 문자 내용 저장해 줘: [테스트몰] 주문하신 상품은 12월 22일까지 반품 가능합니다.'));
+    const ret = (await data<InboxItemDto[]>(await h.request('GET', '/api/inbox'))).find((i) => i.title.includes('테스트몰'))!;
+    expect(ret.kind).toBe('purchase');
+    expect(ret.title).toBe('테스트몰 구매');
+    expect(ret.fields.find((f) => f.key === 'returnDeadline')?.value).toBe('2026-12-22');
     await data(await h.request('POST', `/api/inbox/${list[0]!.id}/convert`, { target: 'life', lifeKind: 'insurance' }));
     expect(answerText(await h.chat('보험 정리해 줘'))).toContain('보험');
     expect(answerText(await h.chat('메일에서 예약 정보 찾아줘'))).toContain('Gmail');

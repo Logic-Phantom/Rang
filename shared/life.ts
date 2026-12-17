@@ -107,6 +107,13 @@ export const FIELD_SOURCE_LABEL: Record<FieldSource, string> = {
 };
 
 /** 추출한 값 하나. 날짜는 YYYY-MM-DD, 금액은 정수 최소 단위 */
+/** 받침에 따라 은/는 (한글이 아니면 "은(는)") */
+export function topicJosa(word: string): string {
+  const c = word.trim().slice(-1).charCodeAt(0);
+  if (c < 0xac00 || c > 0xd7a3) return '은(는)';
+  return (c - 0xac00) % 28 ? '은' : '는';
+}
+
 export interface ExtractedField {
   key: string;
   value: string | number | null;
