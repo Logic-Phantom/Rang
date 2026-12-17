@@ -506,7 +506,8 @@ export function terms(text: string): string[] {
       }
     }
     if ((w.length < 2 && !/[가-힣]/.test(w)) || STOP.has(w)) continue;
-    if (SOURCE_WORDS.some((s) => s.re.test(w)) && w.length <= 5) continue; // 출처 이름은 점수 대신 출처 고르기에
+    // 출처 이름 자체(블로그·저장소·드라이브 …)는 점수 대신 출처 고르기에. "레포볼트"처럼 출처 이름을 품은 다른 낱말은 둔다
+    if (SOURCE_WORDS.some((s) => { const m = s.re.exec(w); return Boolean(m) && m![0].length >= w.length - 1; })) continue;
     if (!out.includes(w)) out.push(w);
   }
   return out.slice(0, 12);
@@ -558,19 +559,101 @@ function snippetOf(body: string, ts: string[], max = 260): string {
   return p.trim() + (p.length >= max && !body.endsWith(p.slice(-20)) ? '…' : '');
 }
 
+/**
+ * 한글로 쓴 외래어("웨어로그")와 영어 이름("WearLog")을 맞춰 보는 거친 발음 뼈대.
+ * 모음은 버리고 자음을 비슷한 소리끼리 묶은 뒤(ㄹ/l/r → L, ㅂ/ㅍ/b/p/f/v → B …) 연달아 같은 것은 하나로 줄인다.
+ * 사전·AI 없이 글자 규칙만 쓴다. 뼈대가 3자 넘을 때만 비교해 우연히 맞는 일을 줄인다.
+ */
+const CHO = ['G', 'G', 'N', 'D', 'D', 'L', 'M', 'B', 'B', 'S', 'S', '', 'S', 'S', 'S', 'G', 'D', 'B', ''];
+const JONG = ['', 'G', 'G', 'G', 'N', 'N', 'N', 'D', 'L', 'L', 'L', 'L', 'L', 'L', 'L', 'L', 'M', 'B', 'B', 'D', 'D', 'N', 'D', 'D', 'G', 'D', 'B', ''];
+const W_VOWEL = new Set([9, 10, 11, 14, 15, 16]); // ㅘ ㅙ ㅚ ㅝ ㅞ ㅟ
+
+function squeeze(s: string): string {
+  return s.replace(/(.)\1+/g, '$1');
+}
+
+export function hangulSkeleton(word: string): string {
+  let out = '';
+  for (const ch of word) {
+    const c = ch.charCodeAt(0) - 0xac00;
+    if (c < 0 || c > 11171) continue;
+    const cho = Math.floor(c / 588);
+    const jung = Math.floor((c % 588) / 28);
+    out += (CHO[cho] ?? '') + (W_VOWEL.has(jung) ? 'W' : '') + (JONG[c % 28] ?? '');
+  }
+  return squeeze(out);
+}
+
+export function latinSkeleton(word: string): string {
+  const w = word.toLowerCase().replace(/[^a-z]/g, '');
+  const vowel = (i: number) => /[aeiouy]/.test(w[i] ?? '');
+  let out = '';
+  for (let i = 0; i < w.length; i++) {
+    const c = w[i]!;
+    const two = w.slice(i, i + 2);
+    if (two === 'ch' || two === 'sh') { out += 'S'; i++; continue; }
+    if (two === 'th') { out += 'D'; i++; continue; }
+    if (two === 'ph') { out += 'B'; i++; continue; }
+    if (two === 'ck') { out += 'G'; i++; continue; }
+    if (two === 'ng') { out += /[eiy]/.test(w[i + 2] ?? '') ? 'NS' : 'N'; i++; continue; } // strange·change 의 g 는 ㅈ
+    if (two === 'ge' && i + 2 === w.length) { out += 'S'; i++; continue; } // image·page
+    if (two === 'gh') { i++; continue; }
+    if (vowel(i) || c === 'h') continue;
+    if (c === 'r' && i > 0 && vowel(i - 1) && !vowel(i + 1)) continue; // wear·star 의 r 은 한글로 안 적는다
+    if (c === 'w') { if (vowel(i + 1)) out += 'W'; continue; }
+    if (c === 'c') { out += /[eiy]/.test(w[i + 1] ?? '') ? 'S' : 'G'; continue; }
+    if (c === 'x') { out += 'GS'; continue; }
+    out += 'bpfv'.includes(c) ? 'B' : 'dt'.includes(c) ? 'D' : 'gkq'.includes(c) ? 'G' : 'sjz'.includes(c) ? 'S' : 'lr'.includes(c) ? 'L' : c.toUpperCase();
+  }
+  return squeeze(out);
+}
+
+/** 제목 속 영어 낱말(카멜 표기는 쪼갠 조각과 붙인 것 모두)의 뼈대 */
+export function latinSkeletons(title: string): Set<string> {
+  const out = new Set<string>();
+  for (const word of title.match(/[A-Za-z]+/g) ?? []) {
+    const parts = word.split(/(?<=[a-z])(?=[A-Z])/);
+    for (let i = 0; i < parts.length; i++) for (let j = i + 1; j <= parts.length; j++) out.add(latinSkeleton(parts.slice(i, j).join('')));
+  }
+  return out;
+}
+
+/** 본문 속 영어 낱말의 뼈대(조합 없이 낱말·카멜 조각만, 3자 넘는 것) */
+export function bodySkeletons(body: string): Set<string> {
+  const out = new Set<string>();
+  for (const word of body.match(/[A-Za-z]{4,}/g) ?? []) {
+    out.add(latinSkeleton(word));
+    for (const part of word.split(/(?<=[a-z])(?=[A-Z])/)) if (part.length >= 4) out.add(latinSkeleton(part));
+  }
+  return out;
+}
+
+/** 한글 낱말이 제목의 영어 이름과 소리가 같은지 */
+export function soundsLikeTitle(term: string, skeletons: Set<string>): boolean {
+  if (!/^[가-힣]{2,}$/.test(term)) return false;
+  const k = hangulSkeleton(term);
+  return k.length >= 3 && skeletons.has(k);
+}
+
 export function scoreDocs(rows: Row[], text: string): KnowledgeHit[] {
   const ts = terms(text);
   const want = wantedSources(text);
   const recent = /(최근|최신|요즘|요새|마지막|새로)/.test(text);
   const phrases = ts.slice(0, -1).map((t, i) => `${t} ${ts[i + 1] ?? ""}`);
   const hits: KnowledgeHit[] = [];
+  // 한글 외래어 낱말의 뼈대(본문 비교용, 3자 넘는 것만)
+  const soundKeys = new Map(ts.filter((t) => /^[가-힣]{3,}$/.test(t)).map((t) => [t, hangulSkeleton(t)] as const).filter(([, s]) => s.length >= 3));
   for (const r of rows) {
     const title = r.title.toLowerCase();
     const tags = r.tags.toLowerCase();
     const body = r.body.toLowerCase();
     let score = 0;
+    const sounds = /[A-Za-z]/.test(r.title) ? latinSkeletons(r.title) : null;
+    let bodySounds: Set<string> | undefined;
     for (const t of ts) {
       if (title.includes(t)) score += t.length >= 3 ? 6 : 3;
+      else if (sounds && soundsLikeTitle(t, sounds)) score += 6; // "웨어로그" ↔ WearLog
+      else if (soundKeys.has(t) && !body.includes(t) && (bodySounds ??= bodySkeletons(r.body)).has(soundKeys.get(t)!)) score += 2; // 본문의 repovault
       if (tags.includes(t)) score += 3;
       const n = body.split(t).length - 1;
       if (n) score += 1 + Math.min(n, 4) * 0.5;
@@ -601,6 +684,7 @@ export async function aboutMeMatch(env: Env, text: string): Promise<boolean> {
   for (const r of rows) {
     const title = r.title.toLowerCase();
     const body = r.body.toLowerCase();
+    if (r.source === 'github' && ts.some((t) => soundsLikeTitle(t, latinSkeletons(r.title)))) return true;
     if (ts.some((t) => t.length >= 3 && (r.source === 'github' ? title === t || title.replace(/[-_]/g, '') === t.replace(/[-_]/g, '') : title.includes(t) && t.length >= 4))) return true;
     if (phrases.some((p) => body.includes(p))) return true;
     if (r.source === 'portfolio' && ts.some((t) => t.length >= 4 && /[가-힣]/.test(t) && body.includes(t))) return true;

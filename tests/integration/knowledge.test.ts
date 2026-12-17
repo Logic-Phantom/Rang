@@ -188,3 +188,38 @@ describe('지식 도우미', () => {
     expect(scoreDocs(rows, '깃허브 ai-tool')[0]!.id).toBe('c');
   });
 });
+
+describe('한글 외래어 ↔ 영어 이름', () => {
+  it('발음 뼈대가 같으면 맞춘다', async () => {
+    const { hangulSkeleton, latinSkeletons, soundsLikeTitle } = await import('../../worker/src/knowledge/knowledge');
+    const yes: [string, string][] = [
+      ['웨어로그', 'WearLog_ClaudeCode_SuperPrompt.md'],
+      ['프롬프트', 'saeit-super-prompt.md'],
+      ['클로드', 'ClaudeCode'],
+      ['쇼트메이트', 'ShortMate_ClaudeCode_SuperPrompt.md'],
+      ['픽스팟', 'PickSpot_ClaudeCode_SuperPrompt.md'],
+      ['레포볼트', 'repovault'],
+      ['스트레인지', 'StrangeRecords_Final'],
+    ];
+    for (const [k, t] of yes) expect(soundsLikeTitle(k, latinSkeletons(t)), `${k} ${hangulSkeleton(k)} ${[...latinSkeletons(t)]}`).toBe(true);
+    const no: [string, string][] = [
+      ['자동화', 'automation'],
+      ['웨어로그', 'PickSpot_ClaudeCode_SuperPrompt.md'],
+      ['일정', 'calendar'],
+      ['블로그', 'repovault'],
+      ['프롬프트', 'WearLog'],
+    ];
+    for (const [k, t] of no) expect(soundsLikeTitle(k, latinSkeletons(t)), k).toBe(false);
+  });
+
+  it('검색에서 한글로 물어도 영어 이름 파일이 맨 위', async () => {
+    const { scoreDocs } = await import('../../worker/src/knowledge/knowledge');
+    const row = (id: string, title: string) => ({ id, source: 'gdrive' as const, title, url: null, body: '마크다운', tags: '', doc_date: '2026-10-01' });
+    const hits = scoreDocs([row('a', 'StrangeRecords_화풍프롬프트.md'), row('b', 'WearLog_ClaudeCode_SuperPrompt.md'), row('c', 'AI_Sticker_슈퍼프롬프트.md')], '내 드라이브에 웨어로그 프롬프트 있어?');
+    expect(hits[0]?.id).toBe('b');
+    // 비공개 저장소 이름이 본문에만 있을 때도 찾는다
+    const body = (id: string, b: string) => ({ id, source: 'portfolio' as const, title: '포트폴리오', url: null, body: b, tags: '', doc_date: null });
+    const hits2 = scoreDocs([body('x', 'HQ 는 여러 저장소를 감시한다'), body('y', 'repovault 는 저장소를 백업한다')], '레포볼트 저장소 뭐하는 거야?');
+    expect(hits2[0]?.id).toBe('y');
+  });
+});
