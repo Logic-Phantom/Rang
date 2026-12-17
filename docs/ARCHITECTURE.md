@@ -35,6 +35,14 @@
 - **품질 단계** `quality.ts`: high(60fps) / medium(30fps) / low(정지), 자동 강등. 탭 숨김이면 멈춤, `prefers-reduced-motion`이면 정지.
 - **잡아 돌리기**: 마우스·손가락으로 회전, 놓으면 관성 후 정면 복귀. 시선은 포인터를 따라가고 웨이크워드에 돌아본다.
 - WebGL2가 없으면 `public/face-still.webp`. 3D 청크는 `import()`로 지연 로드(164KB gzip).
+- **QR 변신**(DECISIONS D-37): `face.qr(text, { holdMs, owner })` → `FaceEngine.showQr()` → 합성 패스가 칸마다 두상 → QR 모듈로 바꾼다(`qr.ts`: 행렬·지연·배치). 탭(6px·300ms 미만)은 `FaceStage onTap`, 그 외는 잡아 돌리기.
+
+## 인증과 기기 연결(QR)
+
+- 비밀번호 로그인: `POST /api/auth/login`(PBKDF2, 15분 5회) → `rang_session` 쿠키(HttpOnly·Secure·SameSite=Strict) + 세션별 CSRF. 상태 변경은 `requireSession`(Origin + `X-CSRF-Token`).
+- **QR로 로그인**(`worker/src/routes/pair.ts`, D1 `pairings`): 로그인 화면 `POST /api/auth/pair/start` → `{id, pollSecret, url=/pair?c=id}`, 얼굴이 QR 로 바뀜 → 로그인된 휴대폰이 `/pair?c=` 에서 `GET /api/pair/:id` 로 기기 요약을 보고 **승인** 버튼(`POST /api/pair/:id/approve`, 세션+CSRF) → 요청 기기가 2초마다 `POST /api/auth/pair/poll {id, pollSecret}` 하다가 승인되면 한 번만 세션을 받는다. 120초 만료. 로그인 안 된 휴대폰은 `/login?next=/pair?c=…` 로 갔다가 돌아온다.
+- **휴대폰으로 이어서**: 콘솔 두상 탭 → `POST /api/pair/handoff`(세션+CSRF) → `url=/pair/claim#id.claimSecret` QR(60초, 1회용) → 휴대폰 `/pair/claim` 이 프래그먼트를 읽고 주소창에서 지운 뒤 `POST /api/auth/pair/claim` → 비persistent 세션. QR 을 닫으면 `POST /api/pair/:id/cancel`.
+- 메시지 링크 QR 은 서버를 거치지 않는다(로그인 토큰과 무관).
 
 ## 에이전트 루프 (`worker/src/agent/loop.ts`)
 

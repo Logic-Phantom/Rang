@@ -1,6 +1,6 @@
 // 대화 한 줄 + 출처 칩 + 승인/기억/넘겨받기 카드.
 // 랭의 말: 카드 없이 본문만, 위에 `RANG · 07:12`. 내 말: 오른쪽, 패널 면. 승인 카드: 1px 테두리 + 반전 띠 `APPROVAL REQUIRED · A3`.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { COPY } from '@/copy';
 import { kstHm } from '@/lib/time';
 import { MEMORY_CATEGORIES, MEMORY_CATEGORY_LABEL, MEMORY_IMPORTANCE, MEMORY_IMPORTANCE_LABEL, MEMORY_KIND_LABEL, RISK_LABEL, type MemoryCategory, type MemoryImportance, type SourceChip, type TaskDto } from '@shared/types';
@@ -9,17 +9,21 @@ import { linkHandler } from '@/lib/router';
 import { refreshSession } from '@/app/session';
 import type { ChatMessage } from './useChat';
 import { AgentTaskCard } from '@/app/AgentTasks';
+import { messageUrls } from './urls';
 
 export function Message({
   m,
   latest = false,
   onEdit,
   onUpdate,
+  onQr,
 }: {
   m: ChatMessage;
   latest?: boolean;
   onEdit: (text: string) => void;
   onUpdate: (fn: (m: ChatMessage) => ChatMessage) => void;
+  /** 링크를 얼굴 QR 로 띄운다(없으면 QR 버튼을 그리지 않는다) */
+  onQr?: (url: string) => void;
 }) {
   const at = kstHm(new Date(m.at));
   if (m.role === 'user') {
@@ -40,6 +44,7 @@ export function Message({
       </span>
       <div className="msg-body">{m.text || (m.pending ? <span className="caret" aria-hidden="true" /> : '')}</div>
       {m.sources.length > 0 && <Chips sources={m.sources} />}
+      {onQr && !m.pending && <QrButton urls={messageUrls(m.text, m.sources)} onQr={onQr} />}
       {m.agentTask && <AgentTaskCard task={m.agentTask} />}
       {m.approval && <ApprovalCard task={m.approval} onEdit={onEdit} onDone={(task) => onUpdate((x) => ({ ...x, approval: task }))} />}
       {m.memory && <MemoryCard memory={m.memory} onDone={() => onUpdate((x) => ({ ...x, memory: undefined }))} />}
@@ -63,6 +68,58 @@ export function Message({
               ) : null,
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QrButton({ urls, onQr }: { urls: string[]; onQr: (url: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  if (urls.length === 0) return null;
+  const one = urls.length === 1;
+  return (
+    <div className="msg-tools" ref={ref}>
+      <button
+        type="button"
+        className="msg-qr mono"
+        aria-label={one ? COPY.qr.msgButtonSr(urls[0]!) : COPY.qr.msgMenu}
+        aria-haspopup={one ? undefined : 'menu'}
+        aria-expanded={one ? undefined : open}
+        onClick={() => (one ? onQr(urls[0]!) : setOpen((v) => !v))}
+      >
+        {COPY.qr.msgButton}
+      </button>
+      {open && (
+        <div className="msg-qr-menu mono" role="menu" aria-label={COPY.qr.msgMenu}>
+          <p>{COPY.qr.msgMenu}</p>
+          {urls.map((u) => (
+            <button
+              key={u}
+              type="button"
+              role="menuitem"
+              title={u}
+              onClick={() => {
+                setOpen(false);
+                onQr(u);
+              }}
+            >
+              {u.replace(/^https?:\/\//, '')}
+            </button>
+          ))}
         </div>
       )}
     </div>

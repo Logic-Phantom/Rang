@@ -2,7 +2,8 @@
 import { useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 
-export const ROUTES = ['/', '/tasks', '/memory', '/settings', '/login'] as const;
+// /pair: QR 로그인 승인(로그인된 휴대폰), /pair/claim: 휴대폰으로 이어받기(로그인 전)
+export const ROUTES = ['/', '/tasks', '/memory', '/settings', '/login', '/pair', '/pair/claim'] as const;
 export type Route = (typeof ROUTES)[number];
 
 const listeners = new Set<() => void>();

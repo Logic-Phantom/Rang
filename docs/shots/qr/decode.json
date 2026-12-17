@@ -1,0 +1,89 @@
+[
+  {
+    "file": "360-login-3-qr.png",
+    "expected": "http://localhost:5173/pair?c=gsvhF6i0JK-S0PCHqAN4aA",
+    "decoded": "http://localhost:5173/pair?c=gsvhF6i0JK-S0PCHqAN4aA",
+    "ok": true,
+    "modulePx": 5,
+    "side": 205
+  },
+  {
+    "file": "360-pair-flow",
+    "ok": true,
+    "note": "QR 로그인 승인 → 요청 기기 콘솔 진입"
+  },
+  {
+    "file": "360-console-qr.png",
+    "expected": "http://localhost:5173/pair/claim#6_OVGImJiZqGH9i57XQ0GA.lb_-TrHNsjra-6eNGBFqzlvd-2BLlptl",
+    "decoded": "http://localhost:5173/pair/claim#6_OVGImJiZqGH9i57XQ0GA.lb_-TrHNsjra-6eNGBFqzlvd-2BLlptl",
+    "ok": true,
+    "modulePx": 4,
+    "side": 196
+  },
+  {
+    "file": "360-message-qr.png",
+    "expected": "https://jarvis-brief.pages.dev/",
+    "decoded": "https://jarvis-brief.pages.dev/",
+    "ok": true,
+    "modulePx": 5,
+    "side": 185
+  },
+  {
+    "file": "768-login-3-qr.png",
+    "expected": "http://localhost:5173/pair?c=g3VwiR7d53fRPr6FxZXpEA",
+    "decoded": "http://localhost:5173/pair?c=g3VwiR7d53fRPr6FxZXpEA",
+    "ok": true,
+    "modulePx": 9,
+    "side": 369
+  },
+  {
+    "file": "768-pair-flow",
+    "ok": true,
+    "note": "QR 로그인 승인 → 요청 기기 콘솔 진입"
+  },
+  {
+    "file": "768-console-qr.png",
+    "expected": "http://localhost:5173/pair/claim#1MvCkP8bN7Rdm-lB0EMGSw.Ao4I-YegQZzlVh_r0fUbRW1-gG_UvlpM",
+    "decoded": "http://localhost:5173/pair/claim#1MvCkP8bN7Rdm-lB0EMGSw.Ao4I-YegQZzlVh_r0fUbRW1-gG_UvlpM",
+    "ok": true,
+    "modulePx": 9,
+    "side": 441
+  },
+  {
+    "file": "768-message-qr.png",
+    "expected": "https://jarvis-brief.pages.dev/",
+    "decoded": "https://jarvis-brief.pages.dev/",
+    "ok": true,
+    "modulePx": 12,
+    "side": 444
+  },
+  {
+    "file": "1280-login-3-qr.png",
+    "expected": "http://localhost:5173/pair?c=nKAy_P6Udu8pNm2JWB551A",
+    "decoded": "http://localhost:5173/pair?c=nKAy_P6Udu8pNm2JWB551A",
+    "ok": true,
+    "modulePx": 8,
+    "side": 328
+  },
+  {
+    "file": "1280-pair-flow",
+    "ok": true,
+    "note": "QR 로그인 승인 → 요청 기기 콘솔 진입"
+  },
+  {
+    "file": "1280-console-qr.png",
+    "expected": "http://localhost:5173/pair/claim#hDyufbNA3RHcuvMxsQLxSA.NEd_utIXRUKJ8Q9OlKq2ZeDIrHO3CQAx",
+    "decoded": "http://localhost:5173/pair/claim#hDyufbNA3RHcuvMxsQLxSA.NEd_utIXRUKJ8Q9OlKq2ZeDIrHO3CQAx",
+    "ok": true,
+    "modulePx": 7,
+    "side": 343
+  },
+  {
+    "file": "1280-message-qr.png",
+    "expected": "https://jarvis-brief.pages.dev/",
+    "decoded": "https://jarvis-brief.pages.dev/",
+    "ok": true,
+    "modulePx": 9,
+    "side": 333
+  }
+]
