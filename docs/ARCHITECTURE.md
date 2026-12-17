@@ -35,7 +35,7 @@
 - **품질 단계** `quality.ts`: high(60fps) / medium(30fps) / low(정지), 자동 강등. 탭 숨김이면 멈춤, `prefers-reduced-motion`이면 정지.
 - **잡아 돌리기**: 마우스·손가락으로 회전, 놓으면 관성 후 정면 복귀. 시선은 포인터를 따라가고 웨이크워드에 돌아본다.
 - WebGL2가 없으면 `public/face-still.webp`. 3D 청크는 `import()`로 지연 로드(164KB gzip).
-- **QR 변신**(DECISIONS D-37): `face.qr(text, { holdMs, owner })` → `FaceEngine.showQr()` → 합성 패스가 칸마다 두상 → QR 모듈로 바꾼다(`qr.ts`: 행렬·지연·배치). 탭(6px·300ms 미만)은 `FaceStage onTap`, 그 외는 잡아 돌리기.
+- **QR 변신**(DECISIONS D-39, 대체 D-37): `face.qr(text, { holdMs, owner })` → `FaceEngine.showQr()` → 두상 표면 글자 입자(`qrParticlePlan.ts` 표면 샘플·칸 배정, `qrParticles.ts` 인스턴싱 렌더러)가 QR 칸으로 날아가고, 합성 패스가 마지막에 검은 바탕·밝은 모듈 QR 로 고정한다(`qr.ts`: 행렬·지연·배치). 입자 수는 `quality.ts` 등급을 따른다. 탭(6px·300ms 미만)은 `FaceStage onTap`, 그 외는 잡아 돌리기.
 
 ## 인증과 기기 연결(QR)
 

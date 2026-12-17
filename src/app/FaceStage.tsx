@@ -325,7 +325,7 @@ function QrBar({ text, caption, onTap }: { text: string | null; caption?: ReactN
   );
 }
 
-/** WebGL 이 없을 때도 같은 QR(흰 바탕·검은 모듈)을 그린다 */
+/** WebGL 이 없을 때도 같은 QR(검은 바탕·밝은 모듈, 랭 화면과 같은 반전)을 그린다 */
 function QrFallback({ text }: { text: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -352,9 +352,9 @@ function draw(c: HTMLCanvasElement, m: boolean[][]) {
   c.height = m.length;
   const g = c.getContext('2d');
   if (!g) return;
-  g.fillStyle = '#fff';
-  g.fillRect(0, 0, m.length, m.length);
   g.fillStyle = '#000';
+  g.fillRect(0, 0, m.length, m.length);
+  g.fillStyle = '#f2f2f2';
   m.forEach((row, y) => row.forEach((d, x) => d && g.fillRect(x, y, 1, 1)));
 }
 

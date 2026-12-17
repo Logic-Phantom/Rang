@@ -42,6 +42,13 @@ export function Login({ demo }: { demo: boolean }) {
       // 기기 시계가 서버와 달라도 남은 시간이 맞게 이 기기 시계로 만료 시각을 다시 잡는다
       setPair({ ...d, expiresAt: new Date(Date.now() + d.ttlSeconds * 1000).toISOString() });
       face.qr(d.url, { holdMs: 0, owner: QR_OWNER });
+      // 좁고 낮은 화면은 폼 아래 버튼까지 내려와 있어 두상(QR)이 화면 위로 밀려 있다: 보이게 올린다
+      const stage = document.querySelector('.login-face');
+      if (stage && stage.getBoundingClientRect().top < 0)
+        stage.scrollIntoView({
+          block: 'start',
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        });
     } catch (err) {
       setPairNote(err instanceof ApiError && err.status === 429 ? err.message : COPY.pair.failed);
     }
@@ -58,7 +65,10 @@ export function Login({ demo }: { demo: boolean }) {
   usePoll(pair !== null, async () => {
     if (!pair) return;
     try {
-      const r = await api<{ status: string; csrfToken?: string }>('/api/auth/pair/poll', { method: 'POST', body: { id: pair.id, pollSecret: pair.pollSecret } });
+      const r = await api<{ status: string; csrfToken?: string }>('/api/auth/pair/poll', {
+        method: 'POST',
+        body: { id: pair.id, pollSecret: pair.pollSecret },
+      });
       if (r.status === 'approved') {
         setPairNote(COPY.pair.approved);
         if (r.csrfToken) setCsrf(r.csrfToken);
@@ -120,12 +130,25 @@ export function Login({ demo }: { demo: boolean }) {
         <span className="t-name">{COPY.brand.name}</span>
         <span className="t-tag">{COPY.brand.tagline}</span>
       </h1>
-      <form className="login-form rise" style={{ '--i': 1 } as React.CSSProperties} onSubmit={submit} aria-label={COPY.login.form} noValidate>
+      <form
+        className="login-form rise"
+        style={{ '--i': 1 } as React.CSSProperties}
+        onSubmit={submit}
+        aria-label={COPY.login.form}
+        noValidate
+      >
         <div className="field">
           <label className="mono label" htmlFor="pw">
             {COPY.login.password}
           </label>
-          <input id="pw" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby="pw-reason" />
+          <input
+            id="pw"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-describedby="pw-reason"
+          />
         </div>
         <label className="check">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -144,7 +167,12 @@ export function Login({ demo }: { demo: boolean }) {
         <p id="pw-reason" className="reason mono" aria-live="polite">
           {reason}
         </p>
-        <button className="btn-text mono" type="button" onClick={() => (pair ? endQr('') : void startQr())} aria-pressed={pair !== null}>
+        <button
+          className="btn-text mono"
+          type="button"
+          onClick={() => (pair ? endQr('') : void startQr())}
+          aria-pressed={pair !== null}
+        >
           {COPY.pair.loginButton}
         </button>
         <p className="reason mono" aria-live="polite">

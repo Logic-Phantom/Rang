@@ -1,4 +1,4 @@
-// 얼굴 QR 화면 검증: 360·768·1280 폭에서 로그인 두상 → 전환 중 → QR 완성 / 콘솔 QR / 메시지 QR / /pair 승인 화면을 찍고,
+// 얼굴 QR 화면 검증: 360·672·768·1280 폭에서 로그인 두상 → 전환 중 → QR 완성 / 콘솔 QR / 메시지 QR / /pair 승인 화면을 찍고,
 // QR 완성 스크린샷을 jsQR 로 실제 디코드해 원래 링크와 같은지 확인한다(하나라도 실패하면 종료 코드 1).
 // 로컬 데모(npm run dev:demo)가 떠 있어야 한다. 사용: node scripts/shots-qr.mjs [login,console,message,pair]
 import { chromium } from '@playwright/test';
@@ -10,6 +10,7 @@ const BASE = process.env.RANG_URL ?? 'http://localhost:5173';
 const OUT = 'docs/shots/qr';
 const WIDTHS = [
   { w: 360, h: 780, mobile: true },
+  { w: 672, h: 683, mobile: true }, // 낮은 태블릿·창: 대화 시트와 겹치지 않는지
   { w: 768, h: 1024, mobile: true },
   { w: 1280, h: 800, mobile: false },
 ];
@@ -67,8 +68,23 @@ async function decode(page, file, expected) {
   const data = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++)
     data.set(png.data.subarray(((y + y0) * png.width + x0) * 4, ((y + y0) * png.width + x1) * 4), y * w * 4);
+  // 랭 QR 은 검은 바탕·밝은 모듈(반전 QR). jsQR 의 onlyInvert 는 버그가 있어 픽셀을 직접 뒤집고 일반 QR 로 읽는다
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 255 - data[i];
+    data[i + 1] = 255 - data[i + 1];
+    data[i + 2] = 255 - data[i + 2];
+  }
   const found = jsQR(data, w, h, { inversionAttempts: 'dontInvert' });
-  const ok = found?.data === expected;
+  // QR·안내 줄이 콘솔 대화 시트를 덮지 않아야 한다(시트가 아래에 붙어 있는 좁은 화면)
+  const overlap = await page.evaluate(() => {
+    const panel = document.querySelector('.console .panel');
+    const bar = document.querySelector('.qr-bar');
+    if (!panel || !bar) return 0;
+    const p = panel.getBoundingClientRect();
+    if (p.left > bar.getBoundingClientRect().right) return 0; // 넓은 화면: 시트가 오른쪽 열
+    return Math.max(0, Math.round(bar.getBoundingClientRect().bottom - p.top));
+  });
+  const ok = found?.data === expected && overlap === 0;
   results.push({
     file,
     expected,
@@ -76,9 +92,10 @@ async function decode(page, file, expected) {
     ok,
     modulePx: Math.round((q.side / q.modules) * 10) / 10,
     side: Math.round(q.side),
+    overlap,
   });
   console.info(
-    `${ok ? 'OK  ' : 'FAIL'} ${file} · ${found?.data ?? '(디코드 실패)'} · 모듈 ${Math.round((q.side / q.modules) * 10) / 10}px`,
+    `${ok ? 'OK  ' : 'FAIL'} ${file} · ${found?.data ?? '(디코드 실패)'} · 모듈 ${Math.round((q.side / q.modules) * 10) / 10}px${overlap ? ` · 대화 시트와 ${overlap}px 겹침` : ''}`,
   );
   return ok;
 }

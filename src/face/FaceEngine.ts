@@ -9,6 +9,7 @@ import {
   Group,
   HalfFloatType,
   LinearSRGBColorSpace,
+  Matrix3,
   Mesh,
   NearestFilter,
   NoToneMapping,
@@ -35,11 +36,19 @@ import { PIXEL_BASE, PROBE_WINDOW_MS, PROFILES, applyLook, detectHints, downgrad
 import { STATE_PARAMS, approach, type FaceParams } from './states';
 import { buildStudio } from './studio';
 import { QR_CELL_WINDOW, makeQrMatrix, qrPlacement, qrTextureData } from './qr';
+import { QrParticles } from './qrParticles';
+import { hashString, planParticles, sampleSurface, seededRandom, type SurfacePool } from './qrParticlePlan';
 
-/** QR 변신 시간(초): 들어갈 때·나올 때·움직임 줄이기(페이드만) */
+/** QR 변신 시간(초): 칸 방식 들어갈 때·나올 때, 입자 방식 들어갈 때·나올 때, 움직임 줄이기(페이드만) */
 const QR_IN_S = 0.9;
 const QR_OUT_S = 0.6;
+const QR_PARTICLE_IN_S = 1.6;
+const QR_PARTICLE_OUT_S = 1.1;
 const QR_PLAIN_S = 0.2;
+/** 밝은 모듈의 밝기(검은 바탕 위). 꽉 찬 흰색은 화면에서 너무 튀어 글자색(--ink-2)쪽으로 낮춘다 */
+const QR_INK = 0.84;
+/** 미리 뽑아 두는 두상 표면 점 수(이 중 보이는 쪽에서 등급별 입자 수만큼 고른다) */
+const SURFACE_POOL = 16000;
 /** QR 아래 안내·링크 줄 높이(CSS px, FaceStage .qr-bar) */
 const QR_BAR_CSS = 52;
 
@@ -169,6 +178,10 @@ export class FaceEngine {
   private qrHold = 0;
   private qrRaf = 0;
   private qrRatio = 0.6;
+  /** 입자 방식(B): 표면 점 묶음, QR 모듈 행렬, 렌더러 */
+  private surface: SurfacePool | null = null;
+  private qrMatrix: boolean[][] | null = null;
+  private particles: QrParticles | null = null;
 
   private raf = 0;
   private running = false;
@@ -249,6 +262,8 @@ export class FaceEngine {
       uQrPlain: { value: 0 },
       uQrWindow: { value: QR_CELL_WINDOW },
       uQrRect: { value: new Vector4(0, 0, 1, 1) },
+      uQrParticles: { value: 0 },
+      uQrInk: { value: QR_INK },
     });
     this.compMat = this.quad.material as ShaderMaterial;
     this.post.add(this.quad);
@@ -325,7 +340,9 @@ export class FaceEngine {
   showQr(text: string, opts: { holdMs?: number } = {}) {
     if (this.disposed) return;
     if (text !== this.qrText) {
-      const { data, size } = qrTextureData(makeQrMatrix(text));
+      const matrix = makeQrMatrix(text);
+      this.qrMatrix = matrix;
+      const { data, size } = qrTextureData(matrix);
       this.qrTex?.dispose();
       const tex = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
       tex.minFilter = NearestFilter;
@@ -470,6 +487,7 @@ export class FaceEngine {
     this.bloomB.dispose();
     this.atlasTex?.dispose();
     this.qrTex?.dispose();
+    this.particles?.dispose();
     clearTimeout(this.qrHold);
     cancelAnimationFrame(this.qrRaf);
     this.envMap?.dispose();
@@ -506,6 +524,8 @@ export class FaceEngine {
         this.chinY = this.bounds.min.y + H * CHIN;
         this.headSpan = this.bounds.max.y - this.chinY;
         this.faceSamples = this.sampleFace(geo);
+        // QR 입자 출발점: 표면 점을 넓이 비례로 미리 뽑아 둔다(결정적 난수)
+        this.surface = sampleSurface(geo.getAttribute('position').array, geo.index ? geo.index.array : null, SURFACE_POOL, seededRandom(7));
         const head = new Mesh(geo, this.chrome.material);
         this.head = head;
         this.pivot.add(head);
@@ -736,12 +756,122 @@ export class FaceEngine {
       u.tQr!.value = this.qrTex;
       u.uQrModules!.value = this.qrModules;
       u.uQrPlain!.value = this.animated ? 0 : 1;
+      u.uQrParticles!.value = this.particleMode ? 1 : 0;
       (u.uQrRect!.value as Vector4).set(this.qrRect.left, this.qrRect.bottom, this.qrRect.side, this.qrRect.side);
     }
     r.setRenderTarget(null);
     r.setClearColor(0x000000, 0);
     r.clear();
     r.render(this.post, this.ortho);
+
+    // 4) QR 입자(방식 B): 합성 위에 같은 카메라로 덧그린다. 다 도착하면(0.98) 또렷한 QR 만 남는다
+    if (this.particleMode && this.qrTex && this.qrRect && this.qrMix > 0.001 && this.qrMix < 0.98) this.drawParticles(t);
+  }
+
+  /** 입자 방식을 쓸지: 움직이는 등급이고 등급별 입자 수가 있으며 두상 표면을 읽었을 때 */
+  private get particleMode() {
+    return this.animated && this.profile.qrParticles > 0 && this.head !== null && this.surface !== null;
+  }
+
+  private drawParticles(t: number) {
+    const rect = this.qrRect!;
+    const key = `${this.qrText}|${rect.left},${rect.bottom},${rect.side}|${this.profile.qrParticles}|${this.canvas.width}x${this.canvas.height}`;
+    this.particles ??= new QrParticles(QR_INK);
+    if (this.particles.key !== key) this.buildParticles(key);
+    const dpr = this.dpr();
+    this.particles.update({
+      head: this.head!.matrixWorld,
+      mix: this.qrMix,
+      startPx: Math.max(3, Math.round(this.profile.cell * dpr)),
+      endPx: rect.side / this.qrModules,
+      arc: this.headSpan * 0.32,
+      time: t,
+      resW: this.canvas.width,
+      resH: this.canvas.height,
+      atlas: this.atlasTex,
+      glyphs: this.atlasCount,
+    });
+    const r = this.renderer;
+    r.autoClear = false;
+    r.render(this.particles.scene, this.camera);
+    r.autoClear = true;
+  }
+
+  /**
+   * 지금 보이는 두상 표면(카메라를 향한 면)에서 등급별 개수만큼 점을 골라 QR 칸에 배정한다.
+   * 도착점은 칸 가운데를 두상 회전 중심 깊이(z=0) 평면으로 되돌려 투영한 월드 좌표.
+   */
+  private buildParticles(key: string) {
+    const head = this.head!;
+    const pool = this.surface!;
+    const matrix = this.qrMatrix!;
+    const rect = this.qrRect!;
+    this.camera.updateMatrixWorld();
+    this.pivot.updateMatrixWorld(true);
+    const M = head.matrixWorld;
+    const nm = new Matrix3().getNormalMatrix(M);
+    const cam = this.camera.position;
+    const rand = seededRandom(hashString(this.qrText ?? '') ^ 0x9e3779b9);
+    const v = new Vector3();
+    const n = new Vector3();
+    const to = new Vector3();
+    const cand: number[] = [];
+    const candY: number[] = [];
+    const candLum: number[] = [];
+    for (let i = 0; i < pool.count; i++) {
+      v.fromArray(pool.pos, i * 3).applyMatrix4(M);
+      n.fromArray(pool.nrm, i * 3).applyMatrix3(nm).normalize();
+      const facing = n.dot(to.copy(cam).sub(v).normalize());
+      if (facing < 0.12) continue;
+      v.project(this.camera);
+      if (Math.abs(v.x) > 1.02 || Math.abs(v.y) > 1.02) continue;
+      cand.push(i);
+      candY.push(v.y);
+      candLum.push(0.45 + 0.55 * facing);
+    }
+    if (cand.length === 0) return;
+    // 후보를 섞어 등급별 개수만큼
+    const order = cand.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [order[i], order[j]] = [order[j]!, order[i]!];
+    }
+    const pick = order.slice(0, Math.min(this.profile.qrParticles, order.length));
+    const plan = planParticles(
+      pick.map((k) => candY[k]!),
+      matrix,
+      rand,
+    );
+    // 칸이 입자보다 많으면(아주 긴 링크) 출발점을 다시 쓴다
+    const N = plan.count;
+    const starts = new Float32Array(N * 3);
+    const ends = new Float32Array(N * 3);
+    const seed = new Float32Array(N);
+    const lum = new Float32Array(N);
+    const size = matrix.length;
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    const mpx = rect.side / size;
+    const halfH = this.camera.position.z * Math.tan((FOV * Math.PI) / 360);
+    const halfW = halfH * (W / H);
+    for (let i = 0; i < N; i++) {
+      const k = pick[i % pick.length]!;
+      const src = cand[k]!;
+      starts[i * 3] = pool.pos[src * 3]!;
+      starts[i * 3 + 1] = pool.pos[src * 3 + 1]!;
+      starts[i * 3 + 2] = pool.pos[src * 3 + 2]!;
+      lum[i] = candLum[k]!;
+      seed[i] = rand();
+      const c = plan.module[i]!;
+      const col = c % size;
+      const row = Math.floor(c / size);
+      const fx = rect.left + (col + 0.5) * mpx;
+      const fy = rect.bottom + (size - 1 - row + 0.5) * mpx; // 아래 기준
+      ends[i * 3] = ((fx / W) * 2 - 1) * halfW;
+      ends[i * 3 + 1] = ((fy / H) * 2 - 1) * halfH;
+      ends[i * 3 + 2] = 0;
+    }
+    this.particles!.build(key, { count: N, starts, ends, delay: plan.delay, kind: plan.kind, seed, lum });
   }
 
   /** 첫 2초 프레임 시간을 재서 등급을 한 단계 내린다 */
@@ -805,7 +935,8 @@ export class FaceEngine {
   private stepQr(dt: number) {
     if (this.qrMix === this.qrTarget) return;
     const plain = !this.animated;
-    const dur = plain ? QR_PLAIN_S : this.qrTarget > this.qrMix ? QR_IN_S : QR_OUT_S;
+    const rising = this.qrTarget > this.qrMix;
+    const dur = plain ? QR_PLAIN_S : this.particleMode ? (rising ? QR_PARTICLE_IN_S : QR_PARTICLE_OUT_S) : rising ? QR_IN_S : QR_OUT_S;
     const step = dt / dur;
     this.qrMix = this.qrTarget > this.qrMix ? Math.min(this.qrTarget, this.qrMix + step) : Math.max(this.qrTarget, this.qrMix - step);
     if (this.qrMix === 0) this.canvas.classList.remove('qr-on');
