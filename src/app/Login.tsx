@@ -128,7 +128,6 @@ export function Login({ demo }: { demo: boolean }) {
       />
       <h1 className="login-title rise" style={{ '--i': 0 } as React.CSSProperties}>
         <span className="t-name">{COPY.brand.name}</span>
-        <span className="t-tag">{COPY.brand.tagline}</span>
       </h1>
       <form
         className="login-form rise"

@@ -5,7 +5,7 @@ import { topicJosa } from '@shared/life';
 import type { FaceState } from '@shared/types';
 
 export const COPY = {
-  brand: { word: 'RANG', name: '랭', tagline: '당신을 아는 비서.', version: 'v0.2 · 개인 전용', credit: '© 머리 스캔 CC BY 3.0' },
+  brand: { word: 'RANG', name: '랭', version: 'v0.2 · 개인 전용', credit: '© 머리 스캔 CC BY 3.0' },
 
   state: {
     idle: 'IDLE',
