@@ -1,11 +1,12 @@
 [
   {
     "file": "360-login-3-qr.png",
-    "expected": "http://localhost:5173/pair?c=gsvhF6i0JK-S0PCHqAN4aA",
-    "decoded": "http://localhost:5173/pair?c=gsvhF6i0JK-S0PCHqAN4aA",
+    "expected": "http://localhost:5173/pair?c=1dQbL-GhSA1mHk1Ms1eVeA",
+    "decoded": "http://localhost:5173/pair?c=1dQbL-GhSA1mHk1Ms1eVeA",
     "ok": true,
     "modulePx": 5,
-    "side": 205
+    "side": 205,
+    "overlap": 0
   },
   {
     "file": "360-pair-flow",
@@ -14,11 +15,12 @@
   },
   {
     "file": "360-console-qr.png",
-    "expected": "http://localhost:5173/pair/claim#6_OVGImJiZqGH9i57XQ0GA.lb_-TrHNsjra-6eNGBFqzlvd-2BLlptl",
-    "decoded": "http://localhost:5173/pair/claim#6_OVGImJiZqGH9i57XQ0GA.lb_-TrHNsjra-6eNGBFqzlvd-2BLlptl",
+    "expected": "http://localhost:5173/pair/claim#Eb6NIeTBLmzdy_xobvj1tQ.rI2w2GIwhJV2XuRdcsidvjxooNr8Ce-U",
+    "decoded": "http://localhost:5173/pair/claim#Eb6NIeTBLmzdy_xobvj1tQ.rI2w2GIwhJV2XuRdcsidvjxooNr8Ce-U",
     "ok": true,
     "modulePx": 4,
-    "side": 196
+    "side": 196,
+    "overlap": 0
   },
   {
     "file": "360-message-qr.png",
@@ -26,15 +28,49 @@
     "decoded": "https://jarvis-brief.pages.dev/",
     "ok": true,
     "modulePx": 5,
-    "side": 185
+    "side": 185,
+    "overlap": 0
+  },
+  {
+    "file": "672-login-3-qr.png",
+    "expected": "http://localhost:5173/pair?c=Ig8Ktz7FaxpBvQBMGS4RjA",
+    "decoded": "http://localhost:5173/pair?c=Ig8Ktz7FaxpBvQBMGS4RjA",
+    "ok": true,
+    "modulePx": 5,
+    "side": 205,
+    "overlap": 0
+  },
+  {
+    "file": "672-pair-flow",
+    "ok": true,
+    "note": "QR 로그인 승인 → 요청 기기 콘솔 진입"
+  },
+  {
+    "file": "672-console-qr.png",
+    "expected": "http://localhost:5173/pair/claim#fUn-KzETrETJkdGtdCP38w.EbalVVBgGomnaVTlgYXWs5V7D6Xnx2fH",
+    "decoded": "http://localhost:5173/pair/claim#fUn-KzETrETJkdGtdCP38w.EbalVVBgGomnaVTlgYXWs5V7D6Xnx2fH",
+    "ok": true,
+    "modulePx": 5,
+    "side": 245,
+    "overlap": 0
+  },
+  {
+    "file": "672-message-qr.png",
+    "expected": "https://jarvis-brief.pages.dev/",
+    "decoded": "https://jarvis-brief.pages.dev/",
+    "ok": true,
+    "modulePx": 5,
+    "side": 185,
+    "overlap": 0
   },
   {
     "file": "768-login-3-qr.png",
-    "expected": "http://localhost:5173/pair?c=g3VwiR7d53fRPr6FxZXpEA",
-    "decoded": "http://localhost:5173/pair?c=g3VwiR7d53fRPr6FxZXpEA",
+    "expected": "http://localhost:5173/pair?c=ybbgqH4h5cDJK_s7llokhQ",
+    "decoded": "http://localhost:5173/pair?c=ybbgqH4h5cDJK_s7llokhQ",
     "ok": true,
     "modulePx": 9,
-    "side": 369
+    "side": 369,
+    "overlap": 0
   },
   {
     "file": "768-pair-flow",
@@ -43,27 +79,30 @@
   },
   {
     "file": "768-console-qr.png",
-    "expected": "http://localhost:5173/pair/claim#1MvCkP8bN7Rdm-lB0EMGSw.Ao4I-YegQZzlVh_r0fUbRW1-gG_UvlpM",
-    "decoded": "http://localhost:5173/pair/claim#1MvCkP8bN7Rdm-lB0EMGSw.Ao4I-YegQZzlVh_r0fUbRW1-gG_UvlpM",
+    "expected": "http://localhost:5173/pair/claim#5kfdApxccAwAOKe9x-C5Bw.ExbZqTtIApx7Os810jVRwDKS8ulNYxMx",
+    "decoded": "http://localhost:5173/pair/claim#5kfdApxccAwAOKe9x-C5Bw.ExbZqTtIApx7Os810jVRwDKS8ulNYxMx",
     "ok": true,
     "modulePx": 9,
-    "side": 441
+    "side": 441,
+    "overlap": 0
   },
   {
     "file": "768-message-qr.png",
     "expected": "https://jarvis-brief.pages.dev/",
     "decoded": "https://jarvis-brief.pages.dev/",
     "ok": true,
-    "modulePx": 12,
-    "side": 444
+    "modulePx": 11,
+    "side": 407,
+    "overlap": 0
   },
   {
     "file": "1280-login-3-qr.png",
-    "expected": "http://localhost:5173/pair?c=nKAy_P6Udu8pNm2JWB551A",
-    "decoded": "http://localhost:5173/pair?c=nKAy_P6Udu8pNm2JWB551A",
+    "expected": "http://localhost:5173/pair?c=GICtvxNI877_glkvVPSiGw",
+    "decoded": "http://localhost:5173/pair?c=GICtvxNI877_glkvVPSiGw",
     "ok": true,
     "modulePx": 8,
-    "side": 328
+    "side": 328,
+    "overlap": 0
   },
   {
     "file": "1280-pair-flow",
@@ -72,11 +111,12 @@
   },
   {
     "file": "1280-console-qr.png",
-    "expected": "http://localhost:5173/pair/claim#hDyufbNA3RHcuvMxsQLxSA.NEd_utIXRUKJ8Q9OlKq2ZeDIrHO3CQAx",
-    "decoded": "http://localhost:5173/pair/claim#hDyufbNA3RHcuvMxsQLxSA.NEd_utIXRUKJ8Q9OlKq2ZeDIrHO3CQAx",
+    "expected": "http://localhost:5173/pair/claim#RSK8zwl2pe8bosprlSa7pg.neR-2lMzu2N5BLIbAFV-SJtwb8C4xM__",
+    "decoded": "http://localhost:5173/pair/claim#RSK8zwl2pe8bosprlSa7pg.neR-2lMzu2N5BLIbAFV-SJtwb8C4xM__",
     "ok": true,
     "modulePx": 7,
-    "side": 343
+    "side": 343,
+    "overlap": 0
   },
   {
     "file": "1280-message-qr.png",
@@ -84,6 +124,7 @@
     "decoded": "https://jarvis-brief.pages.dev/",
     "ok": true,
     "modulePx": 9,
-    "side": 333
+    "side": 333,
+    "overlap": 0
   }
 ]

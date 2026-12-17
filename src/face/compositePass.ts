@@ -38,7 +38,7 @@ uniform float uBuild, uIdleBuild, uPixelBase;
 uniform int uMode;
 // QR 변신: tQr(R = 검은 모듈, G = 조립 지연), uQrRect = (왼쪽, 아래, 한 변) 기기 픽셀, uQrModules = 여백 포함 한 변 모듈 수
 uniform sampler2D tQr;
-uniform float uQrMix, uQrModules, uQrPlain, uQrWindow;
+uniform float uQrMix, uQrModules, uQrPlain, uQrWindow, uQrParticles, uQrInk;
 uniform vec4 uQrRect;
 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -144,8 +144,10 @@ void main() {
   col += (hash(frag + fract(uTime) * 91.0) - 0.5) * uGrain * alpha;
 
   // QR 변신(그레인·블룸·비네트 뒤에 둔다: 완성된 QR 은 순수 흑백이어야 카메라가 읽는다)
-  // 정사각형 안: 칸마다 지연(위치 표시 사각형 → 중심에서 바깥) 뒤에 두상 → 픽셀 타일·글자 → 흰 바탕 검은 모듈.
-  // 정사각형 밖: 두상이 칸 단위로 흩어져 사라진다. uQrPlain(움직임 줄이기·낮은 등급)은 칸 연출 없이 페이드만.
+  // 랭 화면처럼 검은 바탕에 밝은 모듈(반전 QR). 세 가지 방식:
+  // - 입자(uQrParticles, 기본): 두상은 글자 입자가 떠나는 동안 사라지고(입자는 qrParticles.ts 가 덧그림), 마지막에 또렷한 QR 로 넘겨받는다.
+  // - 칸(낮은 품질 대체): 정사각형 안은 칸마다 지연 뒤 두상 → 픽셀 타일·글자 → 모듈, 밖은 칸 단위로 흩어져 사라진다.
+  // - 페이드(uQrPlain, 움직임 줄이기·낮은 등급): 연출 없이 섞기만.
   float qrIn = 0.0;
   if (uQrMix > 0.001) {
     vec2 q = (frag - uQrRect.xy) / uQrRect.z;
@@ -153,12 +155,29 @@ void main() {
       qrIn = 1.0;
       vec2 m = floor(q * uQrModules);
       vec4 tq = texture2D(tQr, (vec2(m.x, uQrModules - 1.0 - m.y) + 0.5) / uQrModules);
-      float target = 1.0 - step(0.5, tq.r);                       // 흰 바탕(1), 검은 모듈(0)
+      // 검은 바탕(0) · 밝은 점 모듈. 위치 표시 사각형(지연 < 0.12)은 꽉 찬 칸으로 이어 붙이고,
+      // 나머지 칸은 둥근 점(90%) + 칸마다 조금씩 다른 밝기로 글자 화면처럼 보이게. 모듈이 8px 미만이면 꽉 찬 칸(인식 우선)
+      float qModPx = uQrRect.z / uQrModules;
+      float finder = step(tq.g, 0.12);
+      float cov = 1.0;
+      if (finder < 0.5 && qModPx >= 8.0) {
+        vec2 dq = abs(fract(q * uQrModules) - 0.5) - (0.45 - 0.16);
+        float dist = length(max(dq, 0.0)) - 0.16;
+        cov = 1.0 - smoothstep(-0.5 / qModPx, 0.5 / qModPx, dist);
+      }
+      float shade = mix(0.92 + 0.08 * hash(m * 3.17 + 5.0), 1.0, finder);
+      float target = step(0.5, tq.r) * uQrInk * cov * shade;
       float k = uQrPlain > 0.5 ? uQrMix : smoothstep(tq.g, tq.g + uQrWindow, uQrMix);
+      if (uQrParticles > 0.5) k = smoothstep(0.86, 0.98, uQrMix);   // 입자가 다 도착한 뒤 또렷한 QR 로
       if (uQrMix >= 0.98) k = 1.0;                                 // 거의 다 됐으면 꽉 찬 흑백으로 고정
+      if (uQrParticles > 0.5) {
+        float hf = 1.0 - smoothstep(0.02, 0.22, uQrMix);           // 입자가 떠나는 동안 두상은 사라진다
+        col *= hf;
+        alpha *= hf;
+      }
       float v = mix(col.r, target, k);                             // 프리멀티플라이드 값끼리 보간
       float a = mix(alpha, 1.0, k);
-      if (uQrPlain < 0.5 && k > 0.0 && k < 1.0) {
+      if (uQrPlain < 0.5 && uQrParticles < 0.5 && k > 0.0 && k < 1.0) {
         // 부서졌다 다시 모이는 중: 4단계 명암 타일(1px 틈) + 막 놓이는 칸은 빈 사각형·글자
         float modPx = uQrRect.z / uQrModules;
         vec2 inCell = fract(q * uQrModules);
@@ -180,8 +199,8 @@ void main() {
     } else {
       vec2 oc = floor(frag / uCell);
       float r = hash(oc * 1.37 + 11.0);
-      float ko = uQrPlain > 0.5 ? uQrMix : smoothstep(r * 0.45, r * 0.45 + 0.3, uQrMix);
-      float ph = (1.0 - uQrPlain) * (1.0 - smoothstep(0.0, 0.3, abs(ko - 0.5)));
+      float ko = uQrPlain > 0.5 ? uQrMix : uQrParticles > 0.5 ? smoothstep(0.02, 0.22, uQrMix) : smoothstep(r * 0.45, r * 0.45 + 0.3, uQrMix);
+      float ph = (1.0 - max(uQrPlain, uQrParticles)) * (1.0 - smoothstep(0.0, 0.3, abs(ko - 0.5)));
       vec2 inCell = fract(frag / uCell);
       float idx = floor(hash(oc + floor(uTime * 9.0)) * (uGlyphs - 1.0) + 0.5);
       float glyph = texture2D(tAtlas, vec2((idx + inCell.x) / uGlyphs, 1.0 - inCell.y)).r * alpha;

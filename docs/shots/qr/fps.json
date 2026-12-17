@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-17T02:56:57.098Z",
+  "at": "2026-12-17T04:08:22.500Z",
   "note": "이 개발 PC의 GPU(헤드리스 크롬). 휴대폰 실기기 아님. 작업 시간은 gl.finish 까지 포함",
   "runs": [
     {
@@ -8,14 +8,14 @@
       "gpu": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
       "idle": {
         "fps": 60,
-        "frames": 239,
-        "medianWorkMs": 0.6,
-        "p95WorkMs": 1.9
+        "frames": 238,
+        "medianWorkMs": 0.4,
+        "p95WorkMs": 1
       },
       "qr": {
-        "fps": 61,
-        "frames": 243,
-        "medianWorkMs": 0.6,
+        "fps": 60,
+        "frames": 241,
+        "medianWorkMs": 0.4,
         "p95WorkMs": 0.9
       },
       "tier": "high"
@@ -27,14 +27,14 @@
       "idle": {
         "fps": 30,
         "frames": 120,
-        "medianWorkMs": 0.7,
-        "p95WorkMs": 1.1
+        "medianWorkMs": 0.5,
+        "p95WorkMs": 0.8
       },
       "qr": {
-        "fps": 31,
-        "frames": 122,
+        "fps": 30,
+        "frames": 121,
         "medianWorkMs": 0.5,
-        "p95WorkMs": 0.7
+        "p95WorkMs": 0.9
       },
       "tier": "medium"
     }

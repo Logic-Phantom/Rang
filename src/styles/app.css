@@ -1241,10 +1241,25 @@ a.readout:hover .r-value {
     border-top: 0;
   }
   /* 시트를 끝까지 올리면 두상은 오른쪽 위 작은 아이콘이 되고, 상태 연출은 그 안에서 계속된다 */
-  /* 휴대폰 콘솔에서 QR 을 띄우면 두상 무대를 잠시 키운다(화면 짧은 변의 60% QR + 아래 링크 줄) */
+  /* 휴대폰·태블릿 콘솔에서 QR 을 띄우면 두상 무대를 잠시 키운다(화면 짧은 변의 60% QR + 아래 링크 줄).
+     대화 시트 위 남은 자리보다 크면 줄어든다: 무대가 시트 밑으로 들어가면 QR 이 대화창을 덮는다 */
+  .console-left {
+    min-height: 0;
+  }
   .console-face.qr-active {
-    flex: none;
+    flex: 0 1 auto;
     height: min(calc(60vw + 96px), 64dvh);
+    min-height: 0;
+  }
+  /* QR 이 떠 있는 동안은 판독값 줄과 예시 질문을 접어 QR 자리를 만든다(닫으면 그대로 돌아온다) */
+  .console:has(.console-face.qr-active) .readouts,
+  .console:has(.console-face.qr-active) .examples {
+    display: none;
+  }
+  /* 무대 캔버스(z-index 2)가 시트 위로 그려지지 않게 */
+  .console[data-expanded='false'] .panel {
+    position: relative;
+    z-index: 3;
   }
   .console[data-expanded='true'] .console-face {
     position: fixed;

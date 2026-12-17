@@ -19,13 +19,15 @@ export interface QualityProfile {
   bloom: boolean;
   /** 멀티샘플 안티앨리어싱 샘플 수 */
   msaa: number;
+  /** QR 변신 글자 입자 수(0 이면 입자 없이 칸 방식·페이드) */
+  qrParticles: number;
 }
 
 export const PROFILES: Record<QualityTier, QualityProfile> = {
-  high: { tier: 'high', fps: 60, cell: 6, ditherPx: 2, scenePx: 1_000_000, maxDpr: 2, bloom: true, msaa: 4 },
-  medium: { tier: 'medium', fps: 30, cell: 8, ditherPx: 2, scenePx: 600_000, maxDpr: 1.5, bloom: false, msaa: 0 },
+  high: { tier: 'high', fps: 60, cell: 6, ditherPx: 2, scenePx: 1_000_000, maxDpr: 2, bloom: true, msaa: 4, qrParticles: 5000 },
+  medium: { tier: 'medium', fps: 30, cell: 8, ditherPx: 2, scenePx: 600_000, maxDpr: 1.5, bloom: false, msaa: 0, qrParticles: 3000 },
   // 낮음: 움직이지 않는다(한 장만 그림). WebGL이 없으면 화면이 미리 렌더링한 정지 이미지로 대신한다.
-  low: { tier: 'low', fps: 0, cell: 9, ditherPx: 3, scenePx: 500_000, maxDpr: 1, bloom: false, msaa: 0 },
+  low: { tier: 'low', fps: 0, cell: 9, ditherPx: 3, scenePx: 500_000, maxDpr: 1, bloom: false, msaa: 0, qrParticles: 0 },
 };
 
 /** 장면을 그릴 배율(0~1): 화면 픽셀 수가 상한을 넘으면 넓이가 상한이 되도록 줄인다 */
