@@ -5,6 +5,7 @@ import type { FaceState } from '@shared/types';
 import {
   Box3,
   CanvasTexture,
+  DataTexture,
   Group,
   HalfFloatType,
   LinearSRGBColorSpace,
@@ -14,10 +15,13 @@ import {
   OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
+  RGBAFormat,
   Scene,
   ShaderMaterial,
+  UnsignedByteType,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderer,
   WebGLRenderTarget,
   type BufferGeometry,
@@ -30,6 +34,14 @@ import { buildGlyphAtlas, type GlyphSet } from './glyphAtlas';
 import { PIXEL_BASE, PROBE_WINDOW_MS, PROFILES, applyLook, detectHints, downgrade, initialTier, sceneScale, type FaceLook, type QualityProfile, type QualityTier } from './quality';
 import { STATE_PARAMS, approach, type FaceParams } from './states';
 import { buildStudio } from './studio';
+import { QR_CELL_WINDOW, makeQrMatrix, qrPlacement, qrTextureData } from './qr';
+
+/** QR 변신 시간(초): 들어갈 때·나올 때·움직임 줄이기(페이드만) */
+const QR_IN_S = 0.9;
+const QR_OUT_S = 0.6;
+const QR_PLAIN_S = 0.2;
+/** QR 아래 안내·링크 줄 높이(CSS px, FaceStage .qr-bar) */
+const QR_BAR_CSS = 52;
 
 export type RenderMode = 'ascii' | 'dither' | 'mixed';
 
@@ -45,6 +57,8 @@ export interface FaceEngineOptions {
   frame?: [number, number, number];
   /** 두상 모양(기본 chrome). 로그인처럼 화면 전체를 덮는 곳은 pixel */
   look?: FaceLook;
+  /** QR 한 변 = 화면 짧은 변 × 이 값(기본 0.6, 캔버스 안에 맞춰 줄어든다). 글자·폼이 캔버스 위에 겹치는 화면은 줄인다 */
+  qrRatio?: number;
   /** 두상 모델 주소(기본 /models/LeePerrySmith.glb) */
   modelUrl?: string;
   onStats?: (s: FaceStats) => void;
@@ -145,6 +159,16 @@ export class FaceEngine {
   private buildPulse = 0;
   private cssW = 1;
   private cssH = 1;
+  /** QR 변신: 현재 진행(0~1)·목표, 텍스처, 화면 위 정사각형(기기 픽셀, 아래 기준), 자동 복귀 타이머 */
+  private qrMix = 0;
+  private qrTarget = 0;
+  private qrTex: DataTexture | null = null;
+  private qrModules = 1;
+  private qrText: string | null = null;
+  private qrRect: { left: number; bottom: number; side: number } | null = null;
+  private qrHold = 0;
+  private qrRaf = 0;
+  private qrRatio = 0.6;
 
   private raf = 0;
   private running = false;
@@ -182,6 +206,7 @@ export class FaceEngine {
     this.onStats = opts.onStats;
     this.onError = opts.onError;
     this.look = opts.look ?? 'chrome';
+    this.qrRatio = opts.qrRatio ?? 0.6;
     this.profile = applyLook(PROFILES[opts.tier ?? initialTier(detectHints())], this.look);
     this.tierPinned = opts.tier !== undefined;
     if (opts.intro && !this.reducedMotion) {
@@ -218,6 +243,12 @@ export class FaceEngine {
       uBuild: { value: 0 },
       uIdleBuild: { value: 0 },
       uPixelBase: { value: 0 },
+      tQr: { value: null },
+      uQrMix: { value: 0 },
+      uQrModules: { value: 1 },
+      uQrPlain: { value: 0 },
+      uQrWindow: { value: QR_CELL_WINDOW },
+      uQrRect: { value: new Vector4(0, 0, 1, 1) },
     });
     this.compMat = this.quad.material as ShaderMaterial;
     this.post.add(this.quad);
@@ -261,8 +292,9 @@ export class FaceEngine {
     this.gaze.x = Math.max(-1, Math.min(1, x));
     this.gaze.y = Math.max(-1, Math.min(1, y));
   }
-  /** 잡아 돌리기 시작(포인터 누름) */
+  /** 잡아 돌리기 시작(포인터 누름). QR 이 보이는 동안에는 돌리지 않는다 */
   grab() {
+    if (this.qrTarget > 0) return;
     this.dragging = true;
     this.dragVelYaw = 0;
     this.dragVelPitch = 0;
@@ -286,6 +318,66 @@ export class FaceEngine {
   isDragging() {
     return this.dragging;
   }
+  /**
+   * 두상을 칸 단위로 부숴 QR 코드로 다시 조립한다(약 0.9초). holdMs 뒤 자동 복귀(0 이면 계속 유지).
+   * 보이는 동안은 정면으로 고정하고 잡아 돌리기를 막는다.
+   */
+  showQr(text: string, opts: { holdMs?: number } = {}) {
+    if (this.disposed) return;
+    if (text !== this.qrText) {
+      const { data, size } = qrTextureData(makeQrMatrix(text));
+      this.qrTex?.dispose();
+      const tex = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
+      tex.minFilter = NearestFilter;
+      tex.magFilter = NearestFilter;
+      tex.generateMipmaps = false;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      this.qrTex = tex;
+      this.qrModules = size;
+      this.qrText = text;
+      // 다른 QR 이 떠 있었다면 처음부터 다시 조립한다
+      this.qrMix = 0;
+    }
+    this.qrRect = null; // 다음 그리기 때 얼굴 위치로 다시 잡는다
+    this.qrTarget = 1;
+    this.dragging = false;
+    this.dragVelYaw = 0;
+    this.dragVelPitch = 0;
+    clearTimeout(this.qrHold);
+    const hold = opts.holdMs ?? 0;
+    if (hold > 0) this.qrHold = window.setTimeout(() => this.hideQr(), hold);
+    this.canvas.classList.add('qr-on');
+    this.runQr();
+  }
+  setQrRatio(r: number) {
+    this.qrRatio = r;
+    this.qrRect = null;
+    this.kick();
+  }
+  /** 두상으로 돌아온다(약 0.6초) */
+  hideQr() {
+    clearTimeout(this.qrHold);
+    if (this.qrTarget === 0) return;
+    this.qrTarget = 0;
+    this.lastDragAt = -1e9;
+    this.runQr();
+  }
+  /** QR 이 보이는(또는 조립 중인) 상태인지 */
+  isQrShown() {
+    return this.qrTarget > 0;
+  }
+  /** 스크린샷·검사용: 지금 QR 진행도와 화면 위 정사각형(CSS 픽셀, 위 기준) */
+  getQrInfo() {
+    const r = this.qrRect;
+    const k = this.cssW / Math.max(1, this.canvas.width);
+    return {
+      mix: this.qrMix,
+      text: this.qrText,
+      rect: r ? { left: r.left * k, top: (this.canvas.height - r.bottom - r.side) * k, side: r.side * k, modules: this.qrModules } : null,
+    };
+  }
+
   /** 호출어를 들은 순간: 고개를 정면으로 돌린다(스프링, 약간 넘쳤다 돌아옴) */
   wake() {
     this.wakeUntil = performance.now() + 1100;
@@ -377,6 +469,9 @@ export class FaceEngine {
     this.bloomA.dispose();
     this.bloomB.dispose();
     this.atlasTex?.dispose();
+    this.qrTex?.dispose();
+    clearTimeout(this.qrHold);
+    cancelAnimationFrame(this.qrRaf);
     this.envMap?.dispose();
     this.renderer.dispose();
   }
@@ -466,6 +561,8 @@ export class FaceEngine {
       cancelAnimationFrame(this.raf);
     }
     if (!this.animated) this.kick();
+    // 전환 도중 등급이 낮아지거나 움직임 줄이기가 켜져 평소 루프가 멈춰도 QR 전환은 끝까지 간다
+    if (this.qrMix !== this.qrTarget && !this.running) this.runQr();
   }
 
   private readonly tick = (now: number) => {
@@ -490,7 +587,8 @@ export class FaceEngine {
     // 시선: 커서·기울기를 따라 최대 ±12°, 대기 중에는 아주 천천히 살핀다. 호출어에는 정면으로(스프링)
     const driftYaw = Math.sin(t * 0.19) * p.drift + Math.sin(t * 0.47) * p.drift * 0.3;
     const driftPitch = Math.sin(t * 0.15 + 1.3) * p.drift * 0.4;
-    const waking = now < this.wakeUntil;
+    // QR 이 보이는 동안은 호출어 때처럼 정면으로 고정(시선·흔들림 없음)
+    const waking = now < this.wakeUntil || this.qrTarget > 0;
     const targetYaw = waking ? -BASE_YAW : this.gaze.x * GAZE_MAX + driftYaw;
     const targetPitch = waking ? -0.03 : -this.gaze.y * GAZE_MAX * 0.6 + driftPitch;
     const k = waking ? 38 : 9; // 무겁고 느리게
@@ -500,6 +598,7 @@ export class FaceEngine {
     this.yaw += this.yawVel * dt;
     this.pitch += this.pitchVel * dt;
     // 잡아 돌리기: 끄는 동안은 손을 따라가고, 놓으면 관성 → 1.6초 머문 뒤 스프링으로 가장 가까운 정면 바퀴로 돌아온다
+    this.stepQr(dt);
     if (!this.dragging) {
       const damp = Math.exp(-dt * 3.2);
       this.dragVelYaw *= damp;
@@ -630,6 +729,15 @@ export class FaceEngine {
     u.uIdleBuild!.value = this.animated && this.reveal >= 1 ? (this.state === 'alert' ? 0 : 0.42) : 0;
     // 픽셀 모양: 움직이지 않는(낮은 등급·움직임 줄이기) 때에도 픽셀로 보인다
     u.uPixelBase!.value = this.look === 'pixel' && this.reveal >= 1 ? PIXEL_BASE : 0;
+    // QR: 화면 위 정사각형은 보이기 시작할 때 한 번 정한다(정면으로 도는 동안 흔들리지 않게)
+    u.uQrMix!.value = this.qrTex ? this.qrMix : 0;
+    if (this.qrTex && this.qrMix > 0) {
+      if (!this.qrRect) this.qrRect = this.placeQr();
+      u.tQr!.value = this.qrTex;
+      u.uQrModules!.value = this.qrModules;
+      u.uQrPlain!.value = this.animated ? 0 : 1;
+      (u.uQrRect!.value as Vector4).set(this.qrRect.left, this.qrRect.bottom, this.qrRect.side, this.qrRect.side);
+    }
     r.setRenderTarget(null);
     r.setClearColor(0x000000, 0);
     r.clear();
@@ -689,7 +797,50 @@ export class FaceEngine {
     this.bloomA.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.bloomB.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.buildAtlas();
+    this.qrRect = null;
     this.kick();
+  }
+
+  /** QR 진행도를 목표 쪽으로 옮긴다(들어갈 때 0.9초, 나올 때 0.6초, 움직임 줄이기는 0.2초 페이드) */
+  private stepQr(dt: number) {
+    if (this.qrMix === this.qrTarget) return;
+    const plain = !this.animated;
+    const dur = plain ? QR_PLAIN_S : this.qrTarget > this.qrMix ? QR_IN_S : QR_OUT_S;
+    const step = dt / dur;
+    this.qrMix = this.qrTarget > this.qrMix ? Math.min(this.qrTarget, this.qrMix + step) : Math.max(this.qrTarget, this.qrMix - step);
+    if (this.qrMix === 0) this.canvas.classList.remove('qr-on');
+  }
+
+  /** 정지 모드(움직임 줄이기·낮은 등급)는 평소 루프가 없으므로 전환하는 동안만 따로 그린다 */
+  private runQr() {
+    if (this.animated && this.running) return;
+    cancelAnimationFrame(this.qrRaf);
+    let last = performance.now();
+    const frame = (now: number) => {
+      if (this.disposed) return;
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      this.stepQr(dt);
+      this.draw(now);
+      if (this.qrMix !== this.qrTarget && !(this.animated && this.running)) this.qrRaf = requestAnimationFrame(frame);
+    };
+    this.qrRaf = requestAnimationFrame(frame);
+  }
+
+  /** 얼굴 중심(모델이 아직 없으면 캔버스 중앙)에 QR 정사각형을 놓는다. 기기 픽셀, 아래 기준 */
+  private placeQr() {
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    const k = W / Math.max(1, this.cssW);
+    const fr = this.head ? this.computeFaceRect() : null;
+    const cx = fr && Number.isFinite(fr.left) ? ((fr.left + fr.right) / 2) * k : W / 2;
+    const cy = fr && Number.isFinite(fr.top) ? ((fr.top + fr.bottom) / 2) * k : H / 2;
+    // 아래 QR_BAR_CSS 는 안내·링크 줄 자리로 비워 둔다(글자가 모듈을 가리면 인식이 안 된다)
+    const usable = Math.max(1, H - QR_BAR_CSS * k);
+    // 한 변: 화면(창) 짧은 변 × qrRatio. 캔버스가 그보다 작으면 캔버스 안에 맞춘다
+    const want = Math.min(window.innerWidth, window.innerHeight) * k * this.qrRatio;
+    const p = qrPlacement(W, usable, cx, cy, this.qrModules, want);
+    return { left: p.left, bottom: H - p.top - p.side, side: p.side };
   }
 
   private buildAtlas() {

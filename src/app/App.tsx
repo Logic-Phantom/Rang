@@ -5,6 +5,8 @@ import { face } from '@/face/controller';
 import { navigate, useRoute } from '@/lib/router';
 import { Console } from './Console';
 import { Login } from './Login';
+import { PairApprovePage, PairClaimPage } from './PairPage';
+import { safeNext } from './pairing';
 import { MemoryPage } from './MemoryPage';
 import { SettingsPage } from './SettingsPage';
 import { TasksPage } from './TasksPage';
@@ -20,8 +22,13 @@ export function App() {
   const saving = useSavingMode();
 
   useEffect(() => {
-    if (session && !session.authenticated && route !== '/login') navigate('/login', true);
-    if (session?.authenticated && route === '/login') navigate('/', true);
+    // 이어받기(/pair/claim)는 로그인 전에 열리는 화면이다. 승인 화면(/pair)은 로그인한 뒤 다시 돌아온다
+    if (session && !session.authenticated && route !== '/login' && route !== '/pair/claim') {
+      const next = route === '/pair' ? safeNext(location.pathname + location.search) : null;
+      navigate(next ? `/login?next=${encodeURIComponent(next)}` : '/login', true);
+    }
+    if (session?.authenticated && route === '/login')
+      navigate(safeNext(new URLSearchParams(location.search).get('next')) ?? '/', true);
   }, [session, route]);
 
   // 승인 대기·장애가 있으면 얼굴의 기본 상태를 경고로 둔다
@@ -58,8 +65,12 @@ export function App() {
           {COPY.inApp}
         </div>
       )}
-      {session?.authenticated && route !== '/login' && <TopBar session={session} saving={saving} />}
-      {route === '/login' || !session?.authenticated ? (
+      {session?.authenticated && route !== '/login' && route !== '/pair/claim' && (
+        <TopBar session={session} saving={saving} />
+      )}
+      {route === '/pair/claim' ? (
+        <PairClaimPage />
+      ) : route === '/login' || !session?.authenticated ? (
         <Login demo={session?.mode === 'demo'} />
       ) : route === '/tasks' ? (
         <TasksPage />
@@ -67,6 +78,8 @@ export function App() {
         <MemoryPage />
       ) : route === '/settings' ? (
         <SettingsPage session={session} />
+      ) : route === '/pair' ? (
+        <PairApprovePage />
       ) : (
         <Console session={session} />
       )}

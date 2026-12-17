@@ -5,14 +5,18 @@ import { HEALTH_STATE_LABEL, type AgentOverviewDto, type Readout } from '@shared
 import { COPY } from '@/copy';
 import { Message } from '@/chat/Message';
 import { useChat } from '@/chat/useChat';
-import { face, useFaceState } from '@/face/controller';
+import { face, useFaceQr, useFaceState } from '@/face/controller';
 import { draft } from '@/live/draft';
 import { kstHour } from '@/lib/time';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { pauseWake, resumeWake, speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation, type WakeStatus } from '@/voice/speech';
 import { FaceStage } from './FaceStage';
+import { fmtLeft, usePoll, useSecondsLeft } from './pairing';
 import type { SessionDto } from './session';
+
+const HANDOFF_OWNER = 'handoff';
+const HANDOFF_MS = 60_000;
 
 const BRIEF_KEY = 'rang.briefedOn';
 const todayKst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
@@ -136,6 +140,46 @@ export function Console({ session }: { session: SessionDto }) {
   }, [state, tool]);
   useEffect(() => () => draft.unmark('tool'), []);
 
+  // 휴대폰으로 이어서: 두상 탭 → 확인 없이 바로 1회용 QR(본인 화면). 60초 뒤 자동 복귀, 닫으면 그 요청을 즉시 무효로.
+  const [handoff, setHandoff] = useState<{ id: string; expiresAt: string } | null>(null);
+  const qr = useFaceQr();
+  const handoffLeft = useSecondsLeft(handoff?.expiresAt ?? null);
+  const startHandoff = async () => {
+    if (handoff) return;
+    try {
+      const d = await api<{ id: string; url: string; ttlSeconds: number }>('/api/pair/handoff', { method: 'POST' });
+      setHandoff({ id: d.id, expiresAt: new Date(Date.now() + d.ttlSeconds * 1000).toISOString() });
+      setHint(COPY.pair.handoffHint);
+      face.qr(d.url, { holdMs: HANDOFF_MS, owner: HANDOFF_OWNER });
+    } catch {
+      setHint(COPY.pair.handoffFailed);
+    }
+  };
+  // QR 이 닫히면(탭·닫기·60초·다른 QR) 서버에서도 바로 무효로 만든다
+  useEffect(() => {
+    if (handoff && qr.owner !== HANDOFF_OWNER) {
+      void api(`/api/pair/${handoff.id}/cancel`, { method: 'POST' }).catch(() => undefined);
+      setHandoff(null);
+      setHint((h) => (h === COPY.pair.handoffHint ? '' : h));
+    }
+  }, [handoff, qr.owner]);
+  usePoll(handoff !== null, async () => {
+    if (!handoff) return;
+    const d = await api<{ status: string }>(`/api/pair/${handoff.id}`);
+    if (d.status === 'consumed') {
+      setHandoff(null);
+      face.qrHide(HANDOFF_OWNER);
+      setHint(COPY.pair.handoffUsed);
+    }
+  });
+  useEffect(() => () => face.qrHide(), []);
+
+  // 메시지 링크 → 얼굴 QR(30초). 휴대폰에서 대화 시트를 끝까지 올려 두상이 작은 아이콘이면 시트를 내려 큰 무대로 보여 준다
+  const showMessageQr = (url: string) => {
+    setExpanded(false);
+    face.qr(url, { holdMs: 30_000, owner: 'message' });
+  };
+
   const list = readouts ?? [];
   const okCount = list.filter((r) => r.state === 'ok').length;
   const headline = COPY.headline({ alerts: session.alerts.length, approvals: session.pendingApprovals, readoutsOk: okCount, readoutsTotal: list.length });
@@ -152,7 +196,12 @@ export function Console({ session }: { session: SessionDto }) {
             {readouts === null ? '\u00a0' : headline}
           </p>
         </div>
-        <FaceStage className="console-face" frame={[0, 0.02, 1.08]} />
+        <FaceStage
+          className="console-face"
+          frame={[0, 0.02, 1.08]}
+          onTap={() => void startHandoff()}
+          qrCaption={handoff ? COPY.pair.handoffLeft(fmtLeft(handoffLeft)) : undefined}
+        />
         <div className="readouts mono" ref={readoutsRef} aria-label={COPY.chat.readouts}>
           {state === 'working' && tool && (
             <span className="readout readout-run" ref={runRef}>
@@ -206,6 +255,7 @@ export function Console({ session }: { session: SessionDto }) {
               m={m}
               latest={m.id === latest}
               onUpdate={(fn) => updateMessage(m.id, fn)}
+              onQr={showMessageQr}
               onEdit={(t) => {
                 setText(t);
                 inputRef.current?.focus();

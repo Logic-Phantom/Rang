@@ -2,6 +2,7 @@
 // HQ SchedulerAlarm 과 같은 방식: 실패해도 다음 알람은 반드시 다시 건다.
 // Rang 2.0: 같은 알람 하나가 예약 알림·반복 루틴·워크플로 실행 확인·변화 감지(30분)·변화 알림 전달·정리(6시간)를 모두 맡는다.
 // 각 단계는 따로 감싸서 하나가 실패해도 나머지는 돈다. 루틴마다·실행마다 DO 나 Cron 을 만들지 않는다.
+import { prunePairings } from '../routes/pair';
 import { defaultDeps, type AppDeps, type Env } from '../env';
 import { run } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
@@ -91,6 +92,7 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
     await pruneAgentTasks(env.DB, now).catch(() => 0);
     await pruneSuggestions(env.DB, now).catch(() => 0);
     await pruneActivity(env.DB, now).catch(() => 0);
+    await prunePairings(env.DB, now).catch(() => 0);
     await putSetting(env.DB, HOUSEKEEPING_KEY, now.toISOString(), now);
     return { expiredMemories: expired };
   });

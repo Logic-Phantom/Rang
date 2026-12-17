@@ -11,6 +11,7 @@ import { first, run } from '../lib/db';
 import { tooMany, unauthorized } from '../lib/http';
 import { audit, getSetting } from '../lib/kv';
 import { verifyPassword } from '../security/crypto';
+import { expireOpenPairings } from './pair';
 import { SESSION_COOKIE, clientKey, cookieOptions, createSession, destroyAllSessions, destroySession, isLocalRequest, loadSession, renewPersistentSession, sessionTtlSeconds, type AppContext, type AppVars } from '../security/session';
 
 export const SETTINGS_KEY = 'user.settings';
@@ -71,6 +72,8 @@ export function authRoutes(deps: AppDeps) {
 
 export async function logoutAll(c: AppContext) {
   const n = await destroyAllSessions(c.env.DB);
+  // 아직 쓰이지 않은 QR 로그인·이어받기 요청도 막는다(승인만 받고 기다리는 기기가 나중에 세션을 받지 못하게)
+  await expireOpenPairings(c.env.DB);
   deleteCookie(c, SESSION_COOKIE, { path: '/' });
   return n;
 }

@@ -49,6 +49,7 @@ import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAutho
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
 import { agent3Routes } from './agent3';
+import { pairSessionRoutes } from './pair';
 import { guardApproval, onApprovalResolved } from '../taskengine/control';
 
 async function settingsOf(env: Env): Promise<SettingsDto> {
@@ -62,6 +63,8 @@ export function apiRoutes(deps: AppDeps) {
   // 그래서 세션 대신 state 로 검증한다: state 는 로그인한 사용자만 /api/kakao/connect 로 만들 수 있고, 10분·1회용이다.
   app.use('/api/*', async (c, next) => {
     const p = new URL(c.req.url).pathname;
+    // QR 로그인 시작·확인·이어받기 받기는 로그인 전 경로(routes/pair.ts 가 비밀·1회용·만료로 검증한다)
+    if (p.startsWith('/api/auth/pair/')) return next();
     if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback' || p === '/api/calendar/callback') return next();
     // PC 러너: 로그인 세션 대신 RANG_RUNNER_TOKEN 으로만 들어온다(아래 각 경로에서 검사)
     if (p.startsWith('/api/claude/runner/')) return next();
@@ -461,6 +464,9 @@ export function apiRoutes(deps: AppDeps) {
 
   // ---------------- 랭 3.0 ----------------
   agent3Routes(app, deps);
+
+  // ---------------- 기기 연결(QR) ----------------
+  pairSessionRoutes(app, deps);
 
   app.post('/api/auth/logout-all', async (c) => c.json({ ok: true, data: { ended: await logoutAll(c as AppContext) } }));
 

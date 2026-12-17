@@ -549,6 +549,170 @@ p {
   flex: none;
   border: 1px solid var(--rule);
 }
+/* 얼굴 QR: 완성된 QR 은 모듈 경계가 흐려지지 않게 확대 보간을 끈다 */
+.stage canvas.qr-on {
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+.qr-hint,
+.qr-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 3;
+  max-width: calc(100% - 16px);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--mute);
+}
+.qr-hint {
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.qr-hint:hover,
+.qr-hint:focus-visible {
+  color: var(--ink);
+}
+.qr-bar {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.qr-cap {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.qr-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+.qr-link a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mute);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.qr-act {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--rule-2);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.qr-act:hover,
+.qr-act:focus-visible {
+  color: var(--ink);
+  border-color: var(--ink-2);
+}
+.qr-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  background: var(--void);
+}
+.qr-fallback canvas {
+  width: min(60%, 60vh);
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+}
+/* 폼 아래 글자 버튼(QR로 로그인) */
+.btn-text {
+  justify-self: start;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--rule-2);
+  cursor: pointer;
+}
+.btn-text:hover,
+.btn-text:focus-visible,
+.btn-text[aria-pressed='true'] {
+  color: var(--ink);
+  text-decoration-color: var(--ink-2);
+}
+.pair-page .card {
+  margin: 24px 0;
+  max-width: 560px;
+}
+.pair-page .page-inner > .btn {
+  margin-top: 16px;
+}
+/* 대화 메시지: 링크가 있으면 작은 QR 버튼 */
+.msg-tools {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.msg-qr {
+  padding: 2px 8px;
+  border: 1px solid var(--rule-2);
+  background: none;
+  color: var(--mute);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.msg-qr:hover,
+.msg-qr:focus-visible,
+.msg-qr[aria-expanded='true'] {
+  color: var(--ink);
+  border-color: var(--ink-2);
+}
+.msg-qr-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 4;
+  display: grid;
+  min-width: 220px;
+  max-width: min(360px, 80vw);
+  padding: 4px;
+  border: 1px solid var(--rule-2);
+  background: var(--plate);
+}
+.msg-qr-menu p {
+  padding: 4px 6px;
+  color: var(--mute);
+  font-size: 11px;
+}
+.msg-qr-menu button {
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 11px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.msg-qr-menu button:hover,
+.msg-qr-menu button:focus-visible {
+  background: var(--rule);
+  color: var(--ink);
+}
 ::view-transition-group(rang-face) {
   animation-duration: var(--t-l);
   animation-timing-function: var(--ease);
@@ -1077,6 +1241,11 @@ a.readout:hover .r-value {
     border-top: 0;
   }
   /* 시트를 끝까지 올리면 두상은 오른쪽 위 작은 아이콘이 되고, 상태 연출은 그 안에서 계속된다 */
+  /* 휴대폰 콘솔에서 QR 을 띄우면 두상 무대를 잠시 키운다(화면 짧은 변의 60% QR + 아래 링크 줄) */
+  .console-face.qr-active {
+    flex: none;
+    height: min(calc(60vw + 96px), 64dvh);
+  }
   .console[data-expanded='true'] .console-face {
     position: fixed;
     top: calc(var(--bar) + 12px);

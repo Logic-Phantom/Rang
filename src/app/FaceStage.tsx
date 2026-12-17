@@ -1,9 +1,11 @@
 // 얼굴 무대: 캔버스(지연 로딩된 FaceEngine) + 상태 낭독 영역. 글자는 두상 위에 겹치지 않는다(글자는 각 화면이 그리드에 놓는다).
 // variant=icon: 작업함·기억·설정 오른쪽 위 64px 아이콘(같은 엔진, 중간 등급, 잡아 돌리기 없음).
-import { useEffect, useRef, useState } from 'react';
+// 탭(6px·300ms 미만)은 onTap 으로, 그 외는 기존 잡아 돌리기. QR 이 떠 있으면 탭은 두상으로 되돌린다.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FACE_STATES, type FaceState } from '@shared/types';
 import { COPY } from '@/copy';
-import { face, useFaceState } from '@/face/controller';
+import { face, useFaceQr, useFaceState } from '@/face/controller';
+import { isTap } from '@/face/tap';
 import { draft } from '@/live/draft';
 import type { FaceStats, RenderMode } from '@/face/FaceEngine';
 import type { FaceLook, QualityTier } from '@/face/quality';
@@ -18,9 +20,15 @@ interface Props {
   /** 두상 모양(기본 chrome). 화면 전체를 덮는 로그인은 pixel(가볍다) */
   look?: FaceLook;
   className?: string;
+  /** 두상을 탭했을 때(QR 이 떠 있지 않을 때만). 있으면 "탭하면 QR" 안내가 붙는다 */
+  onTap?: () => void;
+  /** QR 한 변 = 캔버스 짧은 변 × 이 값 */
+  qrRatio?: number;
+  /** QR 아래 한 줄(남은 시간·안내). 없으면 링크만 */
+  qrCaption?: ReactNode;
 }
 
-export function FaceStage({ frame, variant = 'stage', look, className }: Props) {
+export function FaceStage({ frame, variant = 'stage', look, className, onTap, qrRatio, qrCaption }: Props) {
   const icon = variant === 'icon';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
@@ -28,6 +36,14 @@ export function FaceStage({ frame, variant = 'stage', look, className }: Props) 
   const { state, tool } = useFaceState();
   const debug = new URLSearchParams(location.search).get('debug') === 'face';
   const frameKey = frame?.join(',');
+  const qr = useFaceQr();
+  const tapRef = useRef(onTap);
+  tapRef.current = onTap;
+  const ratioRef = useRef(qrRatio);
+  ratioRef.current = qrRatio;
+  useEffect(() => {
+    if (qrRatio !== undefined) face.engine?.setQrRatio(qrRatio);
+  }, [qrRatio]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -47,6 +63,7 @@ export function FaceStage({ frame, variant = 'stage', look, className }: Props) 
             tier: (params.get('tier') as QualityTier | null) ?? (icon ? 'medium' : undefined),
             mode: (params.get('mode') as RenderMode | null) ?? undefined,
             look: (params.get('look') as FaceLook | null) ?? look,
+            qrRatio: ratioRef.current,
             onStats: debug ? setStats : undefined,
             onError: () => !disposed && setFailed(true),
           });
@@ -117,6 +134,8 @@ export function FaceStage({ frame, variant = 'stage', look, className }: Props) 
     const c = canvasRef.current;
     if (!c || icon) return;
     let last: { x: number; y: number; id: number } | null = null;
+    // 탭 판정용: 누른 위치·시각(잡지 않은 누름도 기록한다 — QR 이 떠 있으면 어디를 탭해도 닫힌다)
+    let press: { x: number; y: number; at: number; id: number } | null = null;
     const onHead = (e: PointerEvent) => {
       const r = face.engine?.getFaceRect();
       if (!r) return false;
@@ -128,7 +147,10 @@ export function FaceStage({ frame, variant = 'stage', look, className }: Props) 
       return x > r.left - w * 0.5 && x < r.right + w * 0.9 && y > r.top - h * 0.6 && y < r.bottom + h * 0.25;
     };
     const down = (e: PointerEvent) => {
-      if (e.button !== 0 || !onHead(e) || !face.engine) return;
+      if (e.button !== 0) return;
+      const qrOn = face.qrState().text !== null;
+      if (qrOn || (tapRef.current && onHead(e))) press = { x: e.clientX, y: e.clientY, at: performance.now(), id: e.pointerId };
+      if (qrOn || !onHead(e) || !face.engine) return;
       last = { x: e.clientX, y: e.clientY, id: e.pointerId };
       face.engine.grab();
       c.setPointerCapture(e.pointerId);
@@ -138,9 +160,17 @@ export function FaceStage({ frame, variant = 'stage', look, className }: Props) 
       if (last && e.pointerId === last.id) {
         face.engine?.drag(e.clientX - last.x, e.pointerType === 'touch' ? 0 : e.clientY - last.y);
         last = { x: e.clientX, y: e.clientY, id: e.pointerId };
-      } else if (e.pointerType !== 'touch') c.classList.toggle('grabbable', onHead(e));
+      } else if (e.pointerType !== 'touch') c.classList.toggle('grabbable', face.qrState().text === null && onHead(e));
     };
     const up = (e: PointerEvent) => {
+      if (press && e.pointerId === press.id) {
+        const p = press;
+        press = null;
+        if (e.type === 'pointerup' && isTap(e.clientX - p.x, e.clientY - p.y, performance.now() - p.at)) {
+          if (face.qrState().text !== null) face.qrHide();
+          else tapRef.current?.();
+        }
+      }
       if (!last || e.pointerId !== last.id) return;
       last = null;
       face.engine?.release();
@@ -203,14 +233,16 @@ export function FaceStage({ frame, variant = 'stage', look, className }: Props) 
   useEffect(() => () => draft.unmark('face'), []);
 
   return (
-    <div className={`stage${icon ? ' stage-icon' : ''}${className ? ` ${className}` : ''}`} data-face-state={state}>
+    <div className={`stage${icon ? ' stage-icon' : ''}${!icon && qr.text ? ' qr-active' : ''}${className ? ` ${className}` : ''}`} data-face-state={state}>
       {failed ? <StaticFace /> : <canvas ref={canvasRef} aria-hidden="true" />}
+      {failed && qr.text && <QrFallback text={qr.text} />}
       {!icon && (
         <p className="sr-only" aria-live="polite">
           {COPY.stateSr[state]}
           {tool ? `, ${tool}` : ''}
         </p>
       )}
+      {!icon && <QrBar text={qr.text} caption={qrCaption} onTap={onTap} />}
       {debug && !icon && <DebugPanel state={state} stats={stats} />}
     </div>
   );
@@ -244,6 +276,86 @@ function DebugPanel({ state, stats }: { state: FaceState; stats: FaceStats | nul
       <div>{stats ? `${stats.fps}fps · 렌더 ${stats.frameMs}ms · ${stats.tier}` : '측정 중'}</div>
     </div>
   );
+}
+
+/**
+ * 두상 아래 한 줄: 평소에는 "탭하면 QR"(키보드로도 누를 수 있는 버튼), QR 이 떠 있으면 안내 + 같은 링크 글자 + 복사·닫기.
+ * 스크린 리더에는 QR 을 띄우고 닫을 때 알린다.
+ */
+function QrBar({ text, caption, onTap }: { text: string | null; caption?: ReactNode; onTap?: () => void }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [text]);
+  const copy = async () => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      /* 클립보드 권한이 없으면 링크 글자를 직접 선택해 복사한다 */
+    }
+  };
+  return (
+    <>
+      <p className="sr-only" aria-live="polite">
+        {text ? COPY.qr.shownSr : ''}
+      </p>
+      {text ? (
+        <div className="qr-bar mono" role="group" aria-label={COPY.qr.linkLabel}>
+          {caption && <span className="qr-cap">{caption}</span>}
+          <span className="qr-link">
+            <a href={text} target="_blank" rel="noopener noreferrer" title={text}>
+              {text}
+            </a>
+            <button type="button" className="qr-act" onClick={() => void copy()}>
+              {copied ? COPY.qr.copied : COPY.qr.copy}
+            </button>
+            <button type="button" className="qr-act" onClick={() => face.qrHide()}>
+              {COPY.qr.close}
+            </button>
+          </span>
+        </div>
+      ) : (
+        onTap && (
+          <button type="button" className="qr-hint mono" onClick={onTap}>
+            {COPY.qr.tapHint}
+          </button>
+        )
+      )}
+    </>
+  );
+}
+
+/** WebGL 이 없을 때도 같은 QR(흰 바탕·검은 모듈)을 그린다 */
+function QrFallback({ text }: { text: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    let live = true;
+    // QR 생성기는 이 대체 화면에서만 필요하다(평소에는 FaceEngine 청크가 들고 온다)
+    void import('@/face/qr').then(({ makeQrMatrix }) => {
+      if (live) draw(c, makeQrMatrix(text));
+    });
+    return () => {
+      live = false;
+    };
+  }, [text]);
+  return (
+    <div className="qr-fallback" onClick={() => face.qrHide()}>
+      <canvas ref={ref} aria-hidden="true" />
+    </div>
+  );
+}
+/** 모듈 1개 = 1픽셀(CSS 로 확대, pixelated) */
+function draw(c: HTMLCanvasElement, m: boolean[][]) {
+  c.width = m.length;
+  c.height = m.length;
+  const g = c.getContext('2d');
+  if (!g) return;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, m.length, m.length);
+  g.fillStyle = '#000';
+  m.forEach((row, y) => row.forEach((d, x) => d && g.fillRect(x, y, 1, 1)));
 }
 
 /** WebGL2가 없거나 모델을 읽지 못했을 때: 미리 렌더링한 흑백 두상(scripts/shots-face.mjs 가 만든 public/face-still.webp) */

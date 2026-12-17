@@ -7,6 +7,7 @@ import { redact } from './security/redact';
 import { allowedOrigins, type AppVars } from './security/session';
 import { apiRoutes } from './routes/api';
 import { authRoutes } from './routes/auth';
+import { pairPublicRoutes } from './routes/pair';
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -39,6 +40,7 @@ export function createApp(deps: AppDeps = defaultDeps) {
     c.json({ ok: true, data: { mode: c.env.APP_MODE, ready: Boolean(c.env.DB) && Boolean(c.env.RANG_ENCRYPTION_KEY) && (Boolean(c.env.ADMIN_PASSWORD_HASH) || c.env.APP_MODE === 'demo') } }),
   );
   app.route('/', authRoutes(deps));
+  app.route('/', pairPublicRoutes(deps));
   app.route('/', apiRoutes(deps));
 
   app.notFound((c) => c.json({ ok: false, error: { code: 'NOT_FOUND', message: '없는 API 경로입니다.' } }, 404));
