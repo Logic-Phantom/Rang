@@ -16,6 +16,11 @@ import { nextExecutionCheckAt, pollExecutions, pruneExecutions } from '../workfl
 import { expireJobs, nextJobDeadline, pruneJobs } from '../claude/jobs';
 import { nextKnowledgeAt, syncKnowledge } from '../knowledge/knowledge';
 import { sendPushAll } from './webpush';
+import { expireStaleTasks, nextAgentTaskAt, runDueAgentTasks } from '../taskengine/runner';
+import { pruneAgentTasks } from '../taskengine/store';
+import { generateSuggestions, nextProactiveAt, pruneSuggestions } from '../proactive/suggestions';
+import { nextDiagnosticsAt, runDiagnostics } from '../diag/selfcheck';
+import { pruneActivity } from '../activity/log';
 
 interface AlarmStateLike {
   storage: { getAlarm(): Promise<number | null>; setAlarm(t: number): Promise<void>; deleteAlarm(): Promise<void> };
@@ -37,8 +42,14 @@ export async function nextWakeAt(env: Env, now: Date): Promise<number> {
     nextJobDeadline(env),
     env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextKnowledgeAt(env),
   ]);
+  // 랭 3.0: 작업 이어 하기·선제적 제안·정기 진단. 마이그레이션 0006 전이면(테이블 없음) 건너뛴다(기존 알람을 막지 않게)
+  const [agentTask, proactive, diag] = await Promise.all([
+    nextAgentTaskAt(env).catch(() => null),
+    env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextProactiveAt(env).catch(() => Infinity),
+    env.APP_MODE === 'demo' ? Promise.resolve(Infinity) : nextDiagnosticsAt(env).catch(() => Infinity),
+  ]);
   const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Infinity);
-  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, nowMs + HOUSEKEEPING_MS);
+  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, nowMs + HOUSEKEEPING_MS);
   return Math.max(target, nowMs + 1000);
 }
 
@@ -60,6 +71,11 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
   await stepRun('delivery', () => deliverPendingChanges(env, deps));
   await stepRun('claudeJobs', () => expireJobs(env, deps));
   if (env.APP_MODE !== 'demo' && (await nextKnowledgeAt(env)) <= deps.now().getTime()) await stepRun('knowledge', () => syncKnowledge(env, deps));
+  // 랭 3.0: 기다리던 작업 단계 이어 하기(한 번에 최대 3개 작업, 작업마다 최대 4단계)
+  const dueTask = await nextAgentTaskAt(env).catch(() => null);
+  if (dueTask && new Date(dueTask).getTime() <= deps.now().getTime()) await stepRun('agentTasks', () => runDueAgentTasks(env, deps));
+  if (env.APP_MODE !== 'demo' && (await nextProactiveAt(env).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('proactive', () => generateSuggestions(env, deps));
+  if (env.APP_MODE !== 'demo' && (await nextDiagnosticsAt(env).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('diagnostics', async () => (await runDiagnostics(env, deps, 'quick')).overall);
   await stepRun('housekeeping', async () => {
     const now = deps.now();
     const last = await getSetting<string | null>(env.DB, HOUSEKEEPING_KEY, null);
@@ -70,6 +86,11 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
     await pruneChanges(env.DB, now);
     await pruneRoutineRuns(env.DB, now);
     await pruneJobs(env, now);
+    // 랭 3.0 정리(테이블이 없으면 조용히 건너뛴다)
+    await expireStaleTasks(env, deps).catch(() => 0);
+    await pruneAgentTasks(env.DB, now).catch(() => 0);
+    await pruneSuggestions(env.DB, now).catch(() => 0);
+    await pruneActivity(env.DB, now).catch(() => 0);
     await putSetting(env.DB, HOUSEKEEPING_KEY, now.toISOString(), now);
     return { expiredMemories: expired };
   });

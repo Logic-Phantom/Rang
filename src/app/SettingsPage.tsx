@@ -6,6 +6,8 @@ import { api } from '@/lib/api';
 import { navigate } from '@/lib/router';
 import { pushState, subscribePush, unsubscribePush } from '@/pwa/push';
 import { PageHead } from './PageHead';
+import { Section, Segmented } from './controls';
+import { ConnectorHubSection, GoalsSection, ProactiveSection, SystemSection, TaskNotifySection } from './Agent3Settings';
 import { patchSettings, refreshSession, type SessionDto } from './session';
 
 interface Holding {
@@ -33,6 +35,14 @@ export function SettingsPage({ session }: { session: SessionDto }) {
     api<KakaoStatus>('/api/kakao/status')
       .then(setKakao)
       .catch(() => setKakao({ connected: false, refreshExp: null, lastError: null }));
+  }, []);
+
+  // /settings#goals 같은 바로가기: 섹션이 그려진 뒤 그 위치로
+  useEffect(() => {
+    const id = location.hash.slice(1);
+    if (!id) return;
+    const t = setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }), 400);
+    return () => clearTimeout(t);
   }, []);
 
   const save = async (patch: Partial<SettingsDto>) => {
@@ -142,6 +152,11 @@ export function SettingsPage({ session }: { session: SessionDto }) {
         <KnowledgeSection onMsg={setMsg} />
         <RoutineSection onMsg={setMsg} />
         <NotifySection onMsg={setMsg} />
+        <TaskNotifySection onMsg={setMsg} />
+        <ConnectorHubSection onMsg={setMsg} />
+        <GoalsSection onMsg={setMsg} />
+        <ProactiveSection onMsg={setMsg} />
+        <SystemSection />
 
         <Section title={T.sections.holdings}>
           <p className="note">{T.holdingsLead}</p>
@@ -233,29 +248,6 @@ export function SettingsPage({ session }: { session: SessionDto }) {
         </Section>
       </div>
     </main>
-  );
-}
-
-/** 섹션: 왼쪽 3열 제목, 오른쪽 9열 컨트롤 */
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="set-section" aria-label={title}>
-      <h2 className="set-title">{title}</h2>
-      <div className="set-body">{children}</div>
-    </section>
-  );
-}
-
-function Segmented<V extends string>({ name, value, options, onChange }: { name: string; value: V; options: [V, string][]; onChange: (v: V) => void }) {
-  return (
-    <div className="segmented" role="radiogroup">
-      {options.map(([v, label]) => (
-        <label key={v}>
-          <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />
-          <span>{label}</span>
-        </label>
-      ))}
-    </div>
   );
 }
 

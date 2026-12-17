@@ -24,6 +24,7 @@ import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline } from '../claude/jobs
 import { askLinkEvent, claudePrompt } from './tools/claude';
 import { aboutMeMatch } from '../knowledge/knowledge';
 import { leaksRaw, Vault, type Json } from './vault';
+import { consumeOnce, hubPolicy, permissionRevoked } from '../hub/registry';
 
 export interface AgentInput {
   text: string;
@@ -71,7 +72,7 @@ function* chunks(text: string): Generator<string> {
 
 export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): AsyncGenerator<ChatEvent> {
   const now = deps.now();
-  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text };
+  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text, voice: input.voice };
   const budget = await budgetState(env, now);
   await addUsage(env.DB, now, { chats: 1 });
   if (budget.saving) yield { type: 'budget', saving: true };
@@ -200,8 +201,11 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
   if (!parsedArgs.success) return { kind: 'invalid', message: say(ctx, '요청에서 필요한 정보를 찾지 못했어요. 조금 더 구체적으로 말해 주세요.', '필요한 정보를 못 찾았어. 조금 더 구체적으로 말해 줘.'), events: [] };
   const args = parsedArgs.data;
   const autoAllowed = await getSetting<string[]>(ctx.env.DB, AUTO_ALLOWED_KEY, []);
-  const policy = approvalPolicyFor({ tool: tool.name, allowKey: `${tool.name}:${String(args.key ?? '')}`, risk: tool.risk, external: tool.external, autoAllowed });
-  if (policy === 'blocked') return { kind: 'blocked', message: say(ctx, '이 작업은 차단 등급이라 하지 않아요.', '이건 차단 등급이라 안 해.'), events: [] };
+  const base = approvalPolicyFor({ tool: tool.name, allowKey: `${tool.name}:${String(args.key ?? '')}`, risk: tool.risk, external: tool.external, autoAllowed });
+  // 랭 3.0 권한 허브: 서비스별 권한(허용·매번 승인·거부)을 합친다. 기본 정책보다 넓게 열리지 않는다
+  const hub = await hubPolicy(ctx.env, ctx.deps.now(), tool.name, tool.risk, base);
+  const policy = hub.policy;
+  if (policy === 'blocked') return { kind: 'blocked', message: hub.reason ?? say(ctx, '이 작업은 차단 등급이라 하지 않아요.', '이건 차단 등급이라 안 해.'), events: [] };
   if (policy === 'required') {
     const plan: ApprovalPlan = tool.plan ? await tool.plan(ctx, args) : { title: tool.label, what: tool.label, where: '-', reversible: '확인 필요' };
     // 승인 카드를 만들 수 없는 경우(대상 없음·여러 개·연결 안 됨): 카드 대신 이유로 답한다
@@ -213,13 +217,17 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
     return { kind: 'approval', message: say(ctx, '외부에 영향을 주는 일이라 승인을 받고 진행할게요.', '외부에 영향을 주는 일이라 승인받고 할게.'), events: [...(task ? [{ type: 'approval' as const, task }] : []), ...(plan.events ?? [])] };
   }
   const output = await tool.run(ctx, args);
-  // 예약 알림: 작업함에 넣고 알람을 건다
-  if (tool.name === 'reminder' && (output.facts as { scheduled?: boolean }).scheduled) {
-    const f = output.facts as { at: string; message: string };
-    await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${f.message}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: f.message }, what: `${fmtKst(new Date(f.at))}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: f.at });
-    await pokeAgenda(ctx.env).catch(() => undefined);
-  }
+  await consumeOnce(ctx.env, hub);
+  await scheduleReminderIfNeeded(ctx, tool.name, output);
   return { kind: 'output', output, events: output.events ?? [] };
+}
+
+/** 예약 알림: 작업함에 넣고 알람을 건다(대화와 Task Engine 이 같이 쓴다) */
+export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: string, output: ToolOutput): Promise<void> {
+  if (toolName !== 'reminder' || !(output.facts as { scheduled?: boolean }).scheduled) return;
+  const f = output.facts as { at: string; message: string };
+  await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${f.message}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: f.message }, what: `${fmtKst(new Date(f.at))}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: f.at });
+  await pokeAgenda(ctx.env).catch(() => undefined);
 }
 
 async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Record<string, unknown>, provider: string): AsyncGenerator<ChatEvent> {
@@ -325,6 +333,10 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(조사|비교|자료|문서|기술|동향|https?:)/i, tools: ['research', 'research_compare'] },
   { re: /(해지|예매|구매|탈퇴|전화|통화)/, tools: ['handoff', 'call_script'] },
   { re: /(클로드|claude|검색|찾아|알아봐|최신|뉴스|리뷰|최저가|크롬|브라우저)/i, tools: ['claude_ask', 'claude_browse', 'claude_result'] },
+  // 랭 3.0: 여러 단계 작업·제어·목표·제안·기록·진단
+  { re: /(작업|단계|맡|처리해|멈춰|계속|취소|다시|진행)/, tools: ['task_create', 'task_status', 'task_control'] },
+  { re: /(목표|하고\s*싶|제안|근거|기록|실행한|승인한|점검|진단|상태)/, tools: ['goal_create', 'goal_list', 'suggestion_list', 'activity_query', 'system_check'] },
+  { re: /(로그인|결제|예약|구매|가입)/, tools: ['web_handoff'] },
 ];
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);
@@ -342,6 +354,9 @@ export async function executeApproved(env: Env, deps: AppDeps, settings: Setting
   const tool = getTool(toolName);
   if (!tool) throw new Error('UNKNOWN_TOOL');
   if (tool.risk === 'A4') throw new Error('BLOCKED');
+  // 카드를 만든 뒤 권한을 거부로 바꿨거나 커넥터를 껐으면 실행하지 않는다(권한 회수, 랭 3.0)
+  const revoked = await permissionRevoked(env, deps.now(), tool.name, tool.risk);
+  if (revoked) throw new Error(revoked);
   const parsed = tool.input.parse(args);
   return tool.run({ env, deps, settings, userText: '', taskId }, parsed as Record<string, unknown>);
 }

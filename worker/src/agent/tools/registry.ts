@@ -11,6 +11,7 @@ import { FetchBlocked, safeFetch } from '../../research/safeFetch';
 import { dispatchWorkflow, workflowList, type WorkflowEntry } from '../../workflows/tracker';
 import { calendarCreate, calendarDelete, calendarFree, calendarList, calendarUpdate } from './calendar';
 import { aboutMe } from './aboutMe';
+import { AGENT3_TOOLS } from './agent3';
 import { CLAUDE_TOOLS } from './claude';
 import { RANG2_TOOLS } from './rang2';
 import { listHoldings } from '../holdings';
@@ -508,7 +509,7 @@ const help: ToolDef = {
 };
 
 export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
-  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
 );
 
 export function getTool(name: string): ToolDef<Record<string, unknown>> | null {

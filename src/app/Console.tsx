@@ -1,7 +1,7 @@
 // 콘솔: 왼쪽 7열(인사 → 두상 → 판독값 한 줄), 오른쪽 5열 대화(입력창은 패널 맨 아래 고정).
 // 휴대폰: 인사 → 두상(40vh) → 판독값 가로 스크롤 → 대화 시트(기본은 최근 메시지 1개) → 하단 고정 입력.
 import { useEffect, useRef, useState } from 'react';
-import type { Readout } from '@shared/types';
+import { HEALTH_STATE_LABEL, type AgentOverviewDto, type Readout } from '@shared/types';
 import { COPY } from '@/copy';
 import { Message } from '@/chat/Message';
 import { useChat } from '@/chat/useChat';
@@ -42,6 +42,15 @@ export function Console({ session }: { session: SessionDto }) {
       .then(setReadouts)
       .catch(() => setReadouts([]));
   }, []);
+
+  // 랭 3.0: 진행 중 작업·확인 필요·제안·시스템 이상(DB 만 읽는다). 대화가 끝날 때마다 다시 본다
+  const [overview, setOverview] = useState<AgentOverviewDto | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    api<AgentOverviewDto>('/api/agent/overview')
+      .then(setOverview)
+      .catch(() => setOverview(null));
+  }, [busy]);
 
   // 선제 브리핑: 하루 첫 접속 때 랭이 먼저 요약한다
   useEffect(() => {
@@ -152,6 +161,13 @@ export function Console({ session }: { session: SessionDto }) {
               <span className="r-delta">{COPY.stateSr.working}</span>
             </span>
           )}
+          {agentReadouts(overview).map((r) => (
+            <a key={r.key} className="readout" data-state={r.state} href={r.href} onClick={linkHandler} title={r.title}>
+              <span className="r-label">{r.label}</span>
+              <b className="r-value">{r.value}</b>
+              <span className="r-delta">{r.delta}</span>
+            </a>
+          ))}
           {list.map((r) => (
             <a
               key={r.key}
@@ -242,4 +258,17 @@ export function Console({ session }: { session: SessionDto }) {
       </section>
     </main>
   );
+}
+
+/** 콘솔 판독값 줄에 붙는 3.0 요약(있을 때만). 얼굴·대화 배치는 건드리지 않는다 */
+function agentReadouts(o: AgentOverviewDto | null) {
+  if (!o) return [];
+  const C = COPY.console3;
+  const out: { key: string; label: string; value: string; delta: string; href: string; title: string; state: 'ok' | 'stale' }[] = [];
+  const run = o.running[0];
+  if (run) out.push({ key: 'a3-run', label: C.running, value: `${run.currentStep}/${run.totalSteps}`, delta: o.running.length > 1 ? `+${o.running.length - 1}` : COPY.agent.filters.running, href: '/tasks', title: run.title, state: 'ok' });
+  if (o.waiting.length) out.push({ key: 'a3-wait', label: C.waiting, value: String(o.waiting.length), delta: COPY.agent.filters.waiting, href: '/tasks', title: o.waiting[0]!.reason ?? o.waiting[0]!.title, state: 'stale' });
+  if (o.suggestion) out.push({ key: 'a3-sug', label: C.suggestion, value: '1', delta: o.suggestion.title.slice(0, 14), href: '/tasks', title: `${o.suggestion.title} · ${o.suggestion.reason}`, state: 'ok' });
+  if (o.system.overall === 'error' || o.system.overall === 'disconnected' || o.system.overall === 'degraded') out.push({ key: 'a3-sys', label: C.system, value: HEALTH_STATE_LABEL[o.system.overall], delta: String(o.system.issues.length), href: '/settings#system', title: o.system.issues.join(' · '), state: 'stale' });
+  return out;
 }

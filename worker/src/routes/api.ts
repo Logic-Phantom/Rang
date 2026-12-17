@@ -48,6 +48,8 @@ async function viaVoice(req: Request): Promise<boolean> {
 import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
+import { agent3Routes } from './agent3';
+import { guardApproval, onApprovalResolved } from '../taskengine/control';
 
 async function settingsOf(env: Env): Promise<SettingsDto> {
   return { ...DEFAULT_SETTINGS, ...(await getSetting<Partial<SettingsDto>>(env.DB, SETTINGS_KEY, {})) };
@@ -126,6 +128,9 @@ export function apiRoutes(deps: AppDeps) {
     if (voice && (!VOICE_APPROVAL_RISKS.has(row.risk) || now.getTime() - new Date(row.created_at).getTime() > VOICE_APPROVAL_MS)) {
       throw conflict('음성으로는 승인할 수 없는 작업입니다. 화면에서 승인해 주세요.');
     }
+    // 랭 3.0: 작업 단계 카드면 작업이 멈춤·취소·만료됐는지, 카드 내용이 실행할 내용과 같은지 먼저 본다
+    const refused = await guardApproval(c.env, now, row);
+    if (refused) throw conflict(refused);
     // 원자적으로 차지한다: 승인 버튼을 두 번 눌러도(두 탭·재전송) 실행은 한 번만
     const claimed = (await run(c.env.DB, `UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ? AND status = 'awaiting_approval'`, now.toISOString(), row.id)).meta.changes > 0;
     if (!claimed) throw conflict('이미 처리된 작업입니다.');
@@ -143,9 +148,12 @@ export function apiRoutes(deps: AppDeps) {
         await addTaskEvent(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.text);
         await setTaskStatus(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.facts);
       }
+      // 랭 3.0: 작업 단계 카드였다면 단계 결과를 남기고 작업을 이어 간다(아니면 아무 일도 하지 않음)
+      await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok, pending: ok && !!f.pending, text: out.text, voice }).catch(() => undefined);
     } catch (err) {
       await addTaskEvent(c.env.DB, deps.now(), row.id, 'failed', `실행 실패: ${redact((err as Error).message, 120)}`);
       await setTaskStatus(c.env.DB, deps.now(), row.id, 'failed');
+      await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok: false, text: `실행 실패: ${redact((err as Error).message, 120)}`, voice }).catch(() => undefined);
     }
     return c.json({ ok: true, data: await getTask(c.env.DB, row.id) });
   });
@@ -159,6 +167,7 @@ export function apiRoutes(deps: AppDeps) {
     const voice = await viaVoice(c.req.raw);
     await addTaskEvent(c.env.DB, now, row.id, 'rejected', voice ? '거절함(음성)' : '거절함');
     await audit(c.env.DB, now, voice ? 'task.reject.voice' : 'task.reject', row.id, row.tool);
+    await onApprovalResolved(c.env, deps, row.id, { decision: 'rejected', voice }).catch(() => undefined);
     return c.json({ ok: true, data: await getTask(c.env.DB, row.id) });
   });
 
@@ -449,6 +458,9 @@ export function apiRoutes(deps: AppDeps) {
       throw err;
     }
   });
+
+  // ---------------- 랭 3.0 ----------------
+  agent3Routes(app, deps);
 
   app.post('/api/auth/logout-all', async (c) => c.json({ ok: true, data: { ended: await logoutAll(c as AppContext) } }));
 

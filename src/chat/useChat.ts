@@ -1,6 +1,6 @@
 // 대화 상태: SSE 이벤트를 메시지·얼굴 상태·승인 카드로 바꾼다.
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
-import type { ChatEvent, MemoryCategory, MemoryImportance, MemoryKind, SourceChip, TaskDto } from '@shared/types';
+import type { AgentTaskDto, ChatEvent, MemoryCategory, MemoryImportance, MemoryKind, SourceChip, TaskDto } from '@shared/types';
 import { face } from '@/face/controller';
 import { api, ApiError, streamChat } from '@/lib/api';
 import { COPY } from '@/copy';
@@ -17,6 +17,8 @@ export interface ChatMessage {
   approval?: TaskDto;
   memory?: { kind: MemoryKind; text: string; category?: MemoryCategory; importance?: MemoryImportance; expiresAt?: string | null; conflict?: { id: string; text: string } | null };
   handoff?: { title: string; links: SourceChip[]; checklist: string[]; lead?: string };
+  /** 랭 3.0: 여러 단계 작업 카드 */
+  agentTask?: AgentTaskDto;
   pending?: boolean;
   /** 만든 시각(ms) — 메시지 위 `RANG · 07:12` */
   at: number;
@@ -98,6 +100,9 @@ export function useChat(opts: { tts: boolean }) {
                 break;
               case 'handoff':
                 patch(rid, (m) => ({ ...m, handoff: { title: e.title, links: e.links, checklist: e.checklist, lead: e.lead } }));
+                break;
+              case 'agent_task':
+                patch(rid, (m) => ({ ...m, agentTask: e.task }));
                 break;
               case 'budget':
                 setSavingGlobal(e.saving);

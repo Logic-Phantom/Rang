@@ -44,7 +44,27 @@
 4. 그 밖에는 **Workers AI 함수 호출**(최대 4스텝). 도구 결과의 민감 값은 `vault.mask()`로 `{{v:key}}` 자리표시자가 되어 모델에 들어가고, 답변에서 `unmask()`로 되돌린다. 최종 답에 원문이 그대로 새면 `leaksRaw` → `VAULT_LEAK`로 막는다.
 5. **정책** `policy.ts`(HQ에서 이식): A0 읽기 / A1 기록 / A2 재실행 등 승인 필요 / A3 외부 쓰기 승인 필요 / A4 결제·비밀번호·인증번호·타인에게 메시지 — 항상 차단.
 6. **근거 검사** `grounding.ts`: 답변의 숫자·URL이 도구 근거에 없으면 "확인 필요"로 바꾼다.
-7. **SSE 이벤트**: `state`(얼굴 상태) · `delta` · `sources` · `approval` · `memory_confirm` · `handoff` · `budget` · `done`.
+7. **SSE 이벤트**: `state`(얼굴 상태) · `delta` · `sources` · `approval` · `memory_confirm` · `handoff` · `budget` · `done` · (3.0) `agent_task`.
+8. (3.0) 규칙 파서 앞부분 `intents3.ts` 가 작업 제어·상태·목표·제안·기록·진단·복합 요청을 먼저 본다. 루틴·일정·HQ 같은 기존 기능 단어가 섞이면 건너뛴다. `step()` 의 정책은 `hubPolicy`(커넥터 권한)와 합쳐진다.
+
+## Rang 3.0 기능 흐름
+
+```
+대화 "이번 주 일정 확인하고 중요한 것만 정리해 줘"
+  → intents3 → task_create(A1) → planner(규칙 템플릿 → AI → 기본) → validatePlan
+  → agent_tasks + agent_task_steps 저장(멱등 키) → runTaskSlice(최대 4단계)
+       단계: 정책(policy × hubPolicy) → A0/A1 실행 → 결과·체크포인트 저장
+             A2/A3 → 기존 승인 카드(tasks) + 인자 해시 → 작업 pending_approval
+             handoff/web_handoff → waiting_user(사용자가 "직접 완료")
+  → 남으면 queued(next_run_at) → Agenda 단일 알람이 runDueAgentTasks
+  → 끝나면 규칙 보고서(buildReport) → 작업 알림(설정·조용한 시간) → 목표 단계 반영
+승인 API: guardApproval(멈춤·취소·만료·해시) → 기존 실행 → onApprovalResolved(단계 결과 → 이어 하기)
+```
+- 상태 전이표 `taskengine/states.ts`, 전이는 항상 조건부 UPDATE(`transition`). 실행 잠금 `lease_until` 2분.
+- 커넥터 허브 `hub/registry.ts`: 커넥터 10개 × 동작 → 도구. 권한은 `connector_permissions`, 켬/끔·마지막 오류는 `connector_state`.
+- 선제적 제안 `proactive/suggestions.ts`: D1 만 읽어 규칙으로 계산(`computeCandidates` 순수 함수), 6시간마다. 목표 `proactive/goals.ts`.
+- 활동 기록 `activity/log.ts`(가린 요약, 90일), 자기 진단 `diag/selfcheck.ts`(12시간 가벼운 점검, 결과는 settings `diag.last`).
+- API(추가만, `routes/agent3.ts`): `/api/agent-tasks`(+`/:id/pause|resume|cancel|retry|skip|advance|handoff`), `/api/connectors`, `/api/goals`, `/api/suggestions`, `/api/proactive/prefs`, `/api/agent-tasks-notify`, `/api/activity`, `/api/diagnostics`, `/api/agent/overview`.
 
 ## Rang 2.0 기능 흐름
 

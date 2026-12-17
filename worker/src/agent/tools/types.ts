@@ -10,6 +10,8 @@ export interface ToolContext {
   userText: string;
   /** 승인 후 실행일 때 작업 id(멱등 키·실행 추적 연결용) */
   taskId?: string;
+  /** 음성으로 들어온 요청인지(작업 출처 기록용) */
+  voice?: boolean;
 }
 
 export interface ToolOutput {

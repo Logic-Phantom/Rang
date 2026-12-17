@@ -86,6 +86,26 @@ npm run deploy
 
 Rang 2.0 은 마이그레이션 `0002_rang2.sql`(열 추가·새 표만, 기존 표·데이터 변경 없음)을 함께 올린다. 2026-12-16 운영에 배포했다(버전 `f4928c95`, 원격 D1 에 `0002` 적용).
 
+### 4-1. Rang 3.0 운영 반영 (2026-12-17 적용·배포 `382fc29c`)
+`0006_rang3.sql` 은 **새 표 8개만** 만든다(`agent_tasks`, `agent_task_steps`, `connector_state`, `connector_permissions`, `goals`, `goal_steps`, `suggestions`, `activity_log`). 기존 표·데이터는 바꾸지 않는다.
+```powershell
+npm run build
+```
+```powershell
+npx wrangler d1 migrations list rang --remote
+```
+목록에 `0006_rang3.sql` 하나만 남아 있는지 본 뒤:
+```powershell
+npx wrangler d1 migrations apply rang --remote
+```
+```powershell
+npx wrangler deploy
+```
+- `npm run deploy` 도 같은 일을 한 번에 한다(빌드 → 원격 마이그레이션 → 배포). 어느 쪽이든 사용자가 직접 실행한다.
+- 순서가 바뀌어 코드가 먼저 배포돼도 기존 대화·승인·알람은 그대로 돈다(새 기능만 "표 없음" 오류).
+- 반영 후: 설정 → 시스템 상태 → "지금 점검"에서 D1 이 "정상"(새 표 확인)인지 본다. 대화에서 "이번 주 일정 확인하고 중요한 것만 정리해 줘"로 작업이 등록되는지 본다.
+- 되돌리기: 코드만 이전 버전으로 되돌리면 된다(새 표는 남아도 이전 코드가 쓰지 않는다).
+
 ## 5. 연동 (각 저장소에서 별도 브랜치·승인 후)
 - MorningBrief: `integrations/morningbrief/README.md`
 - AutoMateHQ: `integrations/automatehq/README.md` → 적용 후 `wrangler.jsonc`의 `services` 주석 해제
