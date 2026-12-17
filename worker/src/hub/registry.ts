@@ -138,6 +138,30 @@ export const CONNECTORS: ConnectorDef[] = [
     actions: [{ id: 'read_knowledge', label: '내 자료 찾기', tools: ['about_me'], risk: 'A0' }],
   },
   {
+    id: 'life',
+    name: '생활 정보',
+    category: '기억',
+    description: 'Inbox·생활 장부·기념일·가격 감시(내 D1, 암호화 저장)',
+    authType: 'none',
+    usageLimit: '가격 확인 하루 10회·상품 20개',
+    manageHref: '/life',
+    actions: [
+      { id: 'collect', label: '생활 정보 받기', tools: ['inbox_add'], risk: 'A1' },
+      { id: 'read_life', label: '생활 장부·기념일 조회', tools: ['life_query', 'people_dates', 'price_watch_list'], risk: 'A0' },
+      { id: 'price_watch', label: '가격 감시 등록', tools: ['price_watch_add'], risk: 'A1' },
+    ],
+  },
+  {
+    id: 'gmail',
+    name: 'Gmail',
+    category: '기억',
+    description: '기본 꺼짐. 메일은 붙여 넣기·.eml 가져오기로 정리',
+    authType: 'oauth',
+    usageLimit: '연결 안 함',
+    manageHref: '/life#mail',
+    actions: [{ id: 'mail_help', label: '메일 정리 안내', tools: ['mail_status'], risk: 'A0' }],
+  },
+  {
     id: 'workers_ai',
     name: 'Workers AI',
     category: 'AI',
@@ -371,6 +395,13 @@ export async function connectorStatusOf(env: Env, now: Date, id: string, state: 
     }
     case 'knowledge':
       base = 'connected';
+      break;
+    case 'life':
+      base = 'connected';
+      break;
+    case 'gmail':
+      // Gmail 연결은 구현하지 않았다(기본 꺼짐, docs/RANG4_GMAIL.md)
+      base = 'needs_connection';
       break;
     case 'workers_ai': {
       const u = await usageToday(env.DB, now);

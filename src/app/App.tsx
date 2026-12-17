@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useSavingMode } from '@/chat/useChat';
 import { COPY } from '@/copy';
 import { face } from '@/face/controller';
@@ -12,6 +12,9 @@ import { SettingsPage } from './SettingsPage';
 import { TasksPage } from './TasksPage';
 import { TopBar } from './TopBar';
 import { useSession } from './session';
+
+// 생활 화면은 처음 화면 예산(JS)에 넣지 않고 열 때 불러온다
+const LifePage = lazy(() => import('./LifePage').then((m) => ({ default: m.LifePage })));
 
 const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(inapp|Line\//i;
 
@@ -76,6 +79,10 @@ export function App() {
         <TasksPage />
       ) : route === '/memory' ? (
         <MemoryPage />
+      ) : route === '/life' ? (
+        <Suspense fallback={<div className="page" aria-busy="true" />}>
+          <LifePage />
+        </Suspense>
       ) : route === '/settings' ? (
         <SettingsPage session={session} />
       ) : route === '/pair' ? (

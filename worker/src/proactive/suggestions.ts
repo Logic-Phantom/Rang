@@ -11,6 +11,7 @@ import { getGoal, linkStepTask } from './goals';
 import { goalSchedulePlan, matchTemplate, rulePlan } from '../taskengine/planner';
 import { requestKey, startTask } from '../taskengine/control';
 import type { AgentTaskDto } from '../../../shared/types';
+import { listDates } from '../life/store';
 
 export const PROACTIVE_PREFS_KEY = 'proactive.prefs';
 export const PROACTIVE_LAST_KEY = 'proactive.last_run';
@@ -37,6 +38,8 @@ export interface ProactiveInput {
   failedRuns: { workflowId: string; name: string; count: number; lastAt: string }[];
   fixedcostChanges: { id: string; title: string; detectedAt: string }[];
   oldApprovals: { id: string; title: string; createdAt: string }[];
+  /** 랭 4.0: 2주 안 생일·기념일(사용자가 저장한 것만). 없으면 빈 배열 */
+  anniversaries?: { id: string; label: string; personName: string | null; date: string; daysLeft: number }[];
 }
 export interface Candidate {
   kind: string;
@@ -142,6 +145,19 @@ export function computeCandidates(i: ProactiveInput): Candidate[] {
       conditionKey: `approval_waiting:${i.oldApprovals.map((a) => a.id).sort().join(',')}`,
       expiresAt: iso(now + DAY),
     });
+  // 랭 4.0: 기념일 준비(선물 후보 조사·예산·일정·준비 할 일 제안). 근거는 사용자가 저장한 날짜뿐
+  for (const a of (i.anniversaries ?? []).filter((x) => x.daysLeft >= 1 && x.daysLeft <= 14).slice(0, 1)) {
+    const who = a.personName ? `${a.personName} ` : '';
+    out.push({
+      kind: 'anniversary_prep',
+      title: `${who}${a.label} ${a.daysLeft}일 전`,
+      reason: `저장한 날짜(${a.date})가 ${a.daysLeft}일 남았어요. 선물 후보 링크를 주시면 비교하고, 예산 메모·식당 후보·일정 등록·준비할 일을 만들 수 있어요.`,
+      source: { dateId: a.id, date: a.date, daysLeft: a.daysLeft },
+      priority: a.daysLeft <= 3 ? 1 : 2,
+      conditionKey: `anniversary_prep:${a.id}:${a.date}`,
+      expiresAt: `${a.date}T23:59:59+09:00`,
+    });
+  }
   return out.sort((a, b) => a.priority - b.priority);
 }
 
@@ -172,6 +188,9 @@ export async function gatherInput(env: Env, now: Date): Promise<ProactiveInput> 
     failedRuns: failedRuns.map((f) => ({ workflowId: f.workflow_id, name: f.workflow_name, count: f.n, lastAt: f.last_at })),
     fixedcostChanges: fixedcostChanges.map((c) => ({ id: c.id, title: c.title, detectedAt: c.detected_at })),
     oldApprovals: oldApprovals.map((a) => ({ id: a.id, title: a.title, createdAt: a.created_at })),
+    anniversaries: await listDates(env, now)
+      .then((ds) => ds.filter((d) => d.nextDate && d.daysLeft != null && (d.kind === 'birthday' || d.kind === 'anniversary')).map((d) => ({ id: d.id, label: d.label || (d.kind === 'birthday' ? '생일' : '기념일'), personName: d.personName, date: d.nextDate!, daysLeft: d.daysLeft! })))
+      .catch(() => []),
   };
 }
 

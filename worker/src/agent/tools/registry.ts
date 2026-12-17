@@ -14,6 +14,7 @@ import { aboutMe } from './aboutMe';
 import { AGENT3_TOOLS } from './agent3';
 import { CLAUDE_TOOLS } from './claude';
 import { RANG2_TOOLS } from './rang2';
+import { LIFE_TOOLS } from './life';
 import { listHoldings } from '../holdings';
 import { addUsage, checkMemory, recallMemories } from '../repo';
 import { parseWhen } from '../timeparse';
@@ -501,6 +502,8 @@ const help: ToolDef = {
         '— 나에 대해: 포트폴리오·기술 블로그·GitHub 저장소·지난 브리핑/HQ 기록 (“내 블로그에 MCP 글 있어?”, “내가 만든 앱 뭐 있어?”)',
         '— 랭 데이터로 모르는 것은 PC 의 Claude 가 웹에서 찾아 답함 (“최신 맥북 리뷰 찾아줘”)',
         '— 해지·예매 넘겨받기 카드, 통화 대본',
+        '— 생활 정보: 링크·문자·메일·PDF·사진을 건네면 Inbox 에서 확인 후 구독·보험·계약·보증·배송·차량·문서로 정리하고 마감 전에 알림 (“곧 만료되는 보험 있어?”, “반품 기한 남은 거”)',
+        '— 기념일 (“다음 달 15일이 친구 생일이야”, 확인 후 저장)·가격 감시 (“이 제품 10만 원 이하 되면 알려줘 + 주소”, 구매는 안 함)',
         say(ctx, '결제·비밀번호 입력·남에게 메시지 보내기는 하지 않아요.', '결제·비밀번호 입력·남에게 메시지 보내기는 안 해.'),
       ].join('\n'),
       sources: [],
@@ -509,7 +512,7 @@ const help: ToolDef = {
 };
 
 export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
-  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS, ...LIFE_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
 );
 
 export function getTool(name: string): ToolDef<Record<string, unknown>> | null {

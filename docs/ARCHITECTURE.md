@@ -55,6 +55,22 @@
 7. **SSE 이벤트**: `state`(얼굴 상태) · `delta` · `sources` · `approval` · `memory_confirm` · `handoff` · `budget` · `done` · (3.0) `agent_task`.
 8. (3.0) 규칙 파서 앞부분 `intents3.ts` 가 작업 제어·상태·목표·제안·기록·진단·복합 요청을 먼저 본다. 루틴·일정·HQ 같은 기존 기능 단어가 섞이면 건너뛴다. `step()` 의 정책은 `hubPolicy`(커넥터 권한)와 합쳐진다.
 
+## Rang 4.0 생활 정보 흐름
+
+```
+넣기: 생활 화면(글·URL·이미지·.eml·.txt) / 대화 inbox_add / 공유하기(sw.js → /life?shared=1)
+  → POST /api/inbox → ingest: 정규화·중복 키 → (URL) safeFetch → (이미지) LIFE_VISION_MODEL
+     → scrubSensitive → extractLife(규칙) → inbox_items(payload_enc, 확인 대기)
+확인: POST /api/inbox/:id/convert → life_records | people+important_dates | reminder(기존 도구)
+                                   | 캘린더 A3 승인 카드 | price_watch_items | memories
+점검: Agenda.nextWakeAt ← nextLifeScanAt(하루 1회 08시 KST, 가격 확인 시각)
+  → runLifeTick: refreshDueDates → dueCandidates(순수 함수) → life_alerts 지문 → 묶음 알림 1개
+                 runPriceChecks(5개·하루 10회) → evaluatePrice → 같은 알림에 합침
+보기: /api/life/upcoming → 생활 화면·대화 life_query·오늘의 계획(Collected.life)·콘솔 LIFE
+```
+- 코드: `worker/src/life/`, 공유 타입 `shared/life.ts`, `.eml` 읽기 `shared/eml.ts`, 화면 `src/app/LifePage.tsx`(지연 로딩).
+- API(추가만, `routes/life.ts`): `/api/inbox`(+`/:id`, `/:id/convert`, `/:id/archive`), `/api/life/records`, `/api/life/upcoming`, `/api/life/overview`, `/api/people`, `/api/dates`, `/api/price-watch`(+`/:id/check`, `/:id/observe`), `/api/life/prefs`, `/api/life/export`, `/api/life/delete`, `/api/mail/status`.
+
 ## Rang 3.0 기능 흐름
 
 ```

@@ -39,6 +39,8 @@ export function createApp(deps: AppDeps = defaultDeps) {
   app.get('/api/health', (c) =>
     c.json({ ok: true, data: { mode: c.env.APP_MODE, ready: Boolean(c.env.DB) && Boolean(c.env.RANG_ENCRYPTION_KEY) && (Boolean(c.env.ADMIN_PASSWORD_HASH) || c.env.APP_MODE === 'demo') } }),
   );
+  // 공유 대상(랭 4.0): 서비스 워커가 먼저 가로챈다. 워커가 없을 때만 여기로 온다 → 내용은 받지 않고 생활 화면으로
+  app.post('/share-target', (c) => c.redirect('/life', 303));
   app.route('/', authRoutes(deps));
   app.route('/', pairPublicRoutes(deps));
   app.route('/', apiRoutes(deps));
