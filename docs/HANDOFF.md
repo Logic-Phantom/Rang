@@ -294,7 +294,7 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 - 배포(사용자 요청): 원격 대기 마이그레이션이 0006 하나인 것을 확인 → `npm run deploy` → 새 표 8개, `ready:true`. 운영 화면에서 작업 등록(실제 캘린더 읽기)·상태 점검·작업 상태·오늘 실행 기록·작업함·설정 확인(읽기만, 외부 쓰기 승인은 하지 않음).
 - **하지 않은 것**: 승인 단계 실제 실행, 실제 Workers AI 계획 생성, 실제 마이크 음성 명령, 작업 알림 실제 수신. main 병합.
 
-## 12-4. 2026-12-17 Rang 4.0 생활 정보 (브랜치 `feat/rang-4.0`, 운영 미반영)
+## 12-4. 2026-12-17 Rang 4.0 생활 정보 (브랜치 `feat/rang-4.0` → 원격 D1 0008 → 배포 `2bcc5245`, PR #6)
 
 개인 생활 정보(Inbox·생활 장부·사람·기념일·가격 감시·메일 가져오기). 결정은 DECISIONS D-40~D-46, 기획은 `docs/prompts/rang-4.0.md`.
 - 기준선: vitest 415/415, `tsc -b` 0.
@@ -302,11 +302,14 @@ npm run deploy          # build → D1 원격 마이그레이션 → wrangler de
 - 기존 파일에 더한 것(추가만): `parser.ts`(생활 의도 한 줄, 루틴 다음·리마인더 앞), `loop.ts`(생활 도구 묶음), `registry.ts`(도구 등록·도움말), `Agenda.ts`(생활 점검 시각·실행), `dailyPlan.ts`(`Collected.life` 선택 필드), `proactive/suggestions.ts`(기념일 준비 제안), `hub/registry.ts`(생활·Gmail 커넥터), `api.ts`(라우트 등록), `app.ts`(`POST /share-target` 기본 응답), `env.ts`(`LIFE_VISION_MODEL`), 화면(메뉴·라우트·콘솔 LIFE·copy), `public/manifest.webmanifest`(share_target)·`sw.js`(공유 받기), `scripts/check-layout.mjs`(탭 순서).
 - 흐름: 넣기(`POST /api/inbox`) → 민감 번호 지우기 → 규칙 추출 → 암호화 저장(확인 대기) → 사용자가 확인(`POST /api/inbox/:id/convert`) → 장부·날짜·알림·승인 카드·가격 감시·기억 중 하나 → Agenda 가 하루 한 번(08시 KST) 점검 → 지문으로 한 번만, 묶어서 알림.
 - 검사: vitest 486/486, `tsc -b`·`eslint .` 0, build 통과, `check:layout` 통과, 데모 서버에서 넣기→확인→장부 확인.
-- **하지 않은 것**: 원격 D1 0008·배포·main 병합(사용자 승인 필요), Gmail 연결, PDF 읽기, 음력 변환표.
+- 배포(사용자 요청): 원격 대기 마이그레이션이 0008 하나인 것을 확인 → `npm run deploy`(`44db2baa`) → 새 표 7개·`ready:true`·생활 API 401·`/life` 200. 서비스 워커가 없을 때 `POST /share-target` 이 자산 계층에서 405 라 `wrangler.jsonc` `run_worker_first` 에 추가 → 재배포 `2bcc5245`(303 → `/life`). PR #6 은 Auto-fix 켬.
+- **하지 않은 것**: main 병합(PR #6 리뷰 후), 로그인한 운영 화면에서 넣기·저장, 알림 실제 수신, Gmail 연결, PDF 읽기, 음력 변환표.
 
 ## 13. 남은 일 · 확인 안 한 것
 
-- [ ] Rang 4.0 운영 반영: 원격 D1 `0008_rang4.sql` → 배포(SETUP 4-2), 그 뒤 생활 화면·하루 점검 알림·가격 확인 실제 확인.
+- [x] Rang 4.0 운영 반영(2026-12-17, 원격 D1 0008 → `2bcc5245`).
+- [ ] PR #6 리뷰 후 main 병합.
+- [ ] 4.0 실제 확인: 생활 화면에서 넣기→확인→저장, 08시 생활 점검 알림 수신, 실제 상품 주소 가격 확인, 휴대폰 홈 화면 앱 다시 설치 후 공유하기.
 - [ ] (선택) 이미지 읽기: `LIFE_VISION_MODEL` 에 Workers AI 비전 모델 이름을 넣어 영수증 사진으로 정확도 확인.
 - [x] Rang 3.0 운영 반영(2026-12-17, `382fc29c`).
 - [x] `feat/rang-3.0` 을 main 에 병합(PR #3).

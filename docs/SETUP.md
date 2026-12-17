@@ -106,7 +106,7 @@ npx wrangler deploy
 - 반영 후: 설정 → 시스템 상태 → "지금 점검"에서 D1 이 "정상"(새 표 확인)인지 본다. 대화에서 "이번 주 일정 확인하고 중요한 것만 정리해 줘"로 작업이 등록되는지 본다.
 - 되돌리기: 코드만 이전 버전으로 되돌리면 된다(새 표는 남아도 이전 코드가 쓰지 않는다).
 
-### 4-2. Rang 4.0 운영 반영 (아직 안 함, 사용자가 직접)
+### 4-2. Rang 4.0 운영 반영 (2026-12-17 적용·배포 `2bcc5245`)
 `0008_rang4.sql` 은 **새 표 7개만** 만든다(`inbox_items`, `life_records`, `people`, `important_dates`, `price_watch_items`, `price_observations`, `life_alerts`).
 ```powershell
 npx wrangler d1 migrations list rang --remote
@@ -114,6 +114,7 @@ npx wrangler d1 migrations list rang --remote
 목록에 `0008_rang4.sql` 하나만 남아 있는지 본 뒤 4-1 과 같이 적용·배포(`npm run deploy`).
 - 새 비밀은 없다. 선택 변수 `LIFE_VISION_MODEL`(Workers AI 비전 모델 이름, 비우면 이미지 읽기 꺼짐)은 `wrangler.jsonc` 의 vars 에 직접 넣는다.
 - 코드가 먼저 배포돼도 기존 기능은 그대로 돈다(Agenda 는 표가 없으면 생활 점검을 건너뜀).
+- `wrangler.jsonc` 의 `run_worker_first` 에 `/share-target` 이 있어야 서비스 워커가 없는 첫 방문에서도 공유가 405 가 아니라 생활 화면으로 넘어간다.
 - 반영 후: 메뉴 "생활" → 글 하나 넣기 → 확인하고 저장. 휴대폰에서는 홈 화면 앱을 다시 설치해야 공유하기 목록에 랭이 나온다.
 
 ## 5. 연동 (각 저장소에서 별도 브랜치·승인 후)

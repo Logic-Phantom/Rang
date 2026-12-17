@@ -29,7 +29,7 @@
 - **음성**: 마이크 길게 누르기, 앱이 열려 있을 때 웨이크워드 “랭”, 음성으로 물으면 음성으로 답(TTS 입 모양 연동). 답한 뒤 8초 동안은 “랭” 없이 이어 말하기, 음성으로 만든 승인 카드는 “승인”/“거절”로 처리(A1~A3, 2분 안, D-26).
 - **PWA**: 홈 화면 설치, 앱 셸 오프라인.
 
-## Rang 4.0 생활 정보 (브랜치 `feat/rang-4.0`, 운영 미반영)
+## Rang 4.0 생활 정보 (브랜치 `feat/rang-4.0` → 원격 D1 0008 → 배포 `2bcc5245`, [PR #6](https://github.com/Logic-Phantom/Rang/pull/6))
 기존 기능·표·승인 구조는 그대로 두고 **추가만** 했다. 새 유료 API 없음. 결정은 [DECISIONS](docs/DECISIONS.md) D-40~D-46.
 - **Personal Inbox**: 글·링크·문자·.eml 메일·사진·공유하기를 넣으면 규칙으로 종류(18가지)와 날짜·금액·업체·주기·반품 기한을 뽑아 근거와 함께 "확인 대기"로 둔다. 확인하고 저장할 곳을 하나 고른다(생활 장부·기념일·알림·캘린더(승인 카드)·가격 감시·기억). 같은 링크·파일·글은 중복으로 알려 준다.
 - **생활 장부**: 구독·보험·계약·구매/보증·배송/반품·차량·주요 문서. 다음 마감을 계산해 종류별 기본 시점(결제 1일 전, 갱신 30·7일 전, 반품 3일 전·당일 등)에 하루 한 번 묶어서 알린다. 고정비(MorningBrief)는 참조만 하고 금액을 복사하지 않는다.
@@ -38,7 +38,7 @@
 - **메일**: Gmail 연결은 만들지 않았다(기본 꺼짐). 붙여 넣기·.eml 가져오기로 같은 방식으로 정리.
 - **보안**: 주민번호·카드·계좌·여권·면허·비밀번호·OTP·토큰은 저장 전에 지우고 알려 준다. 내용은 행마다 AES-GCM 암호화. 생활 정보는 Gemini 로 보내지 않는다. 카카오에는 기본으로 "생활 정보 N건 — 앱에서 확인"만.
 - **화면·대화**: 새 메뉴 "생활"(INBOX·다가오는 일·생활 장부·사람·날짜·가격 감시·설정), 콘솔 LIFE 판독값, 오늘의 계획에 오늘·내일 마감. 대화: "이 링크 저장해 줘", "곧 만료되는 보험 있어?", "반품 기한 남은 거 있어?", "다음 달 고정 결제 얼마야?", "이번 달 기념일 있어?", "이 제품 10만 원 이하 되면 알려줘 + 주소".
-- **운영 반영 전 필요한 것**: 원격 D1 에 `0008_rang4.sql`(새 표만) → 배포. 둘 다 사용자 승인 후([SETUP 4-2](docs/SETUP.md)).
+- **운영 반영(2026-12-17, 사용자 요청)**: 원격 D1 에 `0008_rang4.sql`(새 표 7개만) 적용 → 배포 `44db2baa` → 공유 대상 경로 수정 재배포 `2bcc5245`. 절차는 [SETUP 4-2](docs/SETUP.md).
 
 ## Rang 3.0 자율 개인 에이전트
 기존 기능·API·DB 표·승인 구조는 그대로 두고 **추가만** 했다. 유료 API·VM·브라우저 실행기 없음(월 0원 유지).
@@ -87,7 +87,9 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run build` | 통과. 첫 화면 JS 108.4KB gzip(예산 120KB). 생활 화면은 따로 8.0KB(열 때 불러옴) |
 | `npm run check:layout` | 로그인·콘솔 × 360·768·1280 통과(메뉴에 "생활" 추가) |
 | 데모 서버 직접 확인 | 생활 → 구독 안내 글 넣기 → 확인 대기 → 확인하고 저장 → 생활 장부에 날짜·금액·출처 표시. 375px 가로 넘침 없음 |
-| **미확인** | 운영 반영 전. 실제 쇼핑몰 가격 확인, 이미지 읽기(비전 모델), 휴대폰 공유하기, 알림 실제 수신 |
+| 운영 배포(사용자 요청) | 브랜치 `feat/rang-4.0` 푸시·[PR #6](https://github.com/Logic-Phantom/Rang/pull/6) → 원격 대기 마이그레이션이 `0008_rang4.sql` 하나인 것 확인 → `npm run deploy`(배포 `44db2baa`) → 새 표 7개 확인, `/api/health` `ready:true`, 새 API 로그인 없이 401, `/life` 200, 매니페스트 `share_target` 반영 |
+| 배포 중 고친 것 | 서비스 워커가 없을 때 `POST /share-target` 이 정적 자산 계층에서 405 → `wrangler.jsonc` `run_worker_first` 에 `/share-target` 추가 → 재배포 `2bcc5245`, 303 → `/life` 확인 |
+| **운영 미확인** | 로그인한 화면에서 넣기·확인·저장, 하루 점검 알림 실제 수신, 실제 쇼핑몰 가격 확인, 이미지 읽기(비전 모델 미설정), 휴대폰 공유하기. main 병합은 PR #6 리뷰 후 |
 
 ## 검증 결과 (2026-12-17, 로컬, Rang 3.0)
 | 항목 | 결과 |
@@ -131,6 +133,13 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - 등록된 비밀: `ADMIN_PASSWORD_HASH`, `RANG_ENCRYPTION_KEY`, `RANG_SHARE_KEY`(MorningBrief 저장소 비밀에도 같은 값), `RANG_LINK_SECRET`(automatehq Worker에도 같은 값), `RANG_READ_TOKEN`, `RANG_DISPATCH_TOKEN`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`, `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` → `/api/health`가 `ready:true`
 - HQ Service Binding 연결됨(`env.HQ` → automatehq)
 - Workers AI 기본·대체·후보 모델 3개 모두 이 계정에서 호출되고 한국어 질문에 맞는 도구를 고르는 것 확인([D-04](docs/DECISIONS.md))
+
+### 배포 기록 (2026-12-17, Rang 4.0)
+| 순서 | 내용 | 결과 |
+|---|---|---|
+| 1 | 원격 D1 `0008_rang4.sql` 적용 | `inbox_items`·`life_records`·`people`·`important_dates`·`price_watch_items`·`price_observations`·`life_alerts` 생성. 기존 표 변경 없음 |
+| 2 | 배포 `44db2baa` | `ready:true`, 생활 API 401(인증 필요), 생활 화면 200 |
+| 3 | 재배포 `2bcc5245`(공유 대상 경로를 워커로) | `POST /share-target` 303 → `/life` |
 
 ### 배포 기록 (2026-12-15)
 | 순서 | 내용 | 결과 |
