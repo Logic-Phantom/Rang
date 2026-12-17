@@ -150,7 +150,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] **Google 캘린더**: Cloud 프로젝트 `rang` → Calendar API → 동의 화면(외부·테스트, 테스트 사용자 본인만) → OAuth 클라이언트 `rang-web` → `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 등록 → 설정에서 연결([SETUP 3-1](docs/SETUP.md))
 - [x] Google 동의 화면을 **프로덕션**으로 게시(개인정보처리방침 `/privacy` 추가) → 연결이 7일마다 끊기지 않는다
 - [x] **Rang 3.0 운영 반영**: 원격 D1 `0006_rang3.sql` → 배포 `382fc29c`(2026-12-17)
-- [ ] `feat/rang-3.0` 브랜치를 main 에 합치기(운영은 이 브랜치 코드로 배포됨)
+- [x] `feat/rang-3.0` 을 main 에 병합(PR #3, 2026-12-17). 카톡 알림 문구 정리(`141ff1d`, 배포 `4deb460a`)
 - [ ] **Rang 2.0 운영 미확인 항목**(3.0 과 별개로 확인): 실제 GitHub run 추적, 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 알림 실제 수신
 
 ## 무료 한도 (추정)
