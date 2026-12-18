@@ -2,7 +2,7 @@
 // 기존 /api/* 세션·CSRF 검사 뒤에 붙는다. 원본 파일은 받지 않는다(브라우저가 글자만 보낸다, 이미지는 줄인 것 한 장).
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { DATE_KINDS, INBOX_KINDS, INBOX_STATUSES, LIFE_KINDS, RELATIONSHIP_TYPES, type ExtractedField, type MailStatusDto } from '../../../shared/life';
+import { DATE_KINDS, INBOX_KINDS, INBOX_STATUSES, LIFE_KINDS, RECORD_STATES, RELATIONSHIP_TYPES, type ExtractedField, type MailStatusDto } from '../../../shared/life';
 import { DEFAULT_SETTINGS, type SettingsDto } from '../../../shared/types';
 import { pokeAgenda } from '../agenda/Agenda';
 import type { AppDeps, Env } from '../env';
@@ -11,6 +11,7 @@ import { audit, getSetting } from '../lib/kv';
 import { convertInbox } from '../life/convert';
 import { applyReturn, listLinks, planMulti, planReturn, runMulti } from '../life/multi';
 import { featureOn } from '../lib/features';
+import { onScopeDeleted, purgeDeleted } from '../report/rollup';
 import { isValidDate } from '../life/dates';
 import { lifeOverview, upcoming } from '../life/due';
 import { ingest, MAX_IMAGE_BYTES, MAX_TEXT } from '../life/ingest';
@@ -100,6 +101,7 @@ const lifePatch = z.object({
   alertOffsets: offsets.optional(),
   status: z.enum(['active', 'ended', 'archived']).optional(),
   fixedcostRef: z.string().max(80).nullable().optional(),
+  recordState: z.enum(RECORD_STATES).optional(),
 });
 const datePatch = z.object({
   month: z.number().int().min(1).max(12).optional(),
@@ -269,6 +271,7 @@ export function lifeRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>, dep
   app.patch('/api/price-watch/:id', async (c) => c.json({ ok: true, data: await guard(updatePrice(c.env, deps.now(), c.req.param('id'), z.object({ targetMinor: z.number().int().min(0).nullable().optional(), status: z.enum(['active', 'paused']).optional(), checkHours: z.number().int().min(24).max(720).optional(), name: z.string().min(1).max(80).optional() }).parse(await c.req.json()))) }));
   app.delete('/api/price-watch/:id', async (c) => {
     if (!(await deletePrice(c.env.DB, c.req.param('id')))) throw notFound();
+    if (await featureOn(c.env.DB, 'reports')) await purgeDeleted(c.env, deps.now());
     return c.json({ ok: true, data: { deleted: true } });
   });
   // 지금 한 번 확인(하루 한 번 넘게 누르면 막는다)
@@ -309,6 +312,7 @@ export function lifeRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>, dep
     const want = scope === 'all' ? '생활 정보 전체 삭제' : '메일 데이터 삭제';
     if (confirm !== want) throw badRequest(`확인 문구 “${want}”를 정확히 입력해 주세요.`);
     const out = await deleteAllLife(c.env.DB, scope);
+    if (scope === 'all' && (await featureOn(c.env.DB, 'reports'))) await onScopeDeleted(c.env, deps.now(), 'life');
     await audit(c.env.DB, deps.now(), `life.delete_${scope}`, null, JSON.stringify(out));
     return c.json({ ok: true, data: out });
   });

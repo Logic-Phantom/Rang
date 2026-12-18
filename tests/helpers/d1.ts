@@ -49,6 +49,8 @@ export class TestD1 implements Db {
     }
   }
   prepare(sql: string): DbStatement {
+    // 실제 D1 제한: 복합 SELECT 항은 5개까지(Node SQLite 에는 없어 여기서 막는다)
+    if ((sql.match(/\bUNION\b/gi)?.length ?? 0) > 4) throw new Error('too many terms in compound SELECT');
     return new Statement(this.raw, sql);
   }
   async batch(statements: DbStatement[]): Promise<unknown[]> {

@@ -12,6 +12,7 @@ import { audit } from '../lib/kv';
 import { badRequest, forbidden, notFound } from '../lib/http';
 import { all, run } from '../lib/db';
 import { featureOn } from '../lib/features';
+import { onScopeDeleted } from '../report/rollup';
 import { recordActivity } from '../activity/log';
 import { applyRestore, BACKUP_VERSION, BackupError, deleteConfirmFor, deleteScope, exportBackup, previewRestore, scopeCounts, SCOPE_ORDER, SCOPES, type Scope } from '../backup/backup';
 import { timingSafeEqual } from '../security/crypto';
@@ -127,6 +128,7 @@ export function rang41Routes(app: Hono<{ Bindings: Env; Variables: AppVars }>, d
     await backupOn(c.env);
     const { scope, confirm } = z.object({ scope: z.union([scopeEnum, z.literal('all')]), confirm: z.string().max(40) }).parse(await c.req.json());
     const counts: Record<string, number> = await deleteScope(c.env, scope, confirm).catch(asBad);
+    if (await featureOn(c.env.DB, 'reports')) await onScopeDeleted(c.env, deps.now(), scope);
     await backupLog(c.env, 'delete', scope, counts, true);
     await audit(c.env.DB, deps.now(), 'data.delete', scope, String(total(counts)));
     await recordActivity(c.env.DB, deps.now(), { kind: 'data_deleted', actor: 'user', summary: `${scope === 'all' ? '전체 데이터' : SCOPES[scope].label} 삭제 · ${total(counts)}건` }).catch(() => undefined);

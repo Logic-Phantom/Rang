@@ -10,6 +10,8 @@ import {
   INBOX_KIND_LABEL,
   LIFE_KINDS,
   LIFE_KIND_LABEL,
+  RECORD_STATES,
+  RECORD_STATE_LABEL,
   RELATIONSHIP_LABEL,
   INBOX_TO_LIFE,
   RELATIONSHIP_TYPES,
@@ -23,6 +25,7 @@ import {
   type MailStatusDto,
   type PersonDto,
   type PriceWatchDto,
+  type RecordState,
   type RelationshipType,
   type UpcomingDto,
 } from '@shared/life';
@@ -525,15 +528,24 @@ function UpcomingTab({ fail }: TabProps) {
 function RecordsTab({ fail }: TabProps) {
   const [items, setItems] = useState<LifeRecordDto[] | null>(null);
   const [kind, setKind] = useState<'' | LifeKind>('');
+  const [ended, setEnded] = useState(false);
   const load = useCallback(() => {
-    api<LifeRecordDto[]>(`/api/life/records${kind ? `?kind=${kind}` : ''}`)
+    api<LifeRecordDto[]>(`/api/life/records?all=${ended ? 1 : 0}${kind ? `&kind=${kind}` : ''}`)
       .then(setItems)
       .catch(fail);
-  }, [kind, fail]);
+  }, [kind, ended, fail]);
   useEffect(load, [load]);
   const end = async (r: LifeRecordDto) => {
     try {
       await api(`/api/life/records/${r.id}`, { method: 'PATCH', body: { status: 'ended' } });
+      load();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const setState = async (r: LifeRecordDto, recordState: RecordState) => {
+    try {
+      await api(`/api/life/records/${r.id}`, { method: 'PATCH', body: { recordState } });
       load();
     } catch (e) {
       fail(e);
@@ -581,6 +593,11 @@ function RecordsTab({ fail }: TabProps) {
           </select>
         </div>
       </div>
+      <label className="check">
+        <input type="checkbox" checked={ended} onChange={(e) => setEnded(e.target.checked)} />
+        <span className="box" aria-hidden="true" />
+        {L.showEnded}
+      </label>
       <ul className="lines">
         {items && items.length === 0 && <li className="empty">{L.recordsEmpty}</li>}
         {items?.map((r) => (
@@ -597,6 +614,15 @@ function RecordsTab({ fail }: TabProps) {
               </span>
             </div>
             <div className="line-actions">
+              {(r.kind === 'purchase' || r.kind === 'subscription') && (
+                <select className="select-sm" aria-label={L.recordState(r.name)} value={r.recordState} onChange={(e) => void setState(r, e.target.value as RecordState)}>
+                  {RECORD_STATES.map((s) => (
+                    <option key={s} value={s}>
+                      {RECORD_STATE_LABEL[s]}
+                    </option>
+                  ))}
+                </select>
+              )}
               {r.dates.returnDeadline && (
                 <button className="btn btn-sm" type="button" onClick={() => void askReturn(r)}>
                   {L.returnDone}

@@ -174,7 +174,13 @@ export interface InboxItemDto {
   duplicateOf: string | null;
 }
 
+/** 구매·구독 기록의 결과. 합계에는 normal 만 넣는다 */
+export const RECORD_STATES = ['normal', 'returned', 'refunded', 'cancelled', 'duplicate'] as const;
+export type RecordState = (typeof RECORD_STATES)[number];
+export const RECORD_STATE_LABEL: Record<RecordState, string> = { normal: '정상', returned: '반품(환불 확인 전)', refunded: '환불 완료', cancelled: '취소', duplicate: '중복 기록' };
+
 export interface LifeRecordDto {
+  recordState: RecordState;
   id: string;
   kind: LifeKind;
   status: 'active' | 'ended' | 'archived';

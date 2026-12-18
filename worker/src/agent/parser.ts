@@ -4,6 +4,7 @@ import { blockedReason } from './policy';
 import { parseWhen } from './timeparse';
 import { ROUTINE_RE } from '../routines/schedule';
 import { reminderMessage, stripWhen } from './tools/registry';
+import { reportPeriodKo } from './tools/report';
 import { wantsChrome } from '../claude/jobs';
 import { agentIntent } from './intents3';
 import { lifeIntent } from './intentsLife';
@@ -162,6 +163,9 @@ function parseOne(text: string, now: Date): Parsed {
   if (ROUTINE_RE.test(text) && /(알려|알림|보내|정리|챙겨|만들어|등록|해\s*줘|해줘|줘$|깨워)/.test(text) && !/(루틴|반복\s*알림).{0,12}(뭐|목록|보여|멈춰|중지|재개|삭제|지워|건너뛰|켜|꺼)/.test(text)) {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
+
+  // 랭 6.0(R60-01): 월간·연간 보고서(“주간 보고서”·남의 보고서 찾기는 아님)
+  if (/(보고서|리포트|결산)/.test(text) && /(이번|지난|저번)\s*달|월간|연간|올해|작년|\d{1,2}\s*월|20\d{2}\s*년/.test(text) && !/(주간|찾아|작성|써\s*줘|제출|알림|일정|까지)/.test(text)) return { kind: 'tool', tool: 'report_get', args: reportPeriodKo(text, now), intent: 'report' };
 
   // 랭 5.0(R50-05): 프로젝트 — 진행·운영 미확인·다음 작업 추천(읽기)
   if (/운영\s*(미확인|확인\s*안\s*한)/.test(text)) return { kind: 'tool', tool: 'project_unverified', args: {}, intent: 'project_unverified' };

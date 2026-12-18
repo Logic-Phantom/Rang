@@ -20,6 +20,7 @@ export const FEATURES = {
   personal: { label: '개인화와 모드', table: 'observations', migration: '0011_rang50.sql' },
   projects: { label: '프로젝트 관리', table: 'projects', migration: '0011_rang50.sql' },
   reports: { label: '월간·연간 보고서', table: 'monthly_rollups', migration: '0012_rang60.sql' },
+  goaltrack: { label: '목표 추적과 반복 문제', table: 'goal_step_meta', migration: '0012_rang60.sql' },
   relations: { label: '관계 조회', table: 'relations', migration: '0012_rang60.sql' },
 } as const;
 export type FeatureName = keyof typeof FEATURES;

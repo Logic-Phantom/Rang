@@ -10,6 +10,7 @@ import { alertsOn, deliverAlerts, deliverExplicit, nextAlertAt, sendAlert } from
 import { pruneAlertItems } from '../alerts/store';
 import { generateEvening, nextEveningAt } from '../evening/review';
 import { featureOn } from '../lib/features';
+import { reportTick } from '../report/rollup';
 import { logSafe } from '../privacy/policy';
 import { prunePairings } from '../routes/pair';
 import { defaultDeps, type AppDeps, type Env } from '../env';
@@ -117,6 +118,8 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
     });
   }
   if (await alertsOn(env).catch(() => false)) await stepRun('alerts', () => deliverAlerts(env, deps));
+  // 랭 6.0(R60-01): 월별 최소 집계(하루 한 번). 아래 원문 정리보다 먼저
+  if (await featureOn(env.DB, 'reports').catch(() => false)) await stepRun('reports', () => reportTick(env, deps));
   await stepRun('housekeeping', async () => {
     const now = deps.now();
     const last = await getSetting<string | null>(env.DB, HOUSEKEEPING_KEY, null);

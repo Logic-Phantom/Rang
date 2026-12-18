@@ -13,7 +13,8 @@ import { workflowList } from '../workflows/tracker';
 import { z } from 'zod';
 import { INSIGHT_RULES } from '../../../shared/insight';
 import type { AppDeps, Env } from '../env';
-import { featureState, type FeatureName } from '../lib/features';
+import { featureOn, featureState, type FeatureName } from '../lib/features';
+import { purgeDeleted } from '../report/rollup';
 import { conflict, notFound } from '../lib/http';
 import type { AppVars } from '../security/session';
 import { getBuffers, getProposal, parseReplan, propose, BUFFER_KEY } from '../replan/engine';
@@ -143,6 +144,7 @@ export function rang50AutomationRoutes(app: App50, deps: AppDeps) {
   app.delete('/api/automations/:id', async (c) => {
     await gate(c.env, 'automation');
     if (!(await deleteAutomation(c.env, c.req.param('id')))) throw notFound('없는 자동화예요.');
+    if (await featureOn(c.env.DB, 'reports')) await purgeDeleted(c.env, deps.now());
     return c.json({ ok: true, data: { deleted: true } });
   });
   app.post('/api/automations/:id/dry-run', async (c) => {

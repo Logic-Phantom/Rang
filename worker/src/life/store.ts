@@ -18,6 +18,7 @@ import {
   type LifeRecordDto,
   type PersonDto,
   type PriceWatchDto,
+  type RecordState,
   type RelationshipType,
 } from '../../../shared/life';
 import type { Env } from '../env';
@@ -218,6 +219,8 @@ export interface LifePayload {
   phone: string | null;
   reference: string | null;
   notes: string | null;
+  /** 환불·반품·취소·중복(없으면 정상) */
+  recordState?: RecordState;
   evidence: { key: string; text: string; source: FieldSource }[];
 }
 interface LifeRow {
@@ -279,6 +282,7 @@ async function lifeDto(env: Env, r: LifeRow): Promise<LifeRecordDto> {
     vendor: p.vendor,
     amountMinor: p.amountMinor,
     currency: p.currency,
+    recordState: p.recordState ?? 'normal',
     cycle: p.cycle,
     dates: p.dates,
     url: p.url,

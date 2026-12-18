@@ -191,7 +191,7 @@ export async function applyReturn(env: Env, now: Date, recordId: string, keep: {
   const rec = (await getLife(env, recordId))!;
   const { returnDeadline: _drop, ...dates } = rec.dates;
   const ended = !(keep.warranty && p.ask.warranty);
-  await updateLife(env, now, recordId, { dates, ...(ended ? { status: 'ended' as const } : {}) });
+  await updateLife(env, now, recordId, { dates, recordState: rec.recordState === 'normal' ? 'returned' : rec.recordState, ...(ended ? { status: 'ended' as const } : {}) });
   let paused = false;
   if (p.ask.priceWatchId && !keep.priceWatch) paused = (await run(env.DB, `UPDATE price_watch_items SET status = 'paused', updated_at = ? WHERE id = ?`, at, p.ask.priceWatchId)).meta.changes > 0;
   return { remindersCancelled: cancelled, returnDateCleared: p.hasReturnDate, recordEnded: ended, priceWatchPaused: paused };

@@ -267,9 +267,15 @@ export async function listEvents(env: Env, deps: AppDeps, from: Date, to: Date, 
     });
   } else {
     const q = new URLSearchParams({ singleEvents: 'true', orderBy: 'startTime', timeMin: from.toISOString(), timeMax: to.toISOString(), maxResults: '100', timeZone: TZ });
-    const res = await gfetch(env, deps, `/calendars/${calId(env)}/events?${q}`);
-    if (!res.ok) throw new Error(`캘린더 조회 실패(HTTP ${res.status})`);
-    items = ((await res.json()) as { items?: GEvent[] }).items ?? [];
+    items = [];
+    for (let page = 0; page < 5; page++) {
+      const res = await gfetch(env, deps, `/calendars/${calId(env)}/events?${q}`);
+      if (!res.ok) throw new Error(`캘린더 조회 실패(HTTP ${res.status})`);
+      const b = (await res.json()) as { items?: GEvent[]; nextPageToken?: string };
+      items.push(...(b.items ?? []));
+      if (!b.nextPageToken) break;
+      q.set('pageToken', b.nextPageToken);
+    }
   }
   const value = items.filter((e) => e.status !== 'cancelled').map(toDto).sort((a, b) => a.start.localeCompare(b.start));
   cache.set(key, { at: deps.now().getTime(), value });

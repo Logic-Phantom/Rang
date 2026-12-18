@@ -18,8 +18,10 @@ export const SCOPES = {
   holdings: { label: '보유 종목', tables: ['holdings'] },
   life: { label: '생활 기록(Inbox·장부·사람·기념일·가격 감시)', tables: ['inbox_items', 'life_records', 'people', 'important_dates', 'price_watch_items', 'price_observations', 'life_alerts'] },
   tasks: { label: '작업', tables: ['agent_tasks', 'agent_task_steps'] },
-  goals: { label: '목표', tables: ['goals', 'goal_steps'] },
+  goals: { label: '목표', tables: ['goals', 'goal_steps', 'goal_step_meta'] },
   routines: { label: '루틴', tables: ['routines'] },
+  projects: { label: '프로젝트·관계', tables: ['projects', 'project_events', 'relations'] },
+  reports: { label: '보고서 월별 집계', tables: ['monthly_rollups'] },
   settings: { label: '설정(비밀 제외)', tables: ['settings'] },
 } as const;
 export type Scope = keyof typeof SCOPES;
@@ -33,6 +35,7 @@ const SEALED: Record<string, { col: string; aad: string }> = {
   people: { col: 'payload_enc', aad: 'rang-person' },
   important_dates: { col: 'payload_enc', aad: 'rang-date' },
   price_watch_items: { col: 'payload_enc', aad: 'rang-price' },
+  monthly_rollups: { col: 'payload_enc', aad: 'rang-rollup' },
 };
 const PLAIN = '__plain';
 

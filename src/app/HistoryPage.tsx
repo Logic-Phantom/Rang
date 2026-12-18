@@ -1,6 +1,6 @@
 // R45-02 HISTORY: 위는 통합 검색, 아래는 날짜순 타임라인(분류·상태·기간 필터, 더 보기 커서).
 // 예정과 완료를 글자로 구분하고, 같은 사건이 여러 줄이면 접은 수를 붙인다. 검색 범위 제한은 결과 위에 그대로 적는다.
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   SEARCH_TYPE_LABEL,
   TIMELINE_CATEGORIES,
@@ -18,6 +18,7 @@ import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { PageHead } from './PageHead';
 
+const ReportSection = lazy(() => import('./ReportSection').then((m) => ({ default: m.ReportSection })));
 const H = COPY.history;
 const kst = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 const addDays = (s: string, n: number) => kst(new Date(new Date(`${s}T12:00:00+09:00`).getTime() + n * 86400_000));
@@ -153,6 +154,19 @@ export function HistoryPage() {
             </>
           )}
         </section>
+
+        <Suspense fallback={null}>
+          <ReportSection
+            onError={setError}
+            onTimeline={(a, b, c) => {
+              setFrom(a);
+              setTo(b);
+              setCat(c as TimelineCategory);
+              setPhase('');
+              document.getElementById('h-tl')?.scrollIntoView({ block: 'start' });
+            }}
+          />
+        </Suspense>
 
         <section className="section" aria-labelledby="h-tl">
           <h2 id="h-tl" className="mono label">
