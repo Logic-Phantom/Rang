@@ -1870,3 +1870,8 @@ html.face-debug .stage {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* R45-04: 묶인 사건 설명(원본마다 한 줄) */
+.note.pre {
+  white-space: pre-line;
+}

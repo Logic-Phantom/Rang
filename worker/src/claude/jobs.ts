@@ -10,6 +10,7 @@ import { all, first, run } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
 import { newId } from '../lib/time';
 import { notifyMe } from '../notify/notify';
+import { sendAlert } from '../alerts/deliver';
 import { timingSafeEqual } from '../security/crypto';
 
 export type { ClaudeJobDto, ClaudeJobStatus, ClaudeMode };
@@ -192,7 +193,10 @@ export async function finishJob(
   }
   // 대화에서 바로 물은 것(task 없음)이 기다리는 시간 안에 끝났으면 대화에 이미 답했다
   const inlineAnswered = !row.task_id && now.getTime() - Date.parse(row.created_at) <= INLINE_WAIT_MS;
-  if (!inlineAnswered) await notifyMe(env, deps, ok ? `Claude 가 찾았어요: ${head}` : `Claude 작업 실패: ${error}`, '/tasks');
+  if (!inlineAnswered) {
+    const body = ok ? `Claude 가 찾았어요: ${head}` : `Claude 작업 실패: ${error}`;
+    await sendAlert(env, deps, { kind: 'claude', causeKey: `claude:${id}`, title: body.slice(0, 160) }, () => notifyMe(env, deps, body, '/tasks'));
+  }
   return 'ok';
 }
 
@@ -221,7 +225,8 @@ export async function expireJobs(env: Env, deps: AppDeps): Promise<number> {
     if (!changed || !j.task_id) continue;
     await setTaskStatus(env.DB, now, j.task_id, 'failed', { jobId: j.id });
     await addTaskEvent(env.DB, now, j.task_id, 'failed', why);
-    await notifyMe(env, deps, `Claude 작업을 못 했어요: ${why}. 작업함에서 claude.ai 로 바로 물어볼 수 있어요.`, '/tasks');
+    const body = `Claude 작업을 못 했어요: ${why}. 작업함에서 claude.ai 로 바로 물어볼 수 있어요.`;
+    await sendAlert(env, deps, { kind: 'claude', causeKey: `claude:${j.id}`, title: body.slice(0, 160) }, () => notifyMe(env, deps, body, '/tasks'));
   }
   return stale.length;
 }

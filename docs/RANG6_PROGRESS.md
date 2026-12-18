@@ -43,7 +43,7 @@
 | R45-01 | ✅ | `0010_rang45.sql`(`inbox_links`), `life/multi.ts`(미리보기·실행·반품), `life/convert.ts`(`multi`·다가오는 날짜), `life/dates.ts`(`nearestRole`), `routes/life.ts`(`/api/inbox/:id/multi*`, `/api/life/records/:id/return`), `src/lib/ocr.ts`(기기 OCR, 지연 로드), `scripts/copy-ocr.mjs`, `LifePage.tsx`(다중 선택·미리보기·반품·OCR 확인) | `rang45-inbox`(5), `rang45-ocr`(2), 데모 화면: 3곳 저장·반품 처리 | 실제 사진 OCR 정확도는 기기에서만 확인 가능(테스트는 합성 글자 경로) |
 | R45-02 | ✅ | `shared/timeline.ts`, `search/timeline.ts`(모으기·접기·커서), `search/search.ts`(기간·종류·조건 해석, 동의어, 평문 색인 없음), `routes/rang45.ts`(`/api/timeline`, `/api/search`), `src/app/HistoryPage.tsx`(지연 로드, `/history`, 메뉴 '기록') | `rang45-timeline`(8): 대화 “…찾아줘” → `history_search`(`agent/tools/history.ts`, 규칙은 `parser.ts` HISTORY_FIND·MINE, 생활 조회보다 먼저), 웹 조사·생활 조회·활동 조회 말은 그대로. 데모 화면 360/768/1280 확인(넘침 0), `check:layout` 통과(탭 순서에 '기록' 반영) | — |
 | R45-03 | ✅ | `shared/dialog.ts`, `dialog/store·followup·engine.ts`(세션 해시별 목록·선택·초안·미결·version·10분 만료), `agent/loop.ts`(이어 말하기 먼저, 목록 기억), `tools/calendar.ts`(초안 대상 id·시각, 승인 후 최종 시각 기준 알림), `tools/eventReminder.ts`, `routes/rang45.ts`(`GET/DELETE /api/dialog`), `security/session.ts`(`sessionKeyOf`), `src/chat/useChat.ts`·`Console.tsx`(이어 말하기 줄·초안 버리기, 대체된 카드 취소 표시) | `rang45-followup`(3), `rang45-dialog`(7): 지시서 3단 발화·카드 1개·최종 시각 알림, 하지 마(미실행 취소/실행 후 결과 안내), 순서 바뀐 목록, 모호·범위 밖·지워짐·원본 변경, 만료·다른 세션·음성 공용·롤백. Chrome 데모: 3단 발화→카드·이어 말하기 줄, 새로고침 후 유지, 버리기 → 작업함 3장 취소 | 음성 8초 대기(`FOLLOW_UP_MS`)와 문맥 만료(10분)는 분리. 목록 출처는 캘린더만(작업·장부 목록은 R50-06 콘솔에서 확장 검토) |
-| R45-04 | ⬜ | | | |
+| R45-04 | ✅ | `shared/alerts.ts`, `alerts/policy.ts`(P0~P4·하루 12건·3시간 묶음·무시 3회 강등), `alerts/store.ts`(원인 ID 병합 12시간·근거 원본 유지·7가지 조치·종류별 끄기/중요도), `alerts/cause.ts`(서비스 key 근거로만 같은 원인), `alerts/deliver.ts`(조용한 시간 보류·P0 은 사용자가 켠 경우만 밤에·다시 알리기 전 마감/복구 재확인·발송 실패 기록·`deliverExplicit`), 연결: 변화 감지·작업 결과·루틴·Claude 작업·리마인더·생활 마감, `evening/review.ts`(날짜별 1줄·고른 것만 내일로: 내부 알림은 바로, 캘린더는 `proposeApproval` A3 카드), `agenda/Agenda.ts`(저녁 → 알림 단계·다음 깨움), `routes/rang45.ts`(`/api/alerts*`, `/api/today`, `/api/evening/*`), `src/app/TodayPage.tsx`(`/today`, 메뉴 '오늘') | `rang45-alert-policy`(4), `rang45-alerts`(8): E04 사건 1개·근거 3개·오래된 수치 표시·복구 시 닫힘, 조용한 시간·P0 예외, 조치 7종, 마감 재확인·발송 실패≠무시, 리마인더 끄기, 롤백, 저녁 정리 중복 0·선택 재계획(승인 전 외부 쓰기 0). Chrome 데모: 오늘 화면·지금 정리·2건 선택 → 1건 이동·카드 1장 | 데모에서 며칠 밀린 실패 알림이 '지난 날+1'로 옮겨지는 결함 발견 → 정리한 날의 다음 날로 수정·시험 추가. 롤백 플래그 `alerts`·`evening` 을 끄면 예전 발송 경로 |
 | R50-01 | ⬜ | | | |
 | R50-02 | ⬜ | | | |
 | R50-03 | ⬜ | | | |
@@ -58,10 +58,10 @@
 
 | ID | 테스트 파일 | 결과 |
 |---|---|---|
-| E01 | `tests/integration/rang45-inbox.test.ts` 다중 등록·반품 처리 | 🟡 Inbox→장부·알림·가격 감시·캘린더 카드, 반품 시 원본 알림만 정리. 저녁 정리 연결은 R45-04 |
+| E01 | `rang45-inbox` 다중 등록·반품 처리 + `rang45-alerts` 저녁 정리 | ✅ Inbox→장부·알림·가격 감시·캘린더 카드, 반품 시 원본 알림만 정리, 생활 마감이 통합 알림·저녁 정리(다가오는 마감)로 연결 |
 | E02 | `tests/integration/rang45-inbox.test.ts` "E02: 같은 영수증…" | ✅ 중복 후보 표시, 다시 눌러도 중복 0, 캘린더 카드 거절 시 쓰기 0·내부 기록 유지 |
 | E03 | `tests/integration/rang41-verify.test.ts` "E03: 승인 직전 원본 일정이…" | ✅ 카드 무효화·새 카드에 변경 전후·옛 카드 재전송 409·새 카드 승인 후 PATCH 1회 |
-| E04 | | ⬜ |
+| E04 | `tests/integration/rang45-alerts.test.ts` "E04: GitHub 실패·HQ 장애·브리핑 지연…" | ✅ 같은 서비스 근거로 사건 1개(원본 3개 연결), 발송 1회, 마지막 수집 시각 명시, 근거 없는 동시간대 장애는 별도, 성공 실행 시 닫힘 |
 | E05 | `tests/integration/rang41-schedule.test.ts` "E05: 앱을 열지 않아도…" | ✅ 외부 감시가 늦은 알림 복구, 중복 알림 0 |
 | E06 | | ⬜ |
 | E07 | | ⬜ |
@@ -93,6 +93,7 @@
 | R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
 | R45-02 후 | `npx vitest run` / `tsc -b` / `eslint .` | 562/562(+1 건너뜀) / 0 / 0 |
 | R45-03 후 | `npx vitest run` / `tsc -b` / `eslint .` / `check:layout` | 574/574(+1 건너뜀) / 0 / 0 / 6화면 통과 |
+| R45-04 후 | `npx vitest run` / `tsc -b` / `eslint .` / `build` / `check:layout` | 586/586(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R45-02 마무리 | `npx vitest run` / `tsc -b` / `eslint .` / `check:layout` | 564/564(+1 건너뜀) / 0 / 0 / 6화면 통과 |
 | R45-01 후 | 같음 + `npm run build` | 558/558(+1 건너뜀) / 0 / 0, 첫 화면 112.7KB gzip. OCR 은 첫 사진 때만: 래퍼 1.3KB + tesseract.js 17KB + 엔진 wasm.js 1개(약 3.9MB) + 한국어 데이터 1.5MB |
 
@@ -104,4 +105,4 @@
 
 ## 6. 다음 작업
 
-1. 4.5: ~~R45-01~~ → ~~R45-02~~ → ~~R45-03~~ → **R45-04 통합 알림·저녁 브리핑(다음 시작점)** 통합 알림·저녁 브리핑 (마이그레이션 0010).
+1. 4.5: ~~R45-01~~ → ~~R45-02~~ → ~~R45-03~~ → ~~R45-04~~ 완료. **다음 시작점: R50-01 상황 판단 엔진(마이그레이션 0011).**

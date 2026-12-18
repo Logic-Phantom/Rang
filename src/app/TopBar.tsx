@@ -8,6 +8,7 @@ import type { SessionDto } from './session';
 
 const LINKS = [
   { href: '/', label: COPY.nav.console },
+  { href: '/today', label: COPY.nav.today },
   { href: '/tasks', label: COPY.nav.tasks },
   { href: '/memory', label: COPY.nav.memory },
   { href: '/life', label: COPY.nav.life },

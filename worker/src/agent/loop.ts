@@ -272,6 +272,13 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
   return { kind: 'output', output, events: output.events ?? [] };
 }
 
+/** 대화 밖(저녁 정리 등)에서 같은 정책 경로로 승인 카드를 만든다. 카드 id(만들지 못하면 null) */
+export async function proposeApproval(env: Env, deps: AppDeps, settings: SettingsDto, toolName: string, args: Record<string, unknown>): Promise<string | null> {
+  const r = await step({ env, deps, settings, userText: '' }, toolName, args);
+  const card = r.events.find((e) => e.type === 'approval');
+  return card && card.type === 'approval' ? card.task.id : null;
+}
+
 /** 예약 알림: 작업함에 넣고 알람을 건다(대화와 Task Engine 이 같이 쓴다) */
 export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: string, output: ToolOutput): Promise<string | null> {
   if (toolName !== 'reminder' || !(output.facts as { scheduled?: boolean }).scheduled) return null;

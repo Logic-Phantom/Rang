@@ -2,6 +2,10 @@
 // HQ SchedulerAlarm 과 같은 방식: 실패해도 다음 알람은 반드시 다시 건다.
 // Rang 2.0: 같은 알람 하나가 예약 알림·반복 루틴·워크플로 실행 확인·변화 감지(30분)·변화 알림 전달·정리(6시간)를 모두 맡는다.
 // 각 단계는 따로 감싸서 하나가 실패해도 나머지는 돈다. 루틴마다·실행마다 DO 나 Cron 을 만들지 않는다.
+import { alertsOn, deliverAlerts, deliverExplicit, nextAlertAt, sendAlert } from '../alerts/deliver';
+import { pruneAlertItems } from '../alerts/store';
+import { generateEvening, nextEveningAt } from '../evening/review';
+import { featureOn } from '../lib/features';
 import { logSafe } from '../privacy/policy';
 import { prunePairings } from '../routes/pair';
 import { defaultDeps, type AppDeps, type Env } from '../env';
@@ -57,8 +61,11 @@ export async function nextWakeAt(env: Env, now: Date): Promise<number> {
   const life = await nextLifeScanAt(env, now).catch(() => Infinity);
   // 랭 4.1: 실패한 일의 재시도 시각
   const jobRetry = await nextJobRetryAt(env).catch(() => null);
+  // 랭 4.5: 통합 알림(미룸·조용한 시간 끝·묶음)·저녁 정리 시각
+  const alertsAt = await nextAlertAt(env, now).catch(() => Infinity);
+  const eveningNext = (await featureOn(env.DB, 'evening').catch(() => false)) ? await nextEveningAt(env, now).catch(() => Infinity) : Infinity;
   const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Infinity);
-  const target = Math.min(ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, life, ms(jobRetry), nowMs + HOUSEKEEPING_MS);
+  const target = Math.min(alertsAt, eveningNext, ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, life, ms(jobRetry), nowMs + HOUSEKEEPING_MS);
   return Math.max(target, nowMs + 1000);
 }
 
@@ -89,6 +96,9 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
   if (env.APP_MODE !== 'demo' && (await nextDiagnosticsAt(env).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('diagnostics', async () => (await runDiagnostics(env, deps, 'quick')).overall);
   // 랭 4.0: 생활 점검·가격 확인(기한이 됐을 때만)
   if ((await nextLifeScanAt(env, deps.now()).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('life', () => runLifeTick(env, deps));
+  // 랭 4.5(R45-04): 저녁 정리 → 통합 알림 발송(앞 단계들이 넣은 후보까지)(기능이 꺼져 있거나 표가 없으면 건너뜀)
+  if ((await featureOn(env.DB, 'evening').catch(() => false)) && (await nextEveningAt(env, deps.now())) <= deps.now().getTime()) await stepRun('evening', () => runEvening(env, deps));
+  if (await alertsOn(env).catch(() => false)) await stepRun('alerts', () => deliverAlerts(env, deps));
   await stepRun('housekeeping', async () => {
     const now = deps.now();
     const last = await getSetting<string | null>(env.DB, HOUSEKEEPING_KEY, null);
@@ -106,6 +116,7 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
     await pruneActivity(env.DB, now).catch(() => 0);
     await prunePairings(env.DB, now).catch(() => 0);
     await pruneWatch(env, now).catch(() => 0);
+    await pruneAlertItems(env, now).catch(() => undefined);
     await putSetting(env.DB, HOUSEKEEPING_KEY, now.toISOString(), now);
     return { expiredMemories: expired };
   });
@@ -123,9 +134,18 @@ export async function fireDueReminders(env: Env, deps: AppDeps): Promise<number>
     const claimed = await run(env.DB, `UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ? AND status = 'planned'`, now.toISOString(), t.id);
     if (claimed.meta.changes === 0) continue;
     fired++;
-    await run(env.DB, `INSERT INTO notifications (id, body, url, created_at) VALUES (?,?,?,?)`, newId('ntf'), body, '/tasks', now.toISOString());
-    const pushed = await sendPushAll(env, deps);
-    const kakao = await sendKakaoToMe(env, deps, body, env.PUBLIC_BASE_URL ? `${env.PUBLIC_BASE_URL}/tasks` : null, '리마인더');
+    // R45-04: 공통 정책을 거친다(사용자가 정한 시각이라 조용한 시간에도 보냄, 종류를 껐으면 보내지 않음)
+    const { pushed, kakao, muted } = await deliverExplicit(env, deps, { kind: 'reminder', causeKey: `reminder:${t.id}`, title: body.slice(0, 160) }, body, '/tasks', async () => {
+      await run(env.DB, `INSERT INTO notifications (id, body, url, created_at) VALUES (?,?,?,?)`, newId('ntf'), body, '/tasks', now.toISOString());
+      const pushed = await sendPushAll(env, deps);
+      const kakao = await sendKakaoToMe(env, deps, body, env.PUBLIC_BASE_URL ? `${env.PUBLIC_BASE_URL}/tasks` : null, '리마인더');
+      return { pushed, kakao };
+    });
+    if (muted) {
+      await addTaskEvent(env.DB, now, t.id, 'fired', '리마인더 알림 종류를 꺼 둬서 보내지 않음');
+      await setTaskStatus(env.DB, now, t.id, 'done', { pushed: 0, kakao: false, muted: true });
+      continue;
+    }
     await addTaskEvent(env.DB, now, t.id, 'fired', `알림 보냄(웹 푸시 ${pushed}대${kakao ? ', 카톡' : ''})`);
     await setTaskStatus(env.DB, now, t.id, pushed > 0 || kakao ? 'done' : 'failed', { pushed, kakao });
   }
@@ -212,4 +232,17 @@ export async function pokeAgenda(env: Env): Promise<void> {
   if (!env.AGENDA) return;
   const stub = env.AGENDA.get(env.AGENDA.idFromName('main'));
   await stub.fetch('https://agenda.internal/schedule');
+}
+
+/** 저녁 정리를 만들고(같은 날은 같은 줄) 한 번 알린다(원인 ID evening:<날짜> — 다시 만들어도 알림 중복 0) */
+async function runEvening(env: Env, deps: AppDeps) {
+  const { review, created } = await generateEvening(env, deps);
+  const left = review.remaining.length;
+  const body = `저녁 정리: 완료 ${review.done.length}건, 남은 일 ${left}건, 내일 일정 ${review.tomorrow.length}건${review.errors.length ? `, 확인할 갱신 오류 ${review.errors.length}건` : ''}`;
+  await sendAlert(env, deps, { kind: 'evening_review', causeKey: `evening:${review.day}`, title: body }, () => notifyEvening(env, deps, body));
+  return { day: review.day, created };
+}
+async function notifyEvening(env: Env, deps: AppDeps, body: string) {
+  const { notifyMe } = await import('../notify/notify');
+  await notifyMe(env, deps, body, '/today');
 }

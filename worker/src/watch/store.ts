@@ -1,6 +1,9 @@
 // 변화 기록·알림 정책. 감지는 watch/detect.ts(순수 함수), 수집·비교 순서는 watch/engine.ts.
 // 알림 원칙: 중요(critical)는 바로, 보통은 묶어서(최소 3시간 간격), info 는 기록만. 같은 fingerprint 는 다시 만들지 않는다.
 // 확인(ack)한 항목은 상태가 바뀌어 fingerprint 가 달라질 때까지 다시 알리지 않는다. 조용한 시간·카테고리 끄기는 설정을 따른다.
+import { alertsOn } from '../alerts/deliver';
+import { changeToAlert, serviceMap } from '../alerts/cause';
+import { raiseAlert, resolveCause } from '../alerts/store';
 import type { ChangeCategory, ChangeEventDto, ChangeSeverity } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
 import { all, first, run, type Db } from '../lib/db';
@@ -100,6 +103,29 @@ export async function deliverPendingChanges(env: Env, deps: AppDeps): Promise<De
   const mark = async (ids: string[], state: ChangeRow['notify_state']) => {
     for (const id of ids) await run(env.DB, `UPDATE change_events SET notify_state = ?, notified_at = ? WHERE id = ?`, state, state === 'sent' ? now.toISOString() : null, id);
   };
+  // 랭 4.5(R45-04): 통합 알림이 켜져 있으면 변화는 알림 후보로 넘긴다(같은 원인 묶기·중요도·묶음·조용한 시간은 alerts 가 판단)
+  if (await alertsOn(env).catch(() => false)) {
+    const map = await serviceMap(env);
+    for (const r of rows) {
+      if (!prefs.categories[r.category]) {
+        await mark([r.id], 'muted');
+        rep.muted++;
+        continue;
+      }
+      if (r.acknowledged_at || now.getTime() - new Date(r.detected_at).getTime() > STALE_MS) {
+        await mark([r.id], 'skipped');
+        rep.skipped++;
+        continue;
+      }
+      const a = changeToAlert(r, map);
+      if (a && 'resolve' in a) await resolveCause(env, now, a.resolve);
+      else if (a) await raiseAlert(env, now, a.candidate);
+      // 'sent' = 알림 후보로 넘김(실제 발송·수신 여부는 alert_items 에)
+      await mark([r.id], 'sent');
+      rep.sent++;
+    }
+    return rep;
+  }
   const immediate: ChangeRow[] = [];
   const bundle: ChangeRow[] = [];
   for (const r of rows) {

@@ -1,4 +1,5 @@
 // Rang 2.0 통합: 실제 Hono 앱 + D1(Node SQLite) + 가짜 외부 응답. 실제 GitHub·Google·웹에는 요청하지 않는다.
+import { setFeature } from '../../worker/src/lib/features';
 import { describe, expect, it } from 'vitest';
 import { answerText, createHarness, fakeAi, json, mockFetch, type MockCall } from '../helpers/harness';
 import { Agenda, nextWakeAt, runAgendaTick } from '../../worker/src/agenda/Agenda';
@@ -140,6 +141,8 @@ describe('오늘의 실행 계획', () => {
 describe('변화 감지 알림', () => {
   it('같은 지문은 한 번만, 조용한 시간엔 보류, 중요+야간 허용이면 즉시', async () => {
     const h = await createHarness({ now: new Date('2026-12-15T15:00:00Z') /* KST 00:00 */, env: { APP_MODE: 'demo' } });
+    // 예전 경로(롤백 플래그로 통합 알림을 끈 상태)를 그대로 지킨다. 통합 알림 경로는 rang45-alerts 에서
+    await setFeature(h.env.DB, h.clock.now, 'alerts', false);
     const c = { source: 's', category: 'automation' as const, kind: 'k', severity: 'critical' as const, title: '쇼츠 실패', fingerprint: 'fp1' };
     expect(await recordChange(h.env.DB, h.clock.now, c)).toBe(true);
     expect(await recordChange(h.env.DB, h.clock.now, c)).toBe(false);
@@ -407,7 +410,7 @@ describe('Agenda', () => {
   it('한 번의 알람에서 모든 단계가 돌고, 한 단계 실패가 다른 단계를 막지 않는다', async () => {
     const h = await createHarness({ now: NOW, env: { APP_MODE: 'demo' } });
     const out = await runAgendaTick(h.env, h.deps);
-    expect(Object.keys(out)).toEqual(['reminders', 'routines', 'executions', 'delivery', 'claudeJobs', 'housekeeping']);
+    expect(Object.keys(out)).toEqual(['reminders', 'routines', 'executions', 'delivery', 'claudeJobs', 'alerts', 'housekeeping']);
     expect(Object.values(out)).not.toContain('error');
     const at = await nextWakeAt(h.env, NOW);
     expect(at - NOW.getTime()).toBeLessThanOrEqual(6 * 3600_000);

@@ -15,6 +15,7 @@ import type { ApprovalPlan, ToolContext, ToolOutput } from '../agent/tools/types
 import { consumeOnce, hubPolicy, noteConnectorResult } from '../hub/registry';
 import { recordActivity } from '../activity/log';
 import { getNotifyPrefs, isQuietHour, notifyMe } from '../notify/notify';
+import { sendAlert } from '../alerts/deliver';
 import { SETTINGS_KEY } from '../routes/auth';
 import { pokeAgenda } from '../agenda/Agenda';
 import { argsHash, getSteps, getTaskRow, runStepOf, saveCheckpoint, setStep, setVerify, transition, type StepRow, type TaskRow } from './store';
@@ -318,12 +319,15 @@ export async function notifyTask(env: Env, deps: AppDeps, taskId: string, kind: 
   if (interactive) return false;
   const prefs = { ...DEFAULT_TASK_NOTIFY_PREFS, ...(await getSetting<Partial<TaskNotifyPrefsDto>>(env.DB, TASK_NOTIFY_KEY, {})) };
   if (!prefs[kind]) return false;
-  if (isQuietHour(deps.now(), await getNotifyPrefs(env))) return false;
   const t = await getTaskRow(env.DB, taskId);
   if (!t) return false;
   const body = kind === 'waiting' ? `작업 “${t.title}”: 확인이 필요해요.` : kind === 'failed' ? `작업 “${t.title}”이(가) 실패했어요.` : `작업 “${t.title}”을(를) 끝냈어요.`;
-  await notifyMe(env, deps, body, '/tasks');
-  return true;
+  // R45-04: 공통 정책(조용한 시간엔 버리지 않고 기다렸다가). 기능이 꺼져 있으면 예전처럼 조용한 시간엔 보내지 않음
+  const r = await sendAlert(env, deps, { kind: kind === 'waiting' ? 'task_waiting' : kind === 'failed' ? 'task_failed' : 'task_done', causeKey: `task:${taskId}:${kind}`, title: body }, async () => {
+    if (isQuietHour(deps.now(), await getNotifyPrefs(env))) return false;
+    await notifyMe(env, deps, body, '/tasks');
+  });
+  return r !== 'legacy' || !isQuietHour(deps.now(), await getNotifyPrefs(env));
 }
 
 // ---------------- Agenda 연결(작업마다 DO 를 만들지 않는다) ----------------

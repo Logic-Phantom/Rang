@@ -4,7 +4,15 @@ import { z } from 'zod';
 import { TIMELINE_CATEGORIES, TIMELINE_PHASES } from '../../../shared/timeline';
 import type { AppDeps, Env } from '../env';
 import { featureOn } from '../lib/features';
-import { notFound } from '../lib/http';
+import { conflict, notFound } from '../lib/http';
+import { SETTINGS_KEY } from './auth';
+import { ALERT_ACTIONS, ALERT_PRIORITIES } from '../../../shared/alerts';
+import { DEFAULT_SETTINGS, type SettingsDto } from '../../../shared/types';
+import { actOnAlert, AlertActionError, listAlerts, listKindPrefs, setKindPref } from '../alerts/store';
+import { generateEvening, getEvening, getEveningPrefs, putEveningPrefs, replanEvening, ReplanError } from '../evening/review';
+import { dailyPlan } from '../plan/dailyPlan';
+import { getSetting } from '../lib/kv';
+import { kstDay } from '../lib/time';
 import { sessionKeyOf, type AppVars } from '../security/session';
 import { clearDialog, loadDialog } from '../dialog/store';
 import { getTaskRow, setTaskStatus } from '../agent/repo';
@@ -59,5 +67,71 @@ export function rang45Routes(app: Hono<{ Bindings: Env; Variables: AppVars }>, d
     }
     await clearDialog(c.env.DB, key);
     return c.json({ ok: true, data: { cancelled } });
+  });
+
+  // ---------------- R45-04 통합 알림 ----------------
+  const alertsGate = async (env: Env) => {
+    if (!(await featureOn(env.DB, 'alerts'))) throw notFound('통합 알림이 꺼져 있어요(마이그레이션 0010 또는 설정의 롤백 플래그).');
+  };
+  app.get('/api/alerts', async (c) => {
+    await alertsGate(c.env);
+    const q = z.object({ all: z.enum(['1', '0']).optional() }).parse(c.req.query());
+    return c.json({ ok: true, data: await listAlerts(c.env, { all: q.all === '1' }) });
+  });
+  app.post('/api/alerts/:id/action', async (c) => {
+    await alertsGate(c.env);
+    const b = z.object({ action: z.enum(ALERT_ACTIONS), priority: z.enum(ALERT_PRIORITIES).optional() }).parse(await c.req.json());
+    try {
+      return c.json({ ok: true, data: await actOnAlert(c.env, deps, c.req.param('id'), b.action, { priority: b.priority }) });
+    } catch (e) {
+      if (e instanceof AlertActionError) throw conflict(e.message);
+      throw e;
+    }
+  });
+  app.get('/api/alerts/prefs', async (c) => {
+    await alertsGate(c.env);
+    return c.json({ ok: true, data: await listKindPrefs(c.env) });
+  });
+  app.put('/api/alerts/prefs/:kind', async (c) => {
+    await alertsGate(c.env);
+    const kind = z.string().regex(/^[a-z_]{2,40}$/).parse(c.req.param('kind'));
+    const b = z.object({ muted: z.boolean().optional(), priority: z.enum(ALERT_PRIORITIES).nullable().optional() }).parse(await c.req.json());
+    await setKindPref(c.env, deps.now(), kind, b);
+    return c.json({ ok: true, data: await listKindPrefs(c.env) });
+  });
+
+  // ---------------- R45-04 TODAY: 아침 계획·알림·저녁 정리 ----------------
+  app.get('/api/today', async (c) => {
+    const now = deps.now();
+    const [plan, alerts, evening, eveningPrefs] = await Promise.all([
+      dailyPlan(c.env, deps, 'today'),
+      (await featureOn(c.env.DB, 'alerts')) ? listAlerts(c.env) : Promise.resolve(null),
+      (await featureOn(c.env.DB, 'evening')) ? getEvening(c.env, kstDay(now)) : Promise.resolve(null),
+      getEveningPrefs(c.env),
+    ]);
+    return c.json({ ok: true, data: { plan, alerts, evening, eveningPrefs, eveningOn: await featureOn(c.env.DB, 'evening') } });
+  });
+  const eveningGate = async (env: Env) => {
+    if (!(await featureOn(env.DB, 'evening'))) throw notFound('저녁 정리가 꺼져 있어요(마이그레이션 0010 또는 설정의 롤백 플래그).');
+  };
+  app.post('/api/evening/generate', async (c) => {
+    await eveningGate(c.env);
+    return c.json({ ok: true, data: (await generateEvening(c.env, deps)).review });
+  });
+  app.put('/api/evening/prefs', async (c) => {
+    const b = z.object({ on: z.boolean().optional(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional() }).parse(await c.req.json());
+    return c.json({ ok: true, data: await putEveningPrefs(c.env, deps.now(), b) });
+  });
+  app.post('/api/evening/:day/replan', async (c) => {
+    await eveningGate(c.env);
+    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(c.req.param('day'));
+    const b = z.object({ keys: z.array(z.string().max(220)).min(1).max(30) }).parse(await c.req.json());
+    const settings: SettingsDto = { ...DEFAULT_SETTINGS, ...(await getSetting<Partial<SettingsDto>>(c.env.DB, SETTINGS_KEY, {})) };
+    try {
+      return c.json({ ok: true, data: await replanEvening(c.env, deps, settings, day, b.keys) });
+    } catch (e) {
+      if (e instanceof ReplanError) throw conflict(e.message);
+      throw e;
+    }
   });
 }

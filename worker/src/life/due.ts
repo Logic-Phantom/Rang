@@ -2,6 +2,8 @@
 // Agenda 알람이 "생활 점검 시각"(하루 1회, 기본 08시 KST)과 "가장 이른 가격 확인 시각"에 깨어나 여기 함수를 부른다.
 // 알림 시점은 종류별 기본값(DEFAULT_OFFSETS) 또는 항목별 설정. 지문(life:{id}:{milestone}:{date}:{offset})으로 한 번만 보낸다.
 // 카카오 문구는 기본적으로 상세 없이 "앱에서 확인"만(이름·금액을 카카오 서버로 보내지 않음). 웹 푸시는 페이로드 없음 → 앱이 상세를 가져간다.
+import { alertsOn, deliverAlerts } from '../alerts/deliver';
+import { raiseAlert } from '../alerts/store';
 import { FRESH_POLICY } from '../../../shared/freshness';
 import { DEFAULT_OFFSETS, DUE_LABEL, DATE_KIND_LABEL, LIFE_KIND_LABEL, type LifeOverviewDto, type UpcomingDto } from '../../../shared/life';
 import { sendPushAll } from '../agenda/webpush';
@@ -85,12 +87,15 @@ export async function runLifeTick(env: Env, deps: AppDeps): Promise<Record<strin
   const fps: string[] = [];
   const categories = new Set<string>();
   const out: Record<string, unknown> = {};
+  const dueFound: ReturnType<typeof dueCandidates> = [];
+  const priceFound: { title: string; fingerprint: string }[] = [];
 
   if (scanDue) {
     out.refreshed = await refreshDueDates(env, now);
     const cands = dueCandidates(today, await listLife(env), await listDates(env, now));
     for (const c of cands) {
       if (await claimAlert(env.DB, now, { fingerprint: c.fingerprint, kind: c.kind, refId: c.refId, dueDate: c.date })) {
+        dueFound.push(c);
         lines.push(c.title);
         fps.push(c.fingerprint);
         categories.add(c.category);
@@ -114,12 +119,23 @@ export async function runLifeTick(env: Env, deps: AppDeps): Promise<Record<strin
     const price = await runPriceChecks(env, deps, name);
     out.priceChecked = price.checked;
     for (const a of price.alerts) {
+      priceFound.push(a);
       lines.push(a.title);
       fps.push(a.fingerprint);
       categories.add('가격 감시');
     }
   }
 
+  // 랭 4.5(R45-04): 통합 알림이 켜져 있으면 마감 하나하나를 알림 후보로(마감일을 함께 저장 → 다시 알리기 전 마감 재확인)
+  if (lines.length && (await alertsOn(env).catch(() => false))) {
+    for (const c of dueFound) await raiseAlert(env, now, { kind: 'life_due', causeKey: `life:${c.fingerprint}`, title: c.title, dueAt: c.date ? fromKst(Number(c.date.slice(0, 4)), Number(c.date.slice(5, 7)), Number(c.date.slice(8, 10)) + 1).toISOString() : null, ref: c.refId ?? null });
+    for (const a of priceFound) await raiseAlert(env, now, { kind: 'price', causeKey: `price:${a.fingerprint}`, title: a.title });
+    await markAlertsSent(env.DB, now, fps);
+    out.queued = lines.length;
+    // 방금 넣은 마감을 정책대로 바로 보낸다(조용한 시간·묶음이면 Agenda 가 나중에)
+    out.delivery = await deliverAlerts(env, deps);
+    return out;
+  }
   if (lines.length) {
     const notify = await getNotifyPrefs(env);
     if (isQuietHour(now, notify)) {
