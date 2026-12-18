@@ -162,6 +162,19 @@ function parseOne(text: string, now: Date): Parsed {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
 
+  // 랭 5.0: 상황 판단 — "오늘 뭐 챙겨야 해?", "놓친 거 없어?", "왜 이 제안이 나왔어?"
+  // "그 제안 왜 했어?"(랭 3.0 제안 목록)는 그대로 두고, "…제안이 (왜) 나왔어/떴어"·"챙길 거 n번 왜"만 여기서
+  const why = /(왜|근거|이유).{0,14}(나왔|떴|뜬|나온)/.test(text) && /(제안|추천|챙길|판단|번째|\d\s*번)/.test(text) && !/(그\s*제안|했어|했지|했나)/.test(text);
+  if (why) {
+    const n = /(\d+)\s*번/.exec(text) ?? /(첫|두|세)\s*번째/.exec(text);
+    const idx = n ? (/^\d+$/.test(n[1]!) ? Number(n[1]) : ({ 첫: 1, 두: 2, 세: 3 } as Record<string, number>)[n[1]!]) : undefined;
+    return { kind: 'tool', tool: 'insight_why', args: idx ? { index: idx } : {}, intent: 'insight_why' };
+  }
+  // "오늘 뭐 챙겨야 해?"는 기존처럼 아침 브리핑. 충돌·놓친 것·상황 판단을 물을 때만
+  if (/(놓친\s*(거|것|게)|놓치는\s*(거|것|게)|겹치는\s*(거|것|게|일정)|충돌(하는|나는)?\s*(거|것|게|일정)|상황\s*(판단|점검|정리)|미리\s*챙길|챙길\s*(거|것|게)\s*(있|뭐|알려|정리)|주의할\s*(거|것|게))/.test(text) && !/(날씨|우산|기억해)/.test(text)) {
+    return { kind: 'tool', tool: 'situation_check', args: {}, intent: 'situation_check' };
+  }
+
   // 랭 4.5: 내 기록 찾기 — "찾아 줘/검색해 줘" + 내 기록을 가리키는 말. 웹·Claude 조사(뉴스·리뷰·최저가·URL)는 아래 규칙이 맡는다
   if (HISTORY_FIND.test(text) && HISTORY_MINE.test(text) && !/(https?:\/\/|클로드|claude|뉴스|리뷰|최저가|최신|인터넷|웹에서|구글)/i.test(text)) {
     return { kind: 'tool', tool: 'history_search', args: { query: text }, intent: 'history_search' };

@@ -404,6 +404,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(저장|보관|링크|문자|메일|영수증|쿠폰|구독|보험|계약|보증|반품|배송|택배|차량|검사|여권|면허|만료|갱신|고정\s*결제|기념일|생일|선물|약속|사고\s*싶|가격|최저가|이하)/, tools: ['inbox_add', 'life_query', 'people_dates', 'price_watch_list', 'price_watch_add', 'mail_status'] },
   // 랭 4.5: 내 기록 찾기
   { re: /(찾아|검색|기록|작년|지난\s*달|샀던|산\s*거|예전에)/, tools: ['history_search'] },
+  { re: /(챙겨|챙길|놓친|겹치|상황|제안|추천|근거|주의)/, tools: ['situation_check', 'insight_why'] },
 ];
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);

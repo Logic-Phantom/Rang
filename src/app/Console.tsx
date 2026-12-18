@@ -12,6 +12,7 @@ import { face, useFaceQr, useFaceState } from '@/face/controller';
 import { draft } from '@/live/draft';
 import { kstHour } from '@/lib/time';
 import { api } from '@/lib/api';
+import { takeHandoff } from '@/lib/composeHandoff';
 import { linkHandler } from '@/lib/router';
 import { pauseWake, resumeWake, speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation, type WakeStatus } from '@/voice/speech';
 import { FaceStage } from './FaceStage';
@@ -29,7 +30,8 @@ const todayKst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul'
 export function Console({ session }: { session: SessionDto }) {
   const { settings } = session;
   const { messages, send, handleVoice, busy, updateMessage, dialog, dropDialog } = useChat({ tts: settings.tts });
-  const [text, setText] = useState('');
+  // 오늘 화면 등에서 넘긴 문장은 입력창에만 채운다(자동 전송 없음)
+  const [text, setText] = useState(() => takeHandoff() ?? '');
   const [readouts, setReadouts] = useState<Readout[] | null>(null);
   const { state, tool } = useFaceState();
   const greetRef = useRef<HTMLHeadingElement>(null);

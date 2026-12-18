@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ALERT_ACTION_LABEL, ALERT_PRIORITIES, ALERT_PRIORITY_LABEL, type AlertAction, type AlertDto, type AlertPriority, type EveningItemDto, type EveningPrefsDto, type EveningReviewDto } from '@shared/alerts';
 import type { DailyPlanDto } from '@shared/types';
+import { INSIGHT_IMPACT_LABEL, type InsightDto, type InsightListDto } from '@shared/insight';
+import { handoffToConsole } from '@/lib/composeHandoff';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
-import { linkHandler } from '@/lib/router';
+import { linkHandler, navigate } from '@/lib/router';
 import { PageHead } from './PageHead';
 
 const T = COPY.today;
@@ -15,6 +17,7 @@ interface TodayDto {
   evening: EveningReviewDto | null;
   eveningPrefs: EveningPrefsDto;
   eveningOn: boolean;
+  insights: InsightListDto | null;
 }
 const hm = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ') : '');
 const QUICK: AlertAction[] = ['snooze30', 'tomorrow', 'ignore', 'handled', 'to_task', 'mute_kind'];
@@ -24,6 +27,45 @@ export function TodayPage() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [pick, setPick] = useState<Set<string>>(new Set());
+  const [why, setWhy] = useState<Record<string, string>>({});
+  const [showMore, setShowMore] = useState(false);
+  const toggleWhy = async (d: InsightDto) => {
+    if (why[d.id]) return setWhy(({ [d.id]: _x, ...rest }) => rest);
+    const r = await call(api<{ why: string }>(`/api/insights/${d.id}`));
+    if (r) setWhy((w) => ({ ...w, [d.id]: r.why }));
+  };
+  const doAction = async (d: InsightDto) => {
+    if (!d.action || d.action.kind === 'none') return;
+    await call(api(`/api/insights/${d.id}/accept`, { method: 'POST' }));
+    if (d.action.kind === 'open' && d.action.href) navigate(d.action.href);
+    if (d.action.kind === 'chat' && d.action.text) {
+      handoffToConsole(d.action.text);
+      navigate('/');
+    }
+  };
+  const insightLine = (d: InsightDto) => (
+    <li key={d.id} className="line line-flat" data-severity={d.impact === 'high' && !d.uncertainty ? 'critical' : undefined} data-acked="false">
+      <div className="line-main">
+        <span>{d.title}</span>
+        <span className="line-meta mono">{[d.ruleLabel, INSIGHT_IMPACT_LABEL[d.impact], d.deadline ? T.until(hm(d.deadline)) : null, d.uncertainty ? T.uncertain : null].filter(Boolean).join(' · ')}</span>
+        <span className="note">{d.finding}</span>
+        {why[d.id] && <span className="note pre mono">{why[d.id]}</span>}
+      </div>
+      <div className="line-actions">
+        {d.action && d.action.kind !== 'none' && (
+          <button type="button" className="btn btn-text btn-sm" onClick={() => void doAction(d)}>
+            {d.action.label}
+          </button>
+        )}
+        <button type="button" className="btn btn-text btn-sm" aria-expanded={!!why[d.id]} onClick={() => void toggleWhy(d)}>
+          {T.why}
+        </button>
+        <button type="button" className="btn btn-text btn-sm" onClick={() => void call(api(`/api/insights/${d.id}/dismiss`, { method: 'POST' }), T.dismissed)}>
+          {T.dismiss}
+        </button>
+      </div>
+    </li>
+  );
   const load = useCallback(() => {
     api<TodayDto>('/api/today')
       .then(setD)
@@ -92,6 +134,29 @@ export function TodayPage() {
           <p className="note mono" role="status">
             {msg}
           </p>
+        )}
+
+        {d?.insights && (
+          <section className="section" aria-labelledby="h-insight">
+            <h2 id="h-insight" className="mono label">
+              {T.insight}
+            </h2>
+            {d.insights.notes.map((n) => (
+              <p key={n} className="note">
+                {n}
+              </p>
+            ))}
+            <ul className="lines">
+              {d.insights.top.length === 0 && <li className="empty">{T.insightEmpty}</li>}
+              {d.insights.top.map(insightLine)}
+              {showMore && d.insights.more.map(insightLine)}
+            </ul>
+            {d.insights.more.length > 0 && (
+              <button type="button" className="btn btn-text btn-sm" aria-expanded={showMore} onClick={() => setShowMore((v) => !v)}>
+                {showMore ? T.less : T.more(d.insights.more.length)}
+              </button>
+            )}
+          </section>
         )}
 
         <section className="section" aria-labelledby="h-plan">

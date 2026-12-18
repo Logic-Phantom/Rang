@@ -13,6 +13,7 @@ import { generateEvening, getEvening, getEveningPrefs, putEveningPrefs, replanEv
 import { dailyPlan } from '../plan/dailyPlan';
 import { getSetting } from '../lib/kv';
 import { kstDay } from '../lib/time';
+import { computeInsights } from '../insight/engine';
 import { sessionKeyOf, type AppVars } from '../security/session';
 import { clearDialog, loadDialog } from '../dialog/store';
 import { getTaskRow, setTaskStatus } from '../agent/repo';
@@ -109,7 +110,9 @@ export function rang45Routes(app: Hono<{ Bindings: Env; Variables: AppVars }>, d
       (await featureOn(c.env.DB, 'evening')) ? getEvening(c.env, kstDay(now)) : Promise.resolve(null),
       getEveningPrefs(c.env),
     ]);
-    return c.json({ ok: true, data: { plan, alerts, evening, eveningPrefs, eveningOn: await featureOn(c.env.DB, 'evening') } });
+    // 랭 5.0: 상황 판단 상위 3개(데이터가 바뀌었으면 여기서 다시 계산). 꺼져 있으면 null
+    const insights = (await featureOn(c.env.DB, 'insight')) ? await computeInsights(c.env, deps).catch(() => null) : null;
+    return c.json({ ok: true, data: { plan, alerts, evening, eveningPrefs, eveningOn: await featureOn(c.env.DB, 'evening'), insights } });
   });
   const eveningGate = async (env: Env) => {
     if (!(await featureOn(env.DB, 'evening'))) throw notFound('저녁 정리가 꺼져 있어요(마이그레이션 0010 또는 설정의 롤백 플래그).');

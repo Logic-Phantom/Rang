@@ -17,6 +17,7 @@ import { CLAUDE_TOOLS } from './claude';
 import { RANG2_TOOLS } from './rang2';
 import { LIFE_TOOLS } from './life';
 import { HISTORY_TOOLS } from './history';
+import { INSIGHT_TOOLS } from './insight';
 import { listHoldings } from '../holdings';
 import { addUsage, checkMemory, recallMemories } from '../repo';
 import { parseWhen } from '../timeparse';
@@ -95,6 +96,9 @@ const weather: ToolDef = {
     const late = serviceLate(ctx, brief, 'jarvis', '오늘 날씨');
     if (late) return late;
     const d = brief.services.jarvis!.digest!;
+    // 랭 5.0: 브리핑에는 오늘 예보만 있다 → 내일·모레를 물으면 오늘 값으로 답하지 않고 그렇게 말한다
+    const ahead = /(내일|모레|글피|주말|다음\s*주)/.exec(ctx.userText);
+    if (ahead) return { facts: { available: false, asked: ahead[1]! }, sensitive: [], text: say(ctx, `${ahead[1]} 예보는 아직 받아 오지 않아요. 아침 브리핑에는 오늘 날씨만 있어요(오늘: ${d.headline}).`, `${ahead[1]} 예보는 없어. 브리핑엔 오늘 날씨만 있어(오늘: ${d.headline}).`), sources: [briefChip('날씨', d.report_url)] };
     const lo = metric(d, '최저');
     const hi = metric(d, '최고');
     const rain = metric(d, '강수확률');
@@ -525,7 +529,7 @@ const help: ToolDef = {
 };
 
 export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
-  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS, ...LIFE_TOOLS, ...HISTORY_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS, ...LIFE_TOOLS, ...HISTORY_TOOLS, ...INSIGHT_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
 );
 
 export function getTool(name: string): ToolDef<Record<string, unknown>> | null {

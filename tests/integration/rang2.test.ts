@@ -410,7 +410,7 @@ describe('Agenda', () => {
   it('한 번의 알람에서 모든 단계가 돌고, 한 단계 실패가 다른 단계를 막지 않는다', async () => {
     const h = await createHarness({ now: NOW, env: { APP_MODE: 'demo' } });
     const out = await runAgendaTick(h.env, h.deps);
-    expect(Object.keys(out)).toEqual(['reminders', 'routines', 'executions', 'delivery', 'claudeJobs', 'alerts', 'housekeeping']);
+    expect(Object.keys(out)).toEqual(['reminders', 'routines', 'executions', 'delivery', 'claudeJobs', 'insight', 'alerts', 'housekeeping']);
     expect(Object.values(out)).not.toContain('error');
     const at = await nextWakeAt(h.env, NOW);
     expect(at - NOW.getTime()).toBeLessThanOrEqual(6 * 3600_000);
