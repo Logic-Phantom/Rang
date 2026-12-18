@@ -117,6 +117,11 @@ npx wrangler d1 migrations list rang --remote
 - `wrangler.jsonc` 의 `run_worker_first` 에 `/share-target` 이 있어야 서비스 워커가 없는 첫 방문에서도 공유가 405 가 아니라 생활 화면으로 넘어간다.
 - 반영 후: 메뉴 "생활" → 글 하나 넣기 → 확인하고 저장. 휴대폰에서는 홈 화면 앱을 다시 설치해야 공유하기 목록에 랭이 나온다.
 
+### 4-3. Rang 6.0 운영 반영 (아직 하지 않음, 사용자 승인 후)
+절차·복구·확인 항목은 [RANG6_OPS_CHECK](RANG6_OPS_CHECK.md). 요약: 백업 → 대기 마이그레이션이 `0009`~`0012` 네 개뿐인지 확인 → 번호 순 적용 → 빌드 → 배포.
+- 새 비밀(선택): `RANG_WATCH_SECRET` — 외부 무료 스케줄러가 알람 감시 주소를 부를 때 쓰는 값. 없으면 외부 감시만 꺼진다. 그 밖에 새 환경변수는 없다.
+- 기능별 롤백: 로그인한 상태에서 `PUT /api/features/<이름>` `{"on": false}`(이름 목록은 `GET /api/features`). 표와 자료는 그대로 둔다.
+
 ## 5. 연동 (각 저장소에서 별도 브랜치·승인 후)
 - MorningBrief: `integrations/morningbrief/README.md`
 - AutoMateHQ: `integrations/automatehq/README.md` → 적용 후 `wrangler.jsonc`의 `services` 주석 해제
