@@ -252,11 +252,12 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
 }
 
 /** 예약 알림: 작업함에 넣고 알람을 건다(대화와 Task Engine 이 같이 쓴다) */
-export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: string, output: ToolOutput): Promise<void> {
-  if (toolName !== 'reminder' || !(output.facts as { scheduled?: boolean }).scheduled) return;
+export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: string, output: ToolOutput): Promise<string | null> {
+  if (toolName !== 'reminder' || !(output.facts as { scheduled?: boolean }).scheduled) return null;
   const f = output.facts as { at: string; message: string };
-  await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${f.message}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: f.message }, what: `${fmtKst(new Date(f.at))}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: f.at });
+  const id = await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${f.message}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: f.message }, what: `${fmtKst(new Date(f.at))}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: f.at });
   await pokeAgenda(ctx.env).catch(() => undefined);
+  return id;
 }
 
 async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Record<string, unknown>, provider: string, final = true): AsyncGenerator<ChatEvent> {

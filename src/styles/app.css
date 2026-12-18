@@ -258,6 +258,7 @@ p {
   color: var(--mute);
 }
 .check {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -287,6 +288,15 @@ p {
 .check input:focus-visible + .box {
   outline: 2px solid var(--white);
   outline-offset: 2px;
+}
+fieldset.field {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+fieldset.field legend {
+  padding: 0;
 }
 .check small {
   display: block;
@@ -1804,4 +1814,13 @@ html.face-debug .stage {
   font-size: 15px;
   font-weight: 500;
   cursor: pointer;
+}
+
+/* 줄 안에서 펼치는 확인 카드(반품 처리 등)는 줄 아래 전체 폭 */
+.line:has(> .card) {
+  flex-wrap: wrap;
+}
+.line > .card {
+  flex: 1 0 100%;
+  margin-top: 12px;
 }

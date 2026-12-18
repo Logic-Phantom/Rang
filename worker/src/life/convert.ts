@@ -19,6 +19,16 @@ const str = (fields: ExtractedField[], key: string) => {
   return v == null ? null : String(v);
 };
 
+/** 오늘(KST) 이후 가장 가까운 날짜 필드 */
+export function nextDateOf(fields: ExtractedField[], now: Date): string | null {
+  const today = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const ds = fields
+    .filter((f) => typeof f.value === 'string' && isValidDate(f.value) && f.key !== 'receivedAt' && (f.value as string) >= today)
+    .map((f) => f.value as string)
+    .sort();
+  return ds[0] ?? null;
+}
+
 /** 필드 → 생활 장부 payload. 날짜 키는 그대로 dates 에 */
 export function payloadFromFields(fields: ExtractedField[], title: string): LifePayload {
   const dates: Record<string, string> = {};
@@ -69,11 +79,11 @@ export interface ConvertResult {
   message: string;
 }
 
-export async function convertInbox(env: Env, deps: AppDeps, settings: SettingsDto, id: string, target: ConvertTarget, opts: { lifeKind?: LifeKind; fields?: ExtractedField[]; relationship?: RelationshipType; personId?: string | null } = {}): Promise<ConvertResult> {
+export async function convertInbox(env: Env, deps: AppDeps, settings: SettingsDto, id: string, target: ConvertTarget, opts: { lifeKind?: LifeKind; fields?: ExtractedField[]; relationship?: RelationshipType; personId?: string | null; /** R45-01 다중 등록: 이미 옮긴 원본에 다른 목적지를 더한다(중복은 inbox_links 가 막음) */ multi?: boolean } = {}): Promise<ConvertResult> {
   const now = deps.now();
   const cur = await getInboxPayload(env, id);
   if (!cur) throw new LifeError('not_found', 'Inbox 항목을 찾지 못했어요.');
-  if (cur.row.status === 'linked') throw new LifeError('conflict', '이미 옮긴 항목이에요.');
+  if (cur.row.status === 'linked' && !opts.multi) throw new LifeError('conflict', '이미 옮긴 항목이에요.');
   // 화면에서 고친 값이 있으면 그것을 사용자 확인 값(source user, verified)으로 쓴다
   const fields: ExtractedField[] = opts.fields ? opts.fields.map((f) => ({ ...f, confidence: 'verified' as const, source: f.source === 'ai' ? 'user' : f.source })) : cur.payload.fields;
   const title = str(fields, 'title') ?? cur.payload.title;
@@ -92,16 +102,19 @@ export async function convertInbox(env: Env, deps: AppDeps, settings: SettingsDt
     const m = await createMemory(env.DB, now, 'fact', text, 'user_confirmed');
     result = { target, id: m.id, message: '기억으로 저장했어요.' };
   } else if (target === 'reminder') {
-    const date = str(fields, 'dueDate') ?? str(fields, 'date') ?? Object.values(payloadFromFields(fields, title).dates)[0] ?? null;
+    // 랭 4.5: 지정한 날(dueDate)이 없으면 다가오는 가장 가까운 날짜(반품 기한·만료 등). 지난 주문일로 알림을 만들지 않는다
+    const date = str(fields, 'dueDate') ?? nextDateOf(fields, now) ?? null;
     if (!date) throw new LifeError('invalid', '알림 날짜를 찾지 못했어요. 날짜를 넣어 주세요.');
+    // 연도까지 적힌 날짜가 이미 지났으면 내년으로 옮기지 않는다(조용히 다른 날에 알리지 않음)
+    if (date < new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)) throw new LifeError('invalid', `${date}은(는) 지난 날짜예요. 알림 날짜를 고쳐 주세요.`);
     const time = str(fields, 'time') ?? '09:00';
     const when = whenPhrase(date, time);
     const tool = getTool('reminder')!;
     const ctx = { env, deps, settings, userText: '' };
     const out = await tool.run(ctx, { when, message: title.slice(0, 60) });
     if (!(out.facts as { scheduled?: boolean }).scheduled) throw new LifeError('invalid', out.text);
-    await scheduleReminderIfNeeded(ctx, 'reminder', out);
-    result = { target, id: id, message: out.text };
+    const taskId = await scheduleReminderIfNeeded(ctx, 'reminder', out);
+    result = { target, id: taskId ?? id, message: out.text };
   } else if (target === 'price') {
     const url = str(fields, 'url') ?? (cur.row.source_reference?.startsWith('http') ? cur.row.source_reference : null);
     if (!url) throw new LifeError('invalid', '상품 주소(URL)가 있어야 가격을 감시할 수 있어요.');
@@ -138,6 +151,6 @@ export async function convertInbox(env: Env, deps: AppDeps, settings: SettingsDt
     await getTask(env.DB, taskId);
     result = { target, id: taskId, approvalTaskId: taskId, message: '캘린더 등록 승인 카드를 만들었어요. 작업함에서 승인하면 등록돼요.' };
   }
-  await updateInbox(env, now, id, { status: 'linked', linked: { type: target, id: result.id }, fields });
+  if (!opts.multi) await updateInbox(env, now, id, { status: 'linked', linked: { type: target, id: result.id }, fields });
   return result;
 }

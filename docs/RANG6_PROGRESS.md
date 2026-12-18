@@ -40,7 +40,7 @@
 | R41-03 | ✅ | `privacy/policy.ts`(분류×목적지), Gemini·PC 러너·URL·로그 적용, `shared/voice.ts`, `src/voice/wake·speech·spoken.ts`, `chat/useChat.ts`, approve 라우트, `tasks.origin_session` | `rang41-voice-privacy`(11), `rang41-privacy`(5) | 기존 시험 2개를 강화된 규칙에 맞춤(A3 음성 승인 → 불가, A2 는 대상 이름 필요) |
 | R41-04 | ✅ | `backup/backup.ts`, `shared/backupCrypto.ts`, `routes/rang41.ts`(/api/backup/*), `src/app/BackupSection.tsx`(지연 로드), PRIVACY 백업·한계 | `rang41-backup-crypto`(4), `rang41-backup`(5): 새 DB·다른 서버 키 복원, 변조·중간 실패 불변, 범위 삭제 | 데모에서 내보내기·미리보기·삭제 확인 문구 확인 |
 | R41-05 | ✅ | `worker/src/eval/cases·run.ts`(한국어 126 + 보류 25, 합성), `agent/parser.ts`·`timeparse.ts` 결함 수정, 중복 알림 방지(`registry.ts` reminder), `loop.ts`(되묻기·복합 실행·`modelFirstChoice`), `docs/RANG6_EVAL.md` | `tests/eval/rules.eval`(3), `safety.eval`(4), `model.eval`(명시 실행, 미측정) | 규칙 100%(튜닝 세트)·보류 첫 측정 92%, 모델 경로 미측정 |
-| R45-01 | ⬜ | | | |
+| R45-01 | ✅ | `0010_rang45.sql`(`inbox_links`), `life/multi.ts`(미리보기·실행·반품), `life/convert.ts`(`multi`·다가오는 날짜), `life/dates.ts`(`nearestRole`), `routes/life.ts`(`/api/inbox/:id/multi*`, `/api/life/records/:id/return`), `src/lib/ocr.ts`(기기 OCR, 지연 로드), `scripts/copy-ocr.mjs`, `LifePage.tsx`(다중 선택·미리보기·반품·OCR 확인) | `rang45-inbox`(5), `rang45-ocr`(2), 데모 화면: 3곳 저장·반품 처리 | 실제 사진 OCR 정확도는 기기에서만 확인 가능(테스트는 합성 글자 경로) |
 | R45-02 | ⬜ | | | |
 | R45-03 | ⬜ | | | |
 | R45-04 | ⬜ | | | |
@@ -58,8 +58,8 @@
 
 | ID | 테스트 파일 | 결과 |
 |---|---|---|
-| E01 | | ⬜ |
-| E02 | | ⬜ |
+| E01 | `tests/integration/rang45-inbox.test.ts` 다중 등록·반품 처리 | 🟡 Inbox→장부·알림·가격 감시·캘린더 카드, 반품 시 원본 알림만 정리. 저녁 정리 연결은 R45-04 |
+| E02 | `tests/integration/rang45-inbox.test.ts` "E02: 같은 영수증…" | ✅ 중복 후보 표시, 다시 눌러도 중복 0, 캘린더 카드 거절 시 쓰기 0·내부 기록 유지 |
 | E03 | `tests/integration/rang41-verify.test.ts` "E03: 승인 직전 원본 일정이…" | ✅ 카드 무효화·새 카드에 변경 전후·옛 카드 재전송 409·새 카드 승인 후 PATCH 1회 |
 | E04 | | ⬜ |
 | E05 | `tests/integration/rang41-schedule.test.ts` "E05: 앱을 열지 않아도…" | ✅ 외부 감시가 늦은 알림 복구, 중복 알림 0 |
@@ -75,6 +75,7 @@
 
 | 파일 | 내용 | 로컬 | 원격 |
 |---|---|---|---|
+| `0010_rang45.sql` | `inbox_links`, `dialog_drafts`, `alert_items`·`alert_prefs`, `evening_reviews` | 테스트 하네스 + 로컬 데모 D1 적용 | **미적용(승인 필요)** |
 | `0009_rang41.sql` | 단계 의존성·검증 열, 승인 카드 묶음 열(+`origin_session`), `external_effects`, `agenda_jobs`, `agenda_watch`, 알림 전달 열, `backup_log`, `eval_runs` | 테스트 하네스(빈 DB)에서 적용 확인 | **미적용(승인 필요)** |
 
 적용 순서: 0009 → 0010 → 0011 → 0012(번호 순, `wrangler d1 migrations apply`). 롤백은 settings `rang6.features` 에 `{"기능": false}` → 새 쓰기 중지, 기존 경로 유지.
@@ -90,9 +91,11 @@
 | R41-03 후 | 같음 | 533/533 / 0 / 0 |
 | R41-05 후 | 같음 | 549/549(+모델 평가 1 건너뜀) / 0 / 0 |
 | R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
+| R45-01 후 | 같음 + `npm run build` | 558/558(+1 건너뜀) / 0 / 0, 첫 화면 112.7KB gzip. OCR 은 첫 사진 때만: 래퍼 1.3KB + tesseract.js 17KB + 엔진 wasm.js 1개(약 3.9MB) + 한국어 데이터 1.5MB |
 
 ## 5-1. 알게 된 기존 한계(이번 범위 밖, 기록만)
 
+- 추출: "주문일 A 반품 기한 B" 처럼 한 줄에 날짜가 여럿이면 뒤 이름표를 앞 날짜가 가져가던 결함 → 가장 가까운 이름표로 수정(R45-01).
 - 날씨 도구는 날짜 인자가 없어 "내일 날씨"에도 브리핑의 오늘 날씨를 보여 준다(기존 동작). 브리핑 데이터에 내일 예보가 있는지 확인 후 R50-01 상황 판단(날씨와 외출)에서 다룬다.
 
 ## 6. 다음 작업

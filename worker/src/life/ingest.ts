@@ -158,7 +158,8 @@ export async function ingest(env: Env, deps: AppDeps, input: IngestInput): Promi
     }
   }
 
-  if (input.type === 'image') {
+  // R45-01: 기기에서 읽은 글자만 오면(사진 없음) 서버 AI 읽기를 건너뛴다. 값은 아래에서 '확인 필요'로 낮춘다
+  if (input.type === 'image' && input.imageBase64) {
     const r = await readImage(env, deps, input);
     if (r.text) text = [text, r.text].filter(Boolean).join('\n');
     else imageNote = r.reason;

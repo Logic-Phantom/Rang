@@ -9,6 +9,8 @@ import type { AppDeps, Env } from '../env';
 import { badRequest, conflict, notFound } from '../lib/http';
 import { audit, getSetting } from '../lib/kv';
 import { convertInbox } from '../life/convert';
+import { applyReturn, listLinks, planMulti, planReturn, runMulti } from '../life/multi';
+import { featureOn } from '../lib/features';
 import { isValidDate } from '../life/dates';
 import { lifeOverview, upcoming } from '../life/due';
 import { ingest, MAX_IMAGE_BYTES, MAX_TEXT } from '../life/ingest';
@@ -143,8 +145,8 @@ export function lifeRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>, dep
   });
   app.post('/api/inbox', async (c) => {
     const input = ingestInput.parse(await c.req.json());
-    if (input.type === 'image' && !input.imageBase64) throw badRequest('이미지가 비어 있어요.');
-    if (input.type === 'image' && !input.imageMime) throw badRequest('JPG·PNG·WEBP 이미지만 받아요.');
+    if (input.type === 'image' && !input.imageBase64 && !input.text?.trim()) throw badRequest('이미지가 비어 있어요.');
+    if (input.type === 'image' && input.imageBase64 && !input.imageMime) throw badRequest('JPG·PNG·WEBP 이미지만 받아요.');
     if (input.type !== 'image' && input.type !== 'url' && !input.text?.trim()) throw badRequest('내용이 비어 있어요.');
     const r = await guard(ingest(c.env, deps, input));
     await audit(c.env.DB, deps.now(), 'inbox.add', r.item.id, `${input.type}${r.duplicateOf ? ' dup' : ''}`);
@@ -168,6 +170,39 @@ export function lifeRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>, dep
     await pokeAgenda(c.env).catch(() => undefined);
     return c.json({ ok: true, data: r });
   });
+  // ---- R45-01 다중 등록(원본 한 건 → 여러 목적지) ----
+  const selectionSchema = z.object({ target: z.enum(['life', 'memory', 'reminder', 'price', 'date', 'calendar']), lifeKind: z.enum(LIFE_KINDS).optional(), fields: z.array(fieldSchema).max(40).optional(), relationship: z.enum(RELATIONSHIP_TYPES).optional(), personId: z.string().max(40).nullable().optional() });
+  const multiBody = z.object({ selections: z.array(selectionSchema).min(1).max(6) });
+  const multiOn = async (env: Env) => {
+    if (!(await featureOn(env.DB, 'inbox_multi'))) throw notFound('다중 등록이 꺼져 있어요(마이그레이션 0010 필요).');
+  };
+  const userFields = (sel: z.infer<typeof selectionSchema>[]) => sel.map((x) => ({ ...x, fields: x.fields?.map((f) => ({ ...f, source: 'user' as const, confidence: 'verified' as const })) as ExtractedField[] | undefined }));
+  app.get('/api/inbox/:id/links', async (c) => {
+    await multiOn(c.env);
+    return c.json({ ok: true, data: await listLinks(c.env, deps.now(), c.req.param('id')) });
+  });
+  app.post('/api/inbox/:id/multi/preview', async (c) => {
+    await multiOn(c.env);
+    const b = multiBody.parse(await c.req.json());
+    return c.json({ ok: true, data: await guard(planMulti(c.env, deps.now(), c.req.param('id'), userFields(b.selections))) });
+  });
+  app.post('/api/inbox/:id/multi', async (c) => {
+    await multiOn(c.env);
+    const b = multiBody.parse(await c.req.json());
+    const r = await guard(runMulti(c.env, deps, await settingsOf(c.env), c.req.param('id'), userFields(b.selections)));
+    await audit(c.env.DB, deps.now(), 'inbox.multi', c.req.param('id'), r.items.map((x) => `${x.target}:${x.status}`).join(','));
+    await pokeAgenda(c.env).catch(() => undefined);
+    return c.json({ ok: true, data: r });
+  });
+  // 반품 처리: 이 원본에서 만든 알림만 정리, 보증·가격 감시는 물어본다
+  app.get('/api/life/records/:id/return', async (c) => c.json({ ok: true, data: await guard(planReturn(c.env, c.req.param('id'))) }));
+  app.post('/api/life/records/:id/return', async (c) => {
+    const b = z.object({ keepWarranty: z.boolean(), keepPriceWatch: z.boolean() }).parse(await c.req.json());
+    const r = await guard(applyReturn(c.env, deps.now(), c.req.param('id'), { warranty: b.keepWarranty, priceWatch: b.keepPriceWatch }));
+    await audit(c.env.DB, deps.now(), 'life.return', c.req.param('id'), JSON.stringify(r));
+    return c.json({ ok: true, data: r });
+  });
+
   app.post('/api/inbox/:id/archive', async (c) => c.json({ ok: true, data: await guard(updateInbox(c.env, deps.now(), c.req.param('id'), { status: 'archived' })) }));
   app.delete('/api/inbox/:id', async (c) => {
     if (!(await deleteInbox(c.env.DB, c.req.param('id')))) throw notFound();

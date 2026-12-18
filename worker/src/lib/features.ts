@@ -14,6 +14,7 @@ export const FEATURES = {
   timeline: { label: '통합 타임라인', table: 'inbox_links', migration: '0010_rang45.sql' },
   dialog: { label: '연속 대화 초안', table: 'dialog_drafts', migration: '0010_rang45.sql' },
   alerts: { label: '통합 알림', table: 'alert_items', migration: '0010_rang45.sql' },
+  evening: { label: '저녁 정리', table: 'evening_reviews', migration: '0010_rang45.sql' },
   insight: { label: '상황 판단', table: 'insight_dismissals', migration: '0011_rang50.sql' },
   automation: { label: '조건부 자동화', table: 'automations', migration: '0011_rang50.sql' },
   personal: { label: '개인화와 모드', table: 'observations', migration: '0011_rang50.sql' },

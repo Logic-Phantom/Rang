@@ -2,7 +2,7 @@
 // 입력 글은 이미 민감 번호가 지워진 상태여야 한다(scrubSensitive). 원문에 없는 값은 만들지 않는다(null).
 import type { ExtractedField, FieldConfidence, FieldSource, InboxKind } from '../../../shared/life';
 import { INBOX_KIND_LABEL } from '../../../shared/life';
-import { dateRole, findDates } from './dates';
+import { nearestRole, findDates } from './dates';
 import { findAmounts } from './money';
 import { maskReference } from './sensitive';
 
@@ -147,10 +147,22 @@ export function extractLife(input: ExtractInput): ExtractResult {
   // 날짜: 문맥으로 역할을 붙인다. 연도가 원문에 있으면 verified, 아니면 확인 필요
   const dates = findDates(text, input.now);
   const usedRoles = new Set<string>();
-  for (const d of dates.slice(0, 6)) {
-    const i = text.indexOf(d.phrase);
-    const ctx = text.slice(Math.max(0, i - 24), i + d.phrase.length + 16);
-    let role = dateRole(ctx) ?? (kind === 'anniversary' || kind === 'appointment' || kind === 'reservation' ? 'date' : kind === 'delivery' ? 'deliveryDate' : kind === 'reminder' ? 'dueDate' : 'date');
+  // 날짜 위치(같은 표현이 두 번 나오면 차례로)
+  let cursor = 0;
+  const located = dates.slice(0, 6).map((d) => {
+    const i = text.indexOf(d.phrase, cursor);
+    const at = i >= 0 ? i : text.indexOf(d.phrase);
+    cursor = at >= 0 ? at + d.phrase.length : cursor;
+    return { d, at };
+  });
+  const sorted = [...located].sort((a, b) => a.at - b.at);
+  for (const { d, at: i } of located) {
+    const prevEnd = sorted.filter((x) => x.at < i).reduce((m, x) => Math.max(m, x.at + x.d.phrase.length), 0);
+    const lineEnd = text.indexOf('\n', i) < 0 ? text.length : text.indexOf('\n', i);
+    const before = text.slice(Math.max(prevEnd, i - 24), i);
+    const nextStart = sorted.find((x) => x.at > i)?.at ?? text.length;
+    const after = text.slice(i + d.phrase.length, Math.min(lineEnd, nextStart, i + d.phrase.length + 16));
+    let role = nearestRole(before, after) ?? (kind === 'anniversary' || kind === 'appointment' || kind === 'reservation' ? 'date' : kind === 'delivery' ? 'deliveryDate' : kind === 'reminder' ? 'dueDate' : 'date');
     if (usedRoles.has(role)) role = role === 'date' ? 'dueDate' : `${role}`;
     if (usedRoles.has(role)) continue;
     usedRoles.add(role);
