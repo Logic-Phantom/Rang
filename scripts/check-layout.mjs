@@ -19,7 +19,7 @@ const UI = {
 const TAB_ORDER = {
   login: () => ['pw', 'checkbox', 'submit'],
   // 두상 아래 "탭하면 QR"(휴대폰으로 이어서)은 키보드로도 누를 수 있어야 해서 두상 자리(판독값 앞)에 온다
-  console: (w) => (w >= 1024 ? ['랭 콘솔로', '콘솔', '작업함', '기억', '생활', '설정', '탭하면 QR', '날씨'] : ['랭 콘솔로', '메뉴 열기', '탭하면 QR', '날씨']),
+  console: (w) => (w >= 1024 ? ['랭 콘솔로', '콘솔', '작업함', '기억', '생활', '기록', '설정', '탭하면 QR', '날씨'] : ['랭 콘솔로', '메뉴 열기', '탭하면 QR', '날씨']),
 };
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });

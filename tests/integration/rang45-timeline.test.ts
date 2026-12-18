@@ -1,6 +1,7 @@
 // R45-02 통합 타임라인·검색
 import { describe, expect, it } from 'vitest';
-import { createHarness } from '../helpers/harness';
+import { answerText, createHarness } from '../helpers/harness';
+import { parseIntent } from '../../worker/src/agent/parser';
 import type { SearchResultDto, TimelinePageDto } from '../../shared/timeline';
 
 const NOW = new Date('2026-12-18T01:00:00Z'); // 금 10:00 KST
@@ -114,5 +115,36 @@ describe('R45-02 통합 검색', () => {
     expect((await h.request('GET', '/api/search?q=')).status).toBe(400);
     await h.request('PUT', '/api/features/timeline', { on: false });
     expect((await h.request('GET', '/api/timeline')).status).toBe(404);
+  });
+});
+
+describe('R45-02 대화로 기록 찾기', () => {
+  it('"…찾아줘"는 기록 검색으로 가고, 웹 조사·기존 생활 조회는 그대로', () => {
+    const tool = (t: string) => {
+      const p = parseIntent(t, NOW);
+      return p.kind === 'tool' ? p.tool : p.kind;
+    };
+    expect(tool('작년에 산 전자제품 중 아직 보증 남은 거 찾아줘')).toBe('history_search');
+    expect(tool('지난달 실패하고 복구 안 된 작업 찾아줘')).toBe('history_search');
+    expect(tool('내가 저장한 이어폰 기록 찾아 줘')).toBe('history_search');
+    // 바뀌면 안 되는 말
+    expect(tool('보증 기간 남은 제품 알려줘')).toBe('life_query');
+    expect(tool('최신 이어폰 리뷰 찾아줘')).toBe('claude_ask');
+    expect(tool('실패한 작업 뭐 있어?')).toBe('activity_query');
+  });
+
+  it('대화 답에 찾은 항목·해석한 범위·기록 화면 링크가 나온다', async () => {
+    const h = await seeded();
+    const ev = await h.chat('작년에 산 전자제품 중 아직 보증 남은 거 찾아줘');
+    const text = answerText(ev);
+    expect(text).toContain('무선 이어폰');
+    expect(text).not.toContain('겨울 코트'); // 전자제품 아님
+    expect(text).not.toContain('노트북 거치대'); // 보증 끝남
+    expect(text).toContain('작년(2025년)');
+    const src = ev.find((e) => e.type === 'sources') as unknown as { sources: { href: string }[] };
+    expect(src.sources.some((s) => s.href === '/history')).toBe(true);
+
+    const none = answerText(await h.chat('지난주에 산 냉장고 찾아줘'));
+    expect(none).toMatch(/찾지 못했어요|못 찾았어/);
   });
 });

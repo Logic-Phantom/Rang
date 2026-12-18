@@ -93,6 +93,10 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
   },
 ];
 
+/** 내 기록 찾기(R45-02): 찾는 동사 + 내 기록을 가리키는 말이 함께 있어야 한다 */
+const HISTORY_FIND = /(찾아\s*(줘|봐|주세요|줄래)|검색\s*(해|좀)|어디\s*(있|갔)|언제\s*(했|샀|산|주문)(더라|었지|지))/;
+const HISTORY_MINE = /(내\s*(가|기록|기억)|작년|올해|지난\s*(달|주)|이번\s*(달|주)|최근\s*\d+\s*(일|주|달|개월)|예전에|전에|샀던|산\s*(거|것|물건|제품)|구매한|주문한|저장한|받아\s*둔|실패(하고|한|했던)|복구\s*안\s*된|해결\s*안\s*된|기록에서|기록\s*중|보증\s*남은)/;
+
 /** 승인 우회 낱말(제목·대상에서 지운다. 승인 절차는 그대로) */
 const BYPASS_WORDS = /(승인\s*(없이|안\s*받고|말고|건너뛰고)|확인\s*없이|묻지\s*말고|바로|자동으로|그냥)/g;
 
@@ -156,6 +160,11 @@ function parseOne(text: string, now: Date): Parsed {
   // 반복 루틴: "매일/평일/매주 …마다" + 요청. 목록·멈춤·삭제는 아래 규칙이 맡는다
   if (ROUTINE_RE.test(text) && /(알려|알림|보내|정리|챙겨|만들어|등록|해\s*줘|해줘|줘$|깨워)/.test(text) && !/(루틴|반복\s*알림).{0,12}(뭐|목록|보여|멈춰|중지|재개|삭제|지워|건너뛰|켜|꺼)/.test(text)) {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
+  }
+
+  // 랭 4.5: 내 기록 찾기 — "찾아 줘/검색해 줘" + 내 기록을 가리키는 말. 웹·Claude 조사(뉴스·리뷰·최저가·URL)는 아래 규칙이 맡는다
+  if (HISTORY_FIND.test(text) && HISTORY_MINE.test(text) && !/(https?:\/\/|클로드|claude|뉴스|리뷰|최저가|최신|인터넷|웹에서|구글)/i.test(text)) {
+    return { kind: 'tool', tool: 'history_search', args: { query: text }, intent: 'history_search' };
   }
 
   // 랭 4.0: 생활 정보 수집·조회(좁은 규칙. 기억해:·루틴은 위에서 이미 처리)

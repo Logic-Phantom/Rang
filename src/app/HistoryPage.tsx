@@ -24,7 +24,11 @@ const addDays = (s: string, n: number) => kst(new Date(new Date(`${s}T12:00:00+0
 const when = (e: { at: string | null; date?: string | null }) => {
   if (!e.at) return '';
   if (e.date) return e.date.slice(2).replace(/-/g, '.');
-  return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(e.at));
+  // 날짜만 있는 기록(장부 구매일·대화 요약일)은 서버가 KST 자정으로 보낸다 → 시각을 붙이지 않는다
+  if (e.at.endsWith('T00:00:00+09:00')) return e.at.slice(2, 10).replace(/-/g, '.');
+  // 날짜만 있는 줄과 같은 꼴(26.12.20 19:00)로 맞춘다
+  const t = new Date(new Date(e.at).getTime() + 9 * 3_600_000).toISOString();
+  return `${t.slice(2, 10).replace(/-/g, '.')} ${t.slice(11, 16)}`;
 };
 const Go = ({ href, children }: { href: string | null; children: React.ReactNode }) =>
   href ? (
