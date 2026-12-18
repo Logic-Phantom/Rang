@@ -8,7 +8,7 @@ import type { ExtractedField, LifeKind, RelationshipType } from '../../../shared
 import type { SettingsDto } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
-import { convertInbox, nextDateOf, type ConvertTarget } from './convert';
+import { convertInbox, reminderDateOf, type ConvertTarget } from './convert';
 import { getInboxPayload, getLife, LifeError, updateInbox, updateLife } from './store';
 import { isValidDate } from './dates';
 
@@ -80,7 +80,7 @@ export async function listLinks(env: Env, now: Date, inboxId: string): Promise<L
 function problemOf(s: Selection, fields: ExtractedField[], sourceRef: string | null, now: Date): string | null {
   const v = (k: string) => fields.find((f) => f.key === k)?.value ?? null;
   const date = (v('dueDate') ?? v('date')) as string | null;
-  if (s.target === 'reminder' && !(v('dueDate') ?? nextDateOf(fields, now))) return '다가오는 날짜가 없어요. 알림 날짜를 넣어야 해요.';
+  if (s.target === 'reminder' && !reminderDateOf(fields, now)) return '다가오는 날짜가 없어요. 알림 날짜를 넣어야 해요.';
   if ((s.target === 'calendar' || s.target === 'date') && !(date && isValidDate(String(date)))) return '날짜가 없어요. 날짜를 넣어야 해요.';
   if (s.target === 'calendar' && String(date) < new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)) return '지난 날짜라 일정으로 만들지 않아요. 날짜를 고쳐 주세요.';
   if (s.target === 'price' && !(v('url') || sourceRef?.startsWith('http'))) return '상품 주소(URL)가 있어야 해요.';
@@ -149,7 +149,9 @@ export async function runMulti(env: Env, deps: AppDeps, settings: SettingsDto, i
   const first0 = items.find((x) => x.status === 'done' || x.status === 'awaiting_approval');
   if (first0) {
     const link = await first<{ result_id: string }>(env.DB, `SELECT result_id FROM inbox_links WHERE link_key = ?`, first0.linkKey);
-    await updateInbox(env, now, inboxId, { status: 'linked', linked: { type: first0.target, id: link?.result_id ?? '' }, ...(selections[0]?.fields ? { fields: selections[0].fields } : {}) });
+    // 실패한 것이 있으면 목록에 남겨 그것만 다시 할 수 있게 한다(끝난 것은 건너뛴다)
+    const failed = items.some((x) => x.status === 'failed');
+    await updateInbox(env, now, inboxId, { ...(failed ? {} : { status: 'linked' as const }), linked: { type: first0.target, id: link?.result_id ?? '' }, ...(selections[0]?.fields ? { fields: selections[0].fields } : {}) });
   }
   return { items, complete };
 }

@@ -309,7 +309,7 @@ export const calendarDelete: ToolDef<z.infer<typeof deleteArgs>> = {
     const nr = await notReady(ctx);
     if (nr) return { title: '일정 삭제', what: '', where: '', reversible: '', refuse: nr };
     try {
-      const { hit, many } = await findEvent(ctx, args.query);
+      const { hit, many } = args.eventId ? { hit: await getEvent(ctx.env, ctx.deps, args.eventId), many: [] as CalEvent[] } : await findEvent(ctx, args.query);
       if (!hit) return { title: '일정 삭제', what: '', where: '', reversible: '', refuse: many.length ? say(ctx, `어떤 일정인지 하나로 정해 주세요.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`, `어떤 일정인지 하나로 정해 줘.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`) : say(ctx, '지울 일정을 찾지 못했어요(앞으로 30일).', '지울 일정을 못 찾았어(앞으로 30일).') };
       if (hit.recurring) return { title: '일정 삭제', what: '', where: '', reversible: '', refuse: say(ctx, '반복 일정은 랭이 지우지 않아요. 캘린더에서 직접 지워 주세요.', '반복 일정은 내가 안 지워. 캘린더에서 직접 지워 줘.') };
       return { title: '일정 삭제', what: `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')}`, where: 'Google 캘린더', reversible: '지우면 캘린더 휴지통에서 30일 안에 복원 가능', dueAt: hit.start, resolvedArgs: { query: args.query, eventId: hit.id, etag: hit.etag, title: hit.title } };

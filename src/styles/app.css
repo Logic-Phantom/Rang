@@ -1457,6 +1457,9 @@ a.readout:hover .r-value {
   margin-top: 48px;
   border-bottom: 1px solid var(--rule);
   overflow-x: auto;
+  /* 밑줄이 1px 내려가 세로 스크롤 화살표가 생기지 않게 */
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
 .tabs button {
   border: 0;

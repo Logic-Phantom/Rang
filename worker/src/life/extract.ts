@@ -139,7 +139,12 @@ export function extractLife(input: ExtractInput): ExtractResult {
   // 제목: 받은 제목 → "상품: …"처럼 이름표가 붙은 물건 이름 → "[업체] 긴 문장"이면 "업체 종류" → 첫 줄
   const line = firstLine(text);
   const short = vendor?.exact && line.length > 30 && kind !== 'unknown' && kind !== 'reference' ? `${vendor.value} ${INBOX_KIND_LABEL[kind]}` : null;
-  const item = /^[ \t]*(?:주문\s*|구매\s*)?(?:상품|제품|품)명?\s*[:：][ \t]*(\S.{0,78})$/m.exec(text)?.[1]?.trim() ?? null;
+  // 한 줄로 이어 붙인 문자도 본다: "주문 완료 상품: 텀블러 / 결제 금액 …" → "텀블러"
+  const item =
+    /(?:^|[\s\]/|,])(?:상품|제품|품)명?\s*[:：][ \t]*(\S.{0,78})/m
+      .exec(text)?.[1]
+      ?.split(/\s+[/|·]\s+|,\s+|\s+(?=(?:결제|주문|구매|배송|반품|교환|보증|수량|금액|가격)[^\s]{0,3}\s*(?:금액|기한|기간|일|번호)?\s*[:：\d])/)[0]
+      ?.trim() || null;
   const title = (input.title?.trim() || item || short || line || input.url || '새 정보').slice(0, 80);
   fields.push(field('title', title, input.title ? 'verified' : 'needs_confirmation', src, input.title ? null : around(text, (!item && short ? vendor!.evidence : title).slice(0, 20))));
 

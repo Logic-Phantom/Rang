@@ -29,6 +29,22 @@ export function nextDateOf(fields: ExtractedField[], now: Date): string | null {
   return ds[0] ?? null;
 }
 
+/**
+ * 알림을 걸 날짜. 지정한 날(dueDate)이 먼저, 없으면 그 시각이 아직 오지 않은 가장 가까운 날짜.
+ * 반품 기한·보증처럼 따로 챙길 마감이 있으면 구매일(date)은 후보가 아니다(오늘 산 물건의 알림이 오늘 아침으로 잡히지 않게).
+ */
+export function reminderDateOf(fields: ExtractedField[], now: Date): string | null {
+  const due = str(fields, 'dueDate');
+  if (due) return due;
+  const time = str(fields, 'time') ?? '09:00';
+  const today = new Date(now.getTime() + 9 * 3_600_000).toISOString();
+  const deadline = fields.some((f) => /^(return|warranty)/.test(f.key) && typeof f.value === 'string' && isValidDate(f.value));
+  return nextDateOf(
+    fields.filter((f) => !(deadline && f.key === 'date') && !(f.value === today.slice(0, 10) && time <= today.slice(11, 16))),
+    now,
+  );
+}
+
 /** 필드 → 생활 장부 payload. 날짜 키는 그대로 dates 에 */
 export function payloadFromFields(fields: ExtractedField[], title: string): LifePayload {
   const dates: Record<string, string> = {};
@@ -103,7 +119,7 @@ export async function convertInbox(env: Env, deps: AppDeps, settings: SettingsDt
     result = { target, id: m.id, message: '기억으로 저장했어요.' };
   } else if (target === 'reminder') {
     // 랭 4.5: 지정한 날(dueDate)이 없으면 다가오는 가장 가까운 날짜(반품 기한·만료 등). 지난 주문일로 알림을 만들지 않는다
-    const date = str(fields, 'dueDate') ?? nextDateOf(fields, now) ?? null;
+    const date = reminderDateOf(fields, now);
     if (!date) throw new LifeError('invalid', '알림 날짜를 찾지 못했어요. 날짜를 넣어 주세요.');
     // 연도까지 적힌 날짜가 이미 지났으면 내년으로 옮기지 않는다(조용히 다른 날에 알리지 않음)
     if (date < new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)) throw new LifeError('invalid', `${date}은(는) 지난 날짜예요. 알림 날짜를 고쳐 주세요.`);

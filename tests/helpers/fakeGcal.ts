@@ -25,6 +25,7 @@ export function fakeGcal(initial: FakeEvent[] = []) {
     forbidDelete: false,
     seq: 0,
   };
+  const tombs = new Map<string, FakeEvent>();
   const BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
   const m = mockFetch((c: MockCall) => {
     if (c.url === 'https://oauth2.googleapis.com/token') return json({ access_token: 'acc', expires_in: 3600, refresh_token: 'ref', scope: GCAL_SCOPE });
@@ -57,7 +58,7 @@ export function fakeGcal(initial: FakeEvent[] = []) {
     }
     const id = decodeURIComponent(rest.slice(1));
     const idx = state.events.findIndex((e) => e.id === id);
-    if (c.method === 'GET') return idx < 0 ? new Response('{}', { status: 404 }) : json(state.events[idx]);
+    if (c.method === 'GET') return idx >= 0 ? json(state.events[idx]) : tombs.has(id) ? json(tombs.get(id)) : new Response('{}', { status: 404 });
     if (c.method === 'PATCH') {
       state.patches++;
       if (idx < 0) return new Response('{}', { status: 404 });
@@ -72,6 +73,8 @@ export function fakeGcal(initial: FakeEvent[] = []) {
       state.deletes++;
       if (state.forbidDelete) return new Response('{}', { status: 403 });
       if (idx < 0) return new Response('{}', { status: 404 });
+      // 실제 Google 처럼: 지운 일정도 단건 조회에는 status=cancelled 로 200 이 온다
+      tombs.set(state.events[idx]!.id, { ...state.events[idx]!, status: 'cancelled' });
       state.events.splice(idx, 1);
       return new Response(null, { status: 204 });
     }

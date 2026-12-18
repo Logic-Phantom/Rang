@@ -92,6 +92,28 @@ describe('E01 목표 장면', () => {
     expect(rows[0]!.value).toContain('1건');
   });
 
+  it('운영 시험: "그 일정 취소해 줘"는 방금 등록한 일정만, 승인한 뒤에 지운다', async () => {
+    const twin: FakeEvent = { id: 'twin', etag: '"1"', summary: '무선 이어폰 반품', start: { dateTime: '2026-12-23T18:00:00+09:00' }, end: { dateTime: '2026-12-23T19:00:00+09:00' } };
+    const { h, g } = await setup([BUSY, twin]);
+    const has = () => g.state.events.filter((e) => e.summary === '무선 이어폰 반품').map((e) => e.id);
+    await buy(h, '무선 이어폰', '2026-12-24');
+    await h.chat('이번 주 반품할 거 찾아서 갈 수 있는 시간 잡아줘');
+    // 등록 전이면 카드만 버린다
+    await h.chat('첫 번째 거');
+    const dropped = await h.chat('그 일정 취소해 줘');
+    expect(answerText(dropped)).toContain('아직 등록하지 않은');
+    expect(h.db.count('tasks', `status = 'awaiting_approval'`)).toBe(0);
+    // 등록 뒤
+    await h.request('POST', `/api/tasks/${cardOf(await h.chat('첫 번째 거'))!.id}/approve`);
+    expect(has()).toHaveLength(2);
+    const del = cardOf(await h.chat('그 일정 취소해 줘'))!;
+    expect(has()).toHaveLength(2);
+    const r = await data<{ verify?: { state: string } }>(h.request('POST', `/api/tasks/${del.id}/approve`));
+    expect(JSON.stringify(r)).toContain('verified');
+    expect(has()).toEqual(['twin']);
+    expect(answerText(await h.chat('그 일정 한 시간 뒤로'))).toContain('지워졌어요');
+  });
+
   it('옮긴 시각이 겹치거나 기한을 넘기면 카드를 만들지 않는다. 캘린더가 끊기면 기한만 알린다', async () => {
     const { h, g } = await setup();
     await buy(h, '무선 이어폰', '2026-12-24');

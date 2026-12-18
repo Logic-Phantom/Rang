@@ -57,6 +57,23 @@ describe('R45-01 다중 등록', () => {
     expect(h.db.count('inbox_links', '1=1')).toBe(3);
   });
 
+  it('운영 시험: 오늘 산 물건을 한 줄로 넣어도 이름·알림 날짜가 맞고, 실패한 것이 있으면 목록에 남는다', async () => {
+    const { h } = await setup();
+    const { item } = await data<{ item: { id: string; title: string } }>(h.request('POST', '/api/inbox', { type: 'text', text: '[가게] 주문 완료 상품: 시험 물건 / 결제 금액 1,000원 / 구매일 2026-12-18 / 반품 기한 2026-12-23' }));
+    const status = () => h.db.get<{ status: string }>(`SELECT status FROM inbox_items WHERE id = '${item.id}'`).status;
+    const name = () => data<{ name: string }[]>(h.request('GET', '/api/life/records')).then((x) => x.map((r) => r.name));
+    const before = status();
+    const bad = [{ key: 'dueDate', value: '2026-12-01', confidence: 'verified', source: 'user', evidence: null }];
+    await h.request('POST', `/api/inbox/${item.id}/multi`, { selections: [{ target: 'life', lifeKind: 'purchase' }, { target: 'reminder', fields: bad }] });
+    expect(status()).toBe(before);
+    expect(await name()).toEqual(['시험 물건']);
+    const r = await data<{ items: Item[]; complete: boolean }>(h.request('POST', `/api/inbox/${item.id}/multi`, { selections: [{ target: 'life', lifeKind: 'purchase' }, { target: 'reminder' }] }));
+    expect(r.complete).toBe(true);
+    expect(status()).toBe('linked');
+    expect(await name()).toEqual(['시험 물건']);
+    expect(h.db.get<{ due_at: string }>(`SELECT due_at FROM tasks WHERE tool = 'reminder'`).due_at).toBe('2026-12-23T00:00:00.000Z');
+  });
+
   it('E02: 같은 영수증을 다시 넣으면 중복 후보, 캘린더 카드 거절 → 쓰기 0·내부 기록 유지', async () => {
     const { h, g, id } = await setup();
     const dup = await data<{ duplicateOf: string | null }>(h.request('POST', '/api/inbox', { type: 'text', text: RECEIPT }));

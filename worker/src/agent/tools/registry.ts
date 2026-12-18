@@ -286,6 +286,8 @@ export function reminderMessage(text: string, _phrase = ''): string {
     .replace(/하라고$/, '하기')
     .replace(/으라고$/, '기')
     .replace(/(기|리|시|지|치|가|나|다|사|자|타|파|오|보|소|와|서|어|켜|꺼|써|두|주|추|우|내|래|해|쉬|뛰|끄|쓰)라고$/, '$1기')
+    // 받침 있는 명사 + "이라고": "시험이라고" → "시험" ("회의라고"·"고양이라고"는 '라고'만)
+    .replace(/([가-힣])이라고$/, (all, c: string) => ((c.charCodeAt(0) - 0xac00) % 28 && !/[양린랑숭팽]/.test(c) ? c : all))
     .replace(/라고$/, '');
   return m || '알림';
 }

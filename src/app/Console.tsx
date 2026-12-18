@@ -407,7 +407,9 @@ function agentReadouts(o: AgentOverviewDto | null) {
 function DialogBar({ state, onDrop }: { state: DialogStateDto; onDrop: () => void }) {
   const sel = state.list.find((x) => x.ref === (state.draft?.ref ?? state.selectedRef));
   const fmt = (iso: string) => new Date(new Date(iso).getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
-  const line = state.draft && sel
+  const line = state.draft?.tool === 'calendar_delete' && sel
+    ? COPY.chat.dialogDelete(sel.title)
+    : state.draft && sel
     ? COPY.chat.dialogDraft(sel.title, `${state.draft.start ? fmt(state.draft.start) : fmt(sel.start)}${state.draft.remindBeforeMin != null ? ` · ${state.draft.remindBeforeMin >= 60 && state.draft.remindBeforeMin % 60 === 0 ? `${state.draft.remindBeforeMin / 60}시간` : `${state.draft.remindBeforeMin}분`} 전 알림` : ''}`)
     : sel
       ? COPY.chat.dialogPicked(sel.title)
