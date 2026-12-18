@@ -1,5 +1,6 @@
 // 통합 활동 기록(랭 3.0 §7): 요청·작업·계획·도구·승인/거절·결과·실패·재시도·재개·제안·사용자 개입.
 // 요약만 남기고, 저장 전에 비밀 패턴(redact)과 번호·이메일·금액을 가린다. OAuth 토큰·비밀번호는 여기에 들어오지 않는다.
+import { logSafe } from '../privacy/policy';
 import type { ActivityDto } from '../../../shared/types';
 import { all, run, type Db } from '../lib/db';
 import { redact } from '../security/redact';
@@ -84,7 +85,7 @@ export async function recordActivity(db: Db, now: Date, a: ActivityInput): Promi
       maskPersonal(a.summary).slice(0, 300),
     );
   } catch (err) {
-    console.error('activity_record_failed', (err as Error).message);
+    console.error('activity_record_failed', logSafe((err as Error)?.message ?? String(err)));
   }
 }
 

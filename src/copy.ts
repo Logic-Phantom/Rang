@@ -104,6 +104,7 @@ export const COPY = {
     more: '나머지는 화면에 있어요.',
     approvalAsk: (title: string, what: string) => `${title}: ${what}. 진행하려면 “승인”, 그만두려면 “거절”이라고 말해 주세요.`,
     approvalScreen: (title: string, what: string) => `${title}: ${what}. 화면에서 승인해 주세요.`,
+    approvalAskTarget: (title: string, what: string) => `${title}: ${what}. 진행하려면 작업 이름과 함께 “${title.split(/[\s·]/)[0]} 승인”, 그만두려면 “거절”이라고 말해 주세요.`,
     approvedSay: '승인했어요.',
     rejectedSay: '거절했어요.',
     decisionFailed: '처리하지 못했어요. 화면에서 다시 눌러 주세요.',

@@ -1,9 +1,9 @@
 // MorningBrief 커넥터: state 브랜치의 랭 전용 암호화 내보내기(rang/latest.json.enc)를 읽는다.
 // 토큰 RANG_READ_TOKEN 은 MorningBrief 저장소 하나에 Contents 읽기 권한만 가진 fine-grained 토큰이다.
+import { logSafe } from '../privacy/policy';
 import type { AppDeps, Env } from '../env';
 import { kstDay } from '../lib/time';
 import { decryptShared } from '../security/crypto';
-import { redact } from '../security/redact';
 import { DEMO_DIGESTS, DEMO_FIXEDCOST_REPORT } from './demoData';
 
 export type ServiceKey = 'jarvis' | 'fixedcost' | 'chiply' | 'cheongyak';
@@ -114,7 +114,7 @@ export async function loadBrief(env: Env, deps: AppDeps): Promise<BriefSnapshot>
     cache.set('brief', { at: now.getTime(), value });
     return value;
   } catch (err) {
-    console.error('morningbrief_load_failed', redact((err as Error).message));
+    console.error('morningbrief_load_failed', logSafe((err as Error).message));
     return { available: false, reason: '아침 브리핑을 읽는 중 오류가 났어요.', generatedAt: null, services: {} };
   }
 }

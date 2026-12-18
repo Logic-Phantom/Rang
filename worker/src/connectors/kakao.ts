@@ -1,5 +1,6 @@
 // 카카오 "나에게 보내기" — 랭 전용 카카오 앱과 토큰을 쓴다(HQ 토큰과 섞지 않음).
 // 토큰은 AES-GCM 암호문으로 settings 테이블에 둔다. 남에게 보내기는 A4(차단)라 구현하지 않는다.
+import { logSafe } from '../privacy/policy';
 import type { AppDeps, Env } from '../env';
 import { getSetting, putSetting } from '../lib/kv';
 import { formatKakaoText } from '../notify/kakaoText';
@@ -102,12 +103,12 @@ export async function sendKakaoToMe(env: Env, deps: AppDeps, text: string, url: 
     });
     if (!res.ok) {
       const detail = (await res.text()).slice(0, 300);
-      console.error('kakao_send_http', res.status, redact(detail));
+      console.error('kakao_send_http', res.status, logSafe(detail));
       await noteError(env, deps, res.status, detail);
     } else await noteError(env, deps, 0, '');
     return res.ok;
   } catch (err) {
-    console.error('kakao_send_failed', redact((err as Error).message));
+    console.error('kakao_send_failed', logSafe((err as Error).message));
     await noteError(env, deps, -1, (err as Error).message);
     return false;
   }

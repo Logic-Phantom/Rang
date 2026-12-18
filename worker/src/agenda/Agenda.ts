@@ -2,6 +2,7 @@
 // HQ SchedulerAlarm 과 같은 방식: 실패해도 다음 알람은 반드시 다시 건다.
 // Rang 2.0: 같은 알람 하나가 예약 알림·반복 루틴·워크플로 실행 확인·변화 감지(30분)·변화 알림 전달·정리(6시간)를 모두 맡는다.
 // 각 단계는 따로 감싸서 하나가 실패해도 나머지는 돈다. 루틴마다·실행마다 DO 나 Cron 을 만들지 않는다.
+import { logSafe } from '../privacy/policy';
 import { prunePairings } from '../routes/pair';
 import { defaultDeps, type AppDeps, type Env } from '../env';
 import { run } from '../lib/db';
@@ -71,7 +72,7 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
       out[name] = 'value' in r ? r.value : 'error' in r ? 'error' : `skip:${r.skipped}`;
     } catch (err) {
       out[name] = 'error';
-      console.error(`agenda_${name}_failed`, (err as Error)?.message ?? String(err));
+      console.error(`agenda_${name}_failed`, logSafe((err as Error)?.message ?? String(err)));
     }
   };
   await stepRun('reminders', () => fireDueReminders(env, deps));
@@ -143,7 +144,7 @@ export class Agenda {
     try {
       target = await nextWakeAt(this.env, this.deps.now());
     } catch (err) {
-      console.error('agenda_reschedule_failed', (err as Error)?.message ?? String(err));
+      console.error('agenda_reschedule_failed', logSafe((err as Error)?.message ?? String(err)));
       target = this.deps.now().getTime() + 15 * 60_000;
     }
     await this.state.storage.setAlarm(target);
@@ -183,7 +184,7 @@ export class Agenda {
     try {
       await runAgendaTick(this.env, this.deps);
     } catch (err) {
-      console.error('agenda_alarm_failed', (err as Error)?.message ?? String(err));
+      console.error('agenda_alarm_failed', logSafe((err as Error)?.message ?? String(err)));
     } finally {
       await this.reschedule();
     }

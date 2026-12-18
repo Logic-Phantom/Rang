@@ -1,6 +1,7 @@
 // Task Engine 실행기(랭 3.0 §2-5). 기존 최대 4스텝 원칙을 지킨다: 한 번 실행에서 최대 4단계만 하고,
 // 단계마다 D1 에 결과·체크포인트를 남긴 뒤, 남은 단계는 queued + next_run_at 으로 Agenda 알람이 이어서 돌린다.
 // 무제한 루프를 만들지 않으며, 끝난 단계는 다시 실행하지 않는다. 단계 실행에는 AI 를 부르지 않는다(도구 호출뿐).
+import { logSafe } from '../privacy/policy';
 import { DEFAULT_SETTINGS, DEFAULT_TASK_NOTIFY_PREFS, type SettingsDto, type SourceChip, type TaskNotifyPrefsDto } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
@@ -308,7 +309,7 @@ async function finish(env: Env, deps: AppDeps, task: TaskRow, steps: StepRow[], 
   }
   await saveCheckpoint(env.DB, now, task.id);
   await recordActivity(env.DB, now, { kind: 'task_completed', actor: 'rang', taskId: task.id, goalId: task.goal_id, summary: `“${task.title}” 완료(${steps.filter((s) => s.status === 'done').length}/${steps.length}단계)` });
-  await onTaskCompleted(env, now, task.id).catch((err) => console.error('goal_link_failed', (err as Error).message));
+  await onTaskCompleted(env, now, task.id).catch((err) => console.error('goal_link_failed', logSafe((err as Error)?.message ?? String(err))));
   await notifyTask(env, deps, task.id, 'completed', interactive);
 }
 
@@ -350,7 +351,7 @@ export async function runDueAgentTasks(env: Env, deps: AppDeps, limit = 3): Prom
       const r = await runTaskSlice(env, deps, d.id);
       out.push({ id: d.id, status: r.status, ran: r.ran });
     } catch (err) {
-      console.error('agent_task_slice_failed', (err as Error).message);
+      console.error('agent_task_slice_failed', logSafe((err as Error)?.message ?? String(err)));
       // 잠금은 LEASE_MS 뒤 풀린다 → 다음 알람에서 마지막 체크포인트부터 복구
       out.push({ id: d.id, status: 'error', ran: 0 });
     }

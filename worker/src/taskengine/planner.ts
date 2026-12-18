@@ -1,5 +1,6 @@
 // 작업 계획(랭 3.0 §2-4, §11). 순서: ① 규칙 템플릿(AI 0회) → ② 명시적 위임인데 템플릿이 없을 때만 Workers AI 계획(예산 80% 미만)
 // → ③ 어떤 계획이든 기존 도구 레지스트리에 있는 도구·입력 스키마로만 검증. 없는 도구·A4 도구·임의 API 는 버린다.
+import { logSafe } from '../privacy/policy';
 import type { AppDeps, Env } from '../env';
 import { getTool } from '../agent/tools/registry';
 import { addUsage } from '../agent/repo';
@@ -252,7 +253,7 @@ export async function aiPlan(env: Env, deps: AppDeps, text: string): Promise<{ p
     if (!checked.ok) return { plan: null, reason: 'invalid' };
     return { plan: { title: String(j.title ?? '').slice(0, 60) || topicOf(text).slice(0, 40), taskType: 'ai_plan', steps: checked.steps, deadline: deadlineFrom(text, now) }, reason: null };
   } catch (err) {
-    console.error('ai_plan_failed', (err as Error).message);
+    console.error('ai_plan_failed', logSafe((err as Error)?.message ?? String(err)));
     return { plan: null, reason: 'error' };
   }
 }

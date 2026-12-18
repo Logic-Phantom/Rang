@@ -390,8 +390,15 @@ export async function hasKoreanVoice(): Promise<boolean> {
  * 낱말 경계 이벤트마다 입을 크게 열고 그 사이를 감쇠시켜 말하는 리듬을 흉내 낸다(DECISIONS D-07).
  * 말하는 동안 호출어 듣기를 쉬고, 끝나면 followUpMs 동안 "랭" 없이 이어 말할 수 있게 한다.
  */
+/** 랭 4.1: 마지막으로 읽은 말(마이크 에코 거르기용) */
+let lastSpoken: { text: string; endedAt: number } | null = null;
+export function lastSpokenText(): { text: string; endedAt: number } | null {
+  return lastSpoken;
+}
+
 export async function speak(text: string, opt: { followUpMs?: number } = {}): Promise<void> {
   if (!speechSupport.tts() || !text.trim()) return;
+  lastSpoken = { text, endedAt: Number.POSITIVE_INFINITY };
   const voice = await voiceReady();
   if (!voice) return; // 한국어 음성이 없으면 글만 보여 준다
   speechSynthesis.cancel();
@@ -425,6 +432,7 @@ export async function speak(text: string, opt: { followUpMs?: number } = {}): Pr
       cancelAnimationFrame(raf);
       face.level(0);
       face.rest();
+      lastSpoken = { text, endedAt: Date.now() };
       resolve();
     };
     u.onend = end;

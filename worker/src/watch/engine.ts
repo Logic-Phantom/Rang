@@ -1,5 +1,6 @@
 // 변화 감지 실행: 이미 있는 데이터(MorningBrief 내보내기·HQ 스냅샷·실행 기록·연동 상태)만 읽어 비교한다.
 // 외부 호출을 늘리지 않으려고 30분에 한 번만 돈다(Agenda 알람이 부른다). 보유 종목 시세만 평일 장중 1시간에 한 번 읽는다.
+import { logSafe } from '../privacy/policy';
 import { listHoldings } from '../agent/holdings';
 import { calendarStatus } from '../connectors/gcal';
 import { loadHq } from '../connectors/hq';
@@ -69,7 +70,7 @@ export async function runDetection(env: Env, deps: AppDeps, opts: { force?: bool
       await fn();
     } catch (err) {
       errors.push(name);
-      console.error('watch_step_failed', name, (err as Error).message);
+      console.error('watch_step_failed', name, logSafe((err as Error)?.message ?? String(err)));
     }
   };
 

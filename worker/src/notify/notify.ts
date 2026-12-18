@@ -1,5 +1,6 @@
 // "나에게 알리기" 한 곳: notifications 기록 → 페이로드 없는 웹 푸시 → 카카오 나에게 보내기.
 // 리마인더·루틴·변화 감지·실행 결과가 모두 이 함수를 쓴다(채널을 새로 만들지 않는다). 남에게 보내는 경로는 없다(A4).
+import { logSafe } from '../privacy/policy';
 import { DEFAULT_NOTIFY_PREFS, type NotifyPrefsDto } from '../../../shared/types';
 import { sendPushAll } from '../agenda/webpush';
 import { sendKakaoToMe } from '../connectors/kakao';
@@ -48,7 +49,7 @@ export async function notifyMe(env: Env, deps: AppDeps, body: string, path = '/t
   try {
     await run(env.DB, `INSERT INTO notifications (id, body, url, created_at) VALUES (?,?,?,?)`, id, body.slice(0, 500), path, now.toISOString());
   } catch (err) {
-    console.error('notify_record_failed', (err as Error).message);
+    console.error('notify_record_failed', logSafe((err as Error)?.message ?? String(err)));
   }
   let pushErr = '';
   const pushed = await sendPushAll(env, deps).catch((e) => {

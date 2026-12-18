@@ -1,10 +1,11 @@
 // 대화 상태: SSE 이벤트를 메시지·얼굴 상태·승인 카드로 바꾼다.
+import { isEcho, voiceApprovalCheck, VOICE_REFUSAL_TEXT } from '@shared/voice';
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import type { AgentTaskDto, ChatEvent, MemoryCategory, MemoryImportance, MemoryKind, SourceChip, TaskDto } from '@shared/types';
 import { face } from '@/face/controller';
 import { api, ApiError, streamChat } from '@/lib/api';
 import { COPY } from '@/copy';
-import { FOLLOW_UP_MS, speak, wakeActive } from '@/voice/speech';
+import { FOLLOW_UP_MS, lastSpokenText, speak, wakeActive } from '@/voice/speech';
 import { spokenApproval, spokenText, voiceApprovable } from '@/voice/spoken';
 import { matchDecision } from '@/voice/wake';
 import { refreshSession } from '@/app/session';
@@ -139,16 +140,23 @@ export function useChat(opts: { tts: boolean }) {
   /** 음성 입력 처리: 방금 음성으로 만든 승인 카드에 "승인/거절"이면 그 결정을, 아니면 보통 대화로 */
   const handleVoice = useCallback(
     async (text: string) => {
+      // 랭 4.1: 랭이 방금 읽은 말이 마이크로 다시 들어온 것은 버린다(승인 카드를 읽다가 "승인"이 들리는 경우)
+      if (isEcho(text, lastSpokenText(), Date.now())) return;
       const pending = voiceCardRef.current;
       const decision = pending ? matchDecision(text) : null;
       if (!pending || !decision) return send(text, true);
       voiceCardRef.current = null;
       push({ id: nextId(), role: 'user', text: text.trim(), sources: [], at: Date.now() });
       let say: string;
+      const refusal =
+        decision === 'approve'
+          ? voiceApprovalCheck({ transcript: text, card: pending.task, now: Date.now(), pendingCards: 1, sameSession: true })
+          : null;
       if (!voiceApprovable(pending.task, Date.now())) say = COPY.voice.expired;
+      else if (refusal) say = VOICE_REFUSAL_TEXT[refusal];
       else {
         try {
-          const task = await api<TaskDto>(`/api/tasks/${pending.task.id}/${decision}`, { method: 'POST', body: { via: 'voice' } });
+          const task = await api<TaskDto>(`/api/tasks/${pending.task.id}/${decision}`, { method: 'POST', body: { via: 'voice', transcript: text.slice(0, 200) } });
           patch(pending.rid, (m) => ({ ...m, approval: task }));
           void refreshSession();
           const last = task.events.at(-1);

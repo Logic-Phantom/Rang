@@ -1,5 +1,6 @@
 // Gemini 무료 등급: 개인 데이터가 없는 일반 질문만. 무료 등급 입력은 Google 제품 개선에 쓰일 수 있어
 // 민감·개인 데이터(자리표시자 포함)를 절대 넣지 않는다. 모델 별칭·대체 순서는 JARVIS와 같다.
+import { egress } from '../../privacy/policy';
 import type { AppDeps, Env } from '../../env';
 
 const URL_T = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent';
@@ -17,6 +18,8 @@ export function isGeneralQuestion(text: string): boolean {
 
 export async function geminiAnswer(env: Env, deps: AppDeps, question: string, style: string): Promise<{ text: string; model: string } | null> {
   if (!env.GEMINI_API_KEY || !isGeneralQuestion(question)) return null;
+  // 랭 4.1 개인정보 정책: Gemini 에는 일반 상식만(개인 대화·생활·금액·식별 번호가 섞이면 보내지 않음)
+  if (!egress('gemini', question).allowed) return null;
   const models = [env.GEMINI_MODEL ?? 'gemini-flash-lite-latest', env.GEMINI_FALLBACK_MODEL ?? 'gemini-flash-latest'];
   const body = {
     systemInstruction: { parts: [{ text: `너는 한국어 비서 "랭"이다. ${style} 3문장 이내로 답한다. 모르면 모른다고 한다. 확실하지 않은 숫자는 쓰지 않는다.` }] },

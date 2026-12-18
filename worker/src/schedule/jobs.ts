@@ -3,6 +3,7 @@
 // - 제한된 재시도 + 지수 백오프(1분 → 2 → 4 → … 최대 1시간), 연속 5번 실패하면 6시간 격리
 // - 실행 잠금(lease)이 남아 있으면 건너뛰고, 잠금 시각이 지났으면(재배포·중단) 회수해 다시 돈다
 // - 예외가 나도 호출한 쪽(Agenda.alarm)이 finally 에서 다음 알람을 다시 계산한다
+import { logSafe } from '../privacy/policy';
 import type { Env } from '../env';
 import { all, first, run } from '../lib/db';
 import { featureOn } from '../lib/features';
@@ -82,7 +83,7 @@ export async function runJob(env: Env, now: () => Date, job: string, fn: () => P
     const quarantine = attempt >= JOB_QUARANTINE_AFTER ? new Date(t1.getTime() + JOB_QUARANTINE_MS).toISOString() : null;
     await run(env.DB, `UPDATE agenda_jobs SET lease_until = NULL, attempt = ?, last_error = ?, due_at = ?, quarantined_until = ?, updated_at = ? WHERE job = ?`, attempt, msg, new Date(t1.getTime() + backoffMs(attempt)).toISOString(), quarantine, t1.toISOString(), job);
     await recordActivity(env.DB, t1, { kind: 'job_failed', actor: 'system', summary: `${job} 실패 ${attempt}회째${quarantine ? '(6시간 격리)' : ''}: ${msg}` }).catch(() => undefined);
-    console.error(`agenda_${job}_failed`, msg);
+    console.error(`agenda_${job}_failed`, logSafe(msg));
     return { ran: true, error: msg };
   }
 }

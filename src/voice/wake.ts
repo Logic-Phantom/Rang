@@ -1,3 +1,4 @@
+import { approvalTarget } from '@shared/voice';
 // 호출어 "랭" 판정. 순수 함수라 브라우저 없이 테스트한다(tests/unit/wake.test.ts).
 // 기준(docs/DECISIONS.md D-06):
 //  1) 문장 맨 앞에 올 때만 인정한다("오늘 랭 불러" ✕).
@@ -27,7 +28,11 @@ const REJECT = /^\s*(?:랭(?:아|야)?[\s,]*)?(?:거절|취소)(?:해|해요|해
 export type VoiceDecision = 'approve' | 'reject' | null;
 
 export function matchDecision(transcript: string): VoiceDecision {
+  // 랭 4.1: "승인하지 마"·"승인 취소" 는 거절로 본다(승인으로 읽히면 안 된다)
+  if (/승인\s*(하지|말|안|취소)/.test(transcript)) return 'reject';
   if (APPROVE.test(transcript)) return 'approve';
   if (REJECT.test(transcript)) return 'reject';
+  // "<대상> 승인" (A2 는 이렇게 말해야 한다. 대상이 맞는지는 voiceApprovalCheck 가 본다)
+  if (approvalTarget(transcript)) return 'approve';
   return null;
 }

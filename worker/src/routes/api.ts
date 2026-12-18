@@ -1,4 +1,7 @@
 // 로그인 뒤 API: 대화(SSE)·판독값·작업·기억·설정·보유 종목·푸시·음성·카카오 연결
+import { voiceApprovalCheck, VOICE_REFUSAL_TEXT, VOICE_WINDOW_MS } from '../../../shared/voice';
+import { getCookie } from 'hono/cookie';
+import { logSafe } from '../privacy/policy';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
@@ -24,11 +27,10 @@ import { all, first, run } from '../lib/db';
 import { badRequest, conflict, notFound } from '../lib/http';
 import { audit, getSetting, putSetting } from '../lib/kv';
 import { redact } from '../security/redact';
-import { requireSession, type AppContext, type AppVars } from '../security/session';
+import { requireSession, SESSION_COOKIE, type AppContext, type AppVars } from '../security/session';
+import { sha256hex } from '../lib/hash';
 
 /** 음성 승인 한계: 위험도 A1~A3, 카드를 만든 지 2분 이내(src/voice/spoken.ts 와 같은 값) */
-const VOICE_APPROVAL_RISKS = new Set(['A1', 'A2', 'A3']);
-const VOICE_APPROVAL_MS = 120_000;
 /** 러너가 돌려주는 결과(길이는 finishJob 이 다시 자른다) */
 const knowledgeSources = z.object({ portfolio: z.array(z.string().max(500)).max(5), blog: z.array(z.string().max(500)).max(5), github: z.array(z.string().max(200)).max(3) });
 const runnerResult = z.object({
@@ -38,12 +40,20 @@ const runnerResult = z.object({
   error: z.string().max(1000).optional(),
 });
 async function viaVoice(req: Request): Promise<boolean> {
+  return (await voiceBody(req)).voice;
+}
+async function voiceBody(req: Request): Promise<{ voice: boolean; transcript: string }> {
   try {
-    const body = (await req.clone().json()) as { via?: unknown };
-    return body?.via === 'voice';
+    const body = (await req.clone().json()) as { via?: unknown; transcript?: unknown };
+    return { voice: body?.via === 'voice', transcript: typeof body?.transcript === 'string' ? body.transcript.slice(0, 200) : '' };
   } catch {
-    return false;
+    return { voice: false, transcript: '' };
   }
+}
+/** 로그인 세션 쿠키의 해시(원문은 저장하지 않는다) */
+async function sessionKey(c: AppContext): Promise<string | null> {
+  const t = getCookie(c, SESSION_COOKIE);
+  return t ? (await sha256hex(`sess:${t}`)).slice(0, 32) : null;
 }
 import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
@@ -86,13 +96,20 @@ export function apiRoutes(deps: AppDeps) {
   app.post('/api/chat', async (c) => {
     const input = chatInput.parse(await c.req.json());
     const settings = await settingsOf(c.env);
+    const chatStarted = deps.now().toISOString();
+    const origin = await sessionKey(c as unknown as AppContext);
     return streamSSE(c, async (stream) => {
+      // 랭 4.1: 이 대화에서 만든 승인 카드에 만든 세션을 적는다(다른 기기·세션의 음성 승인 차단)
+      const stamp = () =>
+        origin ? run(c.env.DB, `UPDATE tasks SET origin_session = ? WHERE origin_session IS NULL AND status = 'awaiting_approval' AND created_at >= ?`, origin, chatStarted).catch(() => undefined) : undefined;
       try {
         for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings })) {
+          if (ev.type === 'approval') await stamp();
           await stream.writeSSE({ data: JSON.stringify(ev) });
         }
+        await stamp();
       } catch (err) {
-        console.error('chat_failed', redact((err as Error).message));
+        console.error('chat_failed', logSafe((err as Error).message));
         await stream.writeSSE({ data: JSON.stringify({ type: 'state', state: 'alert' }) });
         await stream.writeSSE({ data: JSON.stringify({ type: 'delta', text: '처리 중 오류가 났어요. 잠시 후 다시 물어봐 주세요.' }) });
         await stream.writeSSE({ data: JSON.stringify({ type: 'done', provider: 'error' }) });
@@ -107,7 +124,7 @@ export function apiRoutes(deps: AppDeps) {
     // 랭 4.1: isolate 첫 요청(배포 직후 포함)에 한 번 감시 — 늦은 알람·만료된 잠금 복구
     if (!bootWatched.has(c.env.DB)) {
       bootWatched.add(c.env.DB);
-      await watchAgenda(c.env, deps, 'boot').catch((err) => console.error('boot_watch_failed', (err as Error).message));
+      await watchAgenda(c.env, deps, 'boot').catch((err) => console.error('boot_watch_failed', logSafe((err as Error)?.message ?? String(err))));
     }
     const [brief, hq] = await Promise.all([loadBrief(c.env, deps), loadHq(c.env, deps)]);
     const s = brief.services;
@@ -153,10 +170,24 @@ export function apiRoutes(deps: AppDeps) {
     const now = deps.now();
     const row = await getTaskRow(c.env.DB, c.req.param('id'));
     if (!row) throw notFound();
-    const voice = await viaVoice(c.req.raw);
-    // 음성 승인은 A1~A3, 카드를 만든 지 2분 안에만(오인식·오래된 카드가 실행되지 않게). 화면 버튼 승인은 그대로
-    if (voice && (!VOICE_APPROVAL_RISKS.has(row.risk) || now.getTime() - new Date(row.created_at).getTime() > VOICE_APPROVAL_MS)) {
-      throw conflict('음성으로는 승인할 수 없는 작업입니다. 화면에서 승인해 주세요.');
+    const { voice, transcript } = await voiceBody(c.req.raw);
+    // 랭 4.1 음성 승인: A1·A2 만, 2분 안, 부정 없음, 대기 카드 하나, 같은 로그인 세션, A2 는 대상 이름까지. 화면 버튼 승인은 그대로
+    if (voice) {
+      const since = new Date(now.getTime() - VOICE_WINDOW_MS).toISOString();
+      const pending = (await first<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM tasks WHERE status = 'awaiting_approval' AND created_at >= ?`, since))?.n ?? 0;
+      const origin = (await first<{ origin_session: string | null }>(c.env.DB, `SELECT origin_session FROM tasks WHERE id = ?`, row.id).catch(() => null))?.origin_session ?? null;
+      const mine = await sessionKey(c as unknown as AppContext);
+      const refusal = voiceApprovalCheck({
+        transcript: transcript || '승인',
+        card: { risk: row.risk, createdAt: row.created_at, title: row.title, what: row.what },
+        now: now.getTime(),
+        pendingCards: Math.max(1, pending),
+        sameSession: !origin || !mine || origin === mine,
+      });
+      if (refusal) {
+        await audit(c.env.DB, now, 'task.voice_refused', row.id, refusal);
+        throw conflict(VOICE_REFUSAL_TEXT[refusal], { code: `voice_${refusal}` });
+      }
     }
     // 랭 3.0: 작업 단계 카드면 작업이 멈춤·취소·만료됐는지, 카드 내용이 실행할 내용과 같은지 먼저 본다
     const refused = await guardApproval(c.env, now, row);
@@ -482,7 +513,7 @@ export function apiRoutes(deps: AppDeps) {
       await audit(c.env.DB, deps.now(), 'calendar.connect', null);
       return c.redirect('/settings?calendar=connected');
     } catch (err) {
-      console.error('calendar_callback_failed', redact((err as Error).message, 120));
+      console.error('calendar_callback_failed', logSafe((err as Error).message, 120));
       return c.redirect('/settings?calendar=error');
     }
   });

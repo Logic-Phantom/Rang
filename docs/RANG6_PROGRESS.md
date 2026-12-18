@@ -35,9 +35,9 @@
 
 | ID | 상태 | 주요 파일 | 검증 | 남은 것 |
 |---|---|---|---|---|
-| R41-01 | 🟡 핵심 완료 | `verify/graph·effects·check·card.ts`, `taskengine/runner·store·control.ts`, `routes/api.ts`(approve), `connectors/gcal.ts`, `agent/tools/calendar.ts`, `src/app/AgentTasks.tsx`, `src/chat/Message.tsx` | `tests/unit/rang41-graph.test.ts`(8), `tests/integration/rang41-verify.test.ts`(10) 통과 | 알림 전달 3단계 기록(`notifications.push_accepted` 등)을 `notifyMe` 에 연결, GitHub run 대응 근거 표시 보강 |
-| R41-02 | ⬜ | | | |
-| R41-03 | ⬜ | | | |
+| R41-01 | ✅ | `verify/graph·effects·check·card.ts`, `taskengine/runner·store·control.ts`, `routes/api.ts`(approve), `connectors/gcal.ts`, `agent/tools/calendar.ts`, `src/app/AgentTasks.tsx`, `src/chat/Message.tsx` | `tests/unit/rang41-graph.test.ts`(8), `tests/integration/rang41-verify.test.ts`(10) 통과 | 알림 전달 기록(`push_accepted`·`kakao_accepted`·`error`)은 R41-02 커밋에서 `notifyMe` 에 연결 |
+| R41-02 | ✅ | `schedule/jobs·watch.ts`, `agenda/Agenda.ts`, `routes/rang41.ts`, `index.ts`(scheduled), `shared/freshness.ts`, `life/price·store·due.ts`, `src/app/Console.tsx`(신선도), `LifePage.tsx`(다음 확인일·총액), `Agent3Settings.tsx`(스케줄 감시) | `rang41-schedule`(7), `rang41-fresh`(5) | 데모 브라우저에서 판독값 title·설정 감시 섹션 확인 |
+| R41-03 | ✅ | `privacy/policy.ts`(분류×목적지), Gemini·PC 러너·URL·로그 적용, `shared/voice.ts`, `src/voice/wake·speech·spoken.ts`, `chat/useChat.ts`, approve 라우트, `tasks.origin_session` | `rang41-voice-privacy`(11), `rang41-privacy`(5) | 기존 시험 2개를 강화된 규칙에 맞춤(A3 음성 승인 → 불가, A2 는 대상 이름 필요) |
 | R41-04 | ⬜ | | | |
 | R41-05 | ⬜ | | | |
 | R45-01 | ⬜ | | | |
@@ -62,7 +62,7 @@
 | E02 | | ⬜ |
 | E03 | `tests/integration/rang41-verify.test.ts` "E03: 승인 직전 원본 일정이…" | ✅ 카드 무효화·새 카드에 변경 전후·옛 카드 재전송 409·새 카드 승인 후 PATCH 1회 |
 | E04 | | ⬜ |
-| E05 | | ⬜ |
+| E05 | `tests/integration/rang41-schedule.test.ts` "E05: 앱을 열지 않아도…" | ✅ 외부 감시가 늦은 알림 복구, 중복 알림 0 |
 | E06 | | ⬜ |
 | E07 | | ⬜ |
 | E08 | | ⬜ |
@@ -75,7 +75,7 @@
 
 | 파일 | 내용 | 로컬 | 원격 |
 |---|---|---|---|
-| `0009_rang41.sql` | 단계 의존성·검증 열, 승인 카드 묶음 열, `external_effects`, `agenda_jobs`, `agenda_watch`, 알림 전달 열, `backup_log`, `eval_runs` | 테스트 하네스(빈 DB)에서 적용 확인 | **미적용(승인 필요)** |
+| `0009_rang41.sql` | 단계 의존성·검증 열, 승인 카드 묶음 열(+`origin_session`), `external_effects`, `agenda_jobs`, `agenda_watch`, 알림 전달 열, `backup_log`, `eval_runs` | 테스트 하네스(빈 DB)에서 적용 확인 | **미적용(승인 필요)** |
 
 적용 순서: 0009 → 0010 → 0011 → 0012(번호 순, `wrangler d1 migrations apply`). 롤백은 settings `rang6.features` 에 `{"기능": false}` → 새 쓰기 중지, 기존 경로 유지.
 
@@ -86,7 +86,9 @@
 | 기준선 | `npx vitest run` | 488/488 |
 | 기준선 | `npm run build` | 첫 화면 109.7KB gzip |
 | R41-01 후 | `npx vitest run` / `tsc -b` / `eslint .` | 505/505 / 0 / 0 |
+| R41-02 후 | 같음 | 517/517 / 0 / 0 |
+| R41-03 후 | 같음 | 533/533 / 0 / 0 |
 
 ## 6. 다음 작업
 
-1. R41-01 남은 것(알림 전달 단계) → R41-02 스케줄 복구(`agenda_jobs`, 가짜 시계 재현).
+1. R41-04 암호화 백업·복원 → R41-05 한국어 평가 세트 → 4.5.

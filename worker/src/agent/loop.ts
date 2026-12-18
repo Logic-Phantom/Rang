@@ -1,5 +1,6 @@
 // 에이전트 루프: ① 규칙 파서 → ② (안 잡히면) LLM 계획(함수 호출, 최대 4단계) → ③ 정책 → ④ 금고 치환 → ⑤ 근거 검증 → ⑥ 스트리밍.
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
+import { logSafe } from '../privacy/policy';
 import type { ChatEvent, SettingsDto, SourceChip } from '../../../shared/types';
 import { pokeAgenda } from '../agenda/Agenda';
 import type { AppDeps, Env } from '../env';
@@ -20,7 +21,7 @@ function topic(word: string): string {
   if (c < 0xac00 || c > 0xd7a3) return '은(는)';
   return (c - 0xac00) % 28 ? '은' : '는';
 }
-import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline } from '../claude/jobs';
+import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline, RunnerPrivacyBlocked } from '../claude/jobs';
 import { askLinkEvent, claudePrompt } from './tools/claude';
 import { aboutMeMatch } from '../knowledge/knowledge';
 import { leaksRaw, Vault, type Json } from './vault';
@@ -140,7 +141,16 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
  */
 async function* askClaude(ctx: ToolContext, prompt: string): AsyncGenerator<ChatEvent> {
   const { env, deps } = ctx;
-  const jobId = await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
+  let jobId: string;
+  try {
+    jobId = await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
+  } catch (err) {
+    if (!(err instanceof RunnerPrivacyBlocked)) throw err;
+    yield { type: 'state', state: 'speaking' };
+    yield { type: 'delta', text: `${err.message} 개인 자료는 랭 안에서만 처리해요.` };
+    yield { type: 'done', provider: 'rules' };
+    return;
+  }
   const waitMs = Math.max(0, Number(env.CLAUDE_WAIT_MS ?? INLINE_WAIT_MS));
   const every = Math.min(4000, Math.max(50, waitMs / 4));
   const started = Date.now();
@@ -319,7 +329,7 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
     }
     yield* fallback(ctx, 'error');
   } catch (err) {
-    console.error('agent_llm_failed', (err as Error).message);
+    console.error('agent_llm_failed', logSafe((err as Error)?.message ?? String(err)));
     yield* fallback(ctx, 'error');
   }
 }

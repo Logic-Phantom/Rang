@@ -30,8 +30,9 @@ describe('읽을 문장', () => {
 describe('음성 승인 가능 조건', () => {
   const now = new Date('2026-12-16T05:00:00Z').getTime();
   const at = (sec: number) => new Date(now - sec * 1000).toISOString();
-  it('A1~A3 이고 2분 이내만', () => {
-    expect(voiceApprovable({ risk: 'A3', status: 'awaiting_approval', createdAt: at(30) }, now)).toBe(true);
+  it('A1·A2 이고 2분 이내만(랭 4.1: A3 는 음성으로 카드만 만들고 승인은 화면에서)', () => {
+    expect(voiceApprovable({ risk: 'A3', status: 'awaiting_approval', createdAt: at(30) }, now)).toBe(false);
+    expect(voiceApprovable({ risk: 'A2', status: 'awaiting_approval', createdAt: at(30) }, now)).toBe(true);
     expect(voiceApprovable({ risk: 'A1', status: 'awaiting_approval', createdAt: at(119) }, now)).toBe(true);
     expect(voiceApprovable({ risk: 'A3', status: 'awaiting_approval', createdAt: at(121) }, now)).toBe(false);
     expect(voiceApprovable({ risk: 'A4', status: 'awaiting_approval', createdAt: at(5) }, now)).toBe(false);

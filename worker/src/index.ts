@@ -1,3 +1,4 @@
+import { logSafe } from './privacy/policy';
 import { createApp } from './app';
 import { Agenda as AgendaImpl, watchAgenda } from './agenda/Agenda';
 import { defaultDeps, type Env } from './env';
@@ -24,6 +25,6 @@ export default {
    * Cron 하나가 생기면 설정만 바꾸면 바로 동작한다. 알람과 같은 DO 안에서 돌아 중복 발송이 없다.
    */
   scheduled(_event: unknown, env: Env, ctx: ExecutionContextLike) {
-    ctx.waitUntil(watchAgenda(env, defaultDeps, 'scheduled').catch((err) => console.error('scheduled_watch_failed', (err as Error)?.message ?? String(err))));
+    ctx.waitUntil(watchAgenda(env, defaultDeps, 'scheduled').catch((err) => console.error('scheduled_watch_failed', logSafe((err as Error)?.message ?? String(err)))));
   },
 };

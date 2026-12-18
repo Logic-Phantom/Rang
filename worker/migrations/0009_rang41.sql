@@ -23,6 +23,8 @@ ALTER TABLE tasks ADD COLUMN target_version TEXT;
 ALTER TABLE tasks ADD COLUMN expires_at TEXT;
 ALTER TABLE tasks ADD COLUMN verify_status TEXT;
 ALTER TABLE tasks ADD COLUMN verify_detail TEXT;
+-- 카드를 만든 로그인 세션(해시). 음성 승인은 같은 세션에서만(다른 세션 재사용 차단)
+ALTER TABLE tasks ADD COLUMN origin_session TEXT;
 
 -- 외부 효과 장부: 외부 쓰기 요청마다 1행(effect_key 유일). 응답이 끊기면 재실행 전에 이 키로 먼저 조회해 대조한다.
 CREATE TABLE external_effects (
