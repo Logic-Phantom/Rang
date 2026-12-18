@@ -19,7 +19,7 @@ export interface DialogItem {
 /** 아직 실행하지 않은 변경값. 바뀔 때마다 이전 승인 카드는 취소하고 새 카드를 만든다 */
 export interface DialogDraft {
   ref: string;
-  tool: 'calendar_update' | 'calendar_create';
+  tool: 'calendar_update' | 'calendar_create' | 'calendar_delete';
   start: string | null;
   end: string | null;
   remindBeforeMin: number | null;

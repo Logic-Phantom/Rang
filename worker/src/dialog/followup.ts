@@ -19,6 +19,8 @@ export interface FollowUp {
   /** dayText 에 시각이 들어 있는지 */
   dayHasTime: boolean;
   remindBeforeMin: number | null;
+  /** 고른 일정을 캘린더에서 지우기("그 일정 취소해 줘"). 초안만 버리는 cancel 과 다르다 */
+  remove: boolean;
 }
 
 function amount(n: string, unit: string): number | null {
@@ -33,7 +35,7 @@ const N = '(\\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)';
 export function parseFollowUp(raw: string): FollowUp | null {
   const t = raw.trim().replace(/[.!?~]+$/, '');
   if (!t || t.length > 40) return null;
-  const f: FollowUp = { pick: null, cancel: false, correction: /^(아니|아냐|아니야|아니요|아뇨)[,\s]/.test(t + ' '), shiftMin: null, dayText: null, dayHasTime: false, remindBeforeMin: null };
+  const f: FollowUp = { pick: null, cancel: false, correction: /^(아니|아냐|아니야|아니요|아뇨)[,\s]/.test(t + ' '), shiftMin: null, dayText: null, dayHasTime: false, remindBeforeMin: null, remove: false };
 
   const ord = /(첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*번\s*째|(\d{1,2})\s*번(?!\s*째)(\s*(거|것|일정|꺼))?/.exec(t);
   if (ord) f.pick = ord[1] ? ORD[ord[1]]! : Number(ord[2]);
@@ -42,13 +44,18 @@ export function parseFollowUp(raw: string): FollowUp | null {
 
   if (/^(아니[,\s]*)?(하지\s*마|취소(해|해\s*줘|할게)?|그만(해|둬)?|됐어|안\s*해도\s*돼|바꾸지\s*마|없던\s*걸로)(요|세요)?$/.test(t)) f.cancel = true;
 
+  // "그 일정 취소해 줘"·"두 번째 거 지워줘". "그거 지워줘"는 무엇인지 넓어서 받지 않는다
+  const del = /(?:(?:그|이|저)\s*(?:일정|약속)|번\s*째\s*(?:거|것|꺼|일정|약속))(?:을|를)?\s*(?:취소|삭제|지워|지우)(?:해|하고)?\s*(?:줘|주세요|줄래)?(?:요)?$/.exec(t);
+  if (del) f.remove = true;
+
   const rem = new RegExp(`${N}\\s*(시간|분)\\s*전에\\s*(알려|알림|깨워)`).exec(t);
   if (rem) f.remindBeforeMin = amount(rem[1]!, rem[2]!);
 
-  const sh = new RegExp(`${N}\\s*(시간|분)\\s*(뒤로|후로|늦게|늦춰|미뤄|앞으로|앞당겨|당겨|일찍|빨리|전으로)`).exec(t);
+  const sh = new RegExp(`(?:더\\s*)?${N}\\s*(시간|분)(\\s*반)?\\s*(?:정도|쯤|만)?\\s*(?:더\\s*)?(뒤로|후로|늦게|늦춰|미뤄|앞으로|앞당겨|당겨|일찍|빨리|전으로)`).exec(t);
   if (sh) {
     const v = amount(sh[1]!, sh[2]!);
-    if (v) f.shiftMin = /(앞으로|앞당겨|당겨|일찍|빨리|전으로)/.test(sh[3]!) ? -v : v;
+    const half = sh[3] && sh[2] === '시간' ? 30 : 0;
+    if (v) f.shiftMin = /(앞으로|앞당겨|당겨|일찍|빨리|전으로)/.test(sh[4]!) ? -(v + half) : v + half;
   }
 
   // 날짜 바꾸기: "…로/으로" 로 끝나는 날짜 표현(뒤에 옮겨·바꿔·해 줘가 붙을 수 있다)
@@ -61,6 +68,7 @@ export function parseFollowUp(raw: string): FollowUp | null {
   // 이어 말하기에 쓰는 말을 걷어 내고도 다른 내용어(“치과 일정”)가 남으면 새 요청이다
   const rest = t
     .replace(ord?.[0] ?? '\u0000', ' ')
+    .replace(del ? /(취소|삭제|지워|지우)[^]*$/ : '\u0000', ' ')
     .replace(rem?.[0] ?? '\u0000', ' ')
     .replace(sh?.[0] ?? '\u0000', ' ')
     .replace(day?.[0] ?? '\u0000', ' ')
@@ -70,7 +78,7 @@ export function parseFollowUp(raw: string): FollowUp | null {
     .replace(/[\s,.]+/g, '');
   if (rest.length >= 2 && !f.cancel) return null;
 
-  const acts = f.cancel || f.shiftMin !== null || f.dayText !== null || f.remindBeforeMin !== null;
+  const acts = f.cancel || f.remove || f.shiftMin !== null || f.dayText !== null || f.remindBeforeMin !== null;
   // 아무것도 바꾸지 않는 "두 번째 거"도 선택으로 받는다(다음 말을 기다림)
   if (!acts && f.pick === null) return null;
   // 대상만 있고 동작이 다른 요청("그거 지워줘")이면 여기서 다루지 않는다

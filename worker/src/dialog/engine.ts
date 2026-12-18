@@ -25,7 +25,7 @@ export interface DialogReply {
 }
 
 /** 승인 카드 만들기(loop.ts 의 step 을 넘겨받는다 — 정책·승인은 일반 경로와 같다) */
-export type MakeCard = (args: Record<string, unknown>, tool: 'calendar_update' | 'calendar_create') => Promise<{ taskId: string | null; text: string; events: ChatEvent[] }>;
+export type MakeCard = (args: Record<string, unknown>, tool: 'calendar_update' | 'calendar_create' | 'calendar_delete') => Promise<{ taskId: string | null; text: string; events: ChatEvent[] }>;
 
 const CAL: SourceChip = { label: 'Google 캘린더·일정', href: null };
 const mins = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60}시간` : `${m}분`);
@@ -69,6 +69,8 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
   const loaded = await loadDialog(db, key, now);
   const strong = f.pick !== null || f.shiftMin !== null || f.dayText !== null || f.correction;
 
+  // 앞 대화가 없으면 보통 경로가 "어떤 일정인지" 되묻는다
+  if (f.remove && (!loaded || loaded.expired)) return null;
   if (!loaded || loaded.expired) {
     if (loaded?.expired) await clearDialog(db, key);
     if (!strong) return null; // "한 시간 전에 알려줘"·"취소해"는 보통 경로가 다룬다
@@ -129,11 +131,18 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       }
     }
     let draft = state.draft && state.draft.ref === item.ref ? state.draft : null;
-    if (state.draft && state.draft.ref !== item.ref && (item.kind === 'slot' || f.shiftMin !== null || f.dayText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
+    if (state.draft && state.draft.ref !== item.ref && (item.kind === 'slot' || f.remove || f.shiftMin !== null || f.dayText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
     // 실행이 끝난(또는 거절·만료된) 카드의 초안은 더 이어 붙이지 않는다 — 다음 변경은 지금 원본에서 시작
     if (draft?.taskId) {
       const t = await getTaskRow(db, draft.taskId);
       if (t && t.status !== 'awaiting_approval') draft = null;
+    }
+
+    // ---------- 아직 등록하지 않은 후보를 취소: 카드만 버린다 ----------
+    if (f.remove && item.kind === 'slot') {
+      await cancelDraftCard(draft);
+      await save({ list: state.list, selectedRef: null, draft: null, pending: null });
+      return { text: say(ctx, '아직 등록하지 않은 시간이에요. 캘린더에서 지울 것은 없어요.', '아직 등록 안 한 시간이야. 캘린더에서 지울 건 없어.') + (prevCancelled ? say(ctx, ' 승인 카드는 취소했어요.', ' 승인 카드는 취소했어.') : ''), events: [], sources: [], state };
     }
 
     // ---------- 빈 시간 후보(아직 일정이 아님): 고르거나 옮기면 등록 카드 ----------
@@ -178,6 +187,15 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
     const note = moved ? say(ctx, `목록을 보여 드린 뒤 원본이 바뀌었어요: ${item.title} ${when(item.start)} → ${fresh.title} ${when(fresh.start)}.`, `목록 보여 준 뒤 원본이 바뀌었어: ${item.title} ${when(item.start)} → ${fresh.title} ${when(fresh.start)}.`) : '';
     const cur: DialogItem = { ...item, title: fresh.title, start: fresh.start, end: fresh.end, allDay: fresh.allDay, etag: fresh.etag ?? null };
     const list = state.list.map((x) => (x.ref === item!.ref ? cur : x));
+
+    // 지우기: 고른 그 일정만, 항상 승인 카드로(A3)
+    if (f.remove) {
+      await cancelDraftCard(draft);
+      const card = await makeCard({ query: cur.title.slice(0, 80) || '일정', eventId: cur.id }, 'calendar_delete');
+      await save({ list, selectedRef: cur.ref, draft: card.taskId ? { ref: cur.ref, tool: 'calendar_delete', start: null, end: null, remindBeforeMin: null, taskId: card.taskId } : null, pending: null });
+      const text = card.taskId ? say(ctx, `“${cur.title}” ${when(cur.start)} 일정을 캘린더에서 지울까요? 승인하면 지울게요.`, `“${cur.title}” ${when(cur.start)} 일정을 캘린더에서 지울까? 승인하면 지울게.`) : card.text;
+      return { text: [note, text, prevCancelled ? say(ctx, '앞 카드는 취소했어요.', '앞 카드는 취소했어.') : ''].filter(Boolean).join('\n'), events: card.events, sources: [CAL], state };
+    }
 
     // 고르기만("두 번째 거")
     if (f.shiftMin === null && f.dayText === null && f.remindBeforeMin === null) {
