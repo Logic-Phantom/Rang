@@ -291,7 +291,9 @@ export async function getEvent(env: Env, deps: AppDeps, id: string): Promise<Cal
   const res = await gfetch(env, deps, `/calendars/${calId(env)}/events/${encodeURIComponent(id)}`);
   if (res.status === 404 || res.status === 410) return null;
   if (!res.ok) throw new Error(`일정 조회 실패(HTTP ${res.status})`);
-  return toDto((await res.json()) as GEvent);
+  const e = (await res.json()) as GEvent;
+  // 지운 일정도 한동안 200 + status=cancelled 로 온다 → 없는 것으로 본다(안 그러면 삭제 확인이 실패로 기록된다)
+  return e.status === 'cancelled' ? null : toDto(e);
 }
 
 export interface EventInput {

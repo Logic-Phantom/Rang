@@ -108,8 +108,10 @@ describe('E01 목표 장면', () => {
     expect(has()).toHaveLength(2);
     const del = cardOf(await h.chat('그 일정 취소해 줘'))!;
     expect(has()).toHaveLength(2);
-    await h.request('POST', `/api/tasks/${del.id}/approve`);
+    const r = await data<{ verify?: { state: string } }>(h.request('POST', `/api/tasks/${del.id}/approve`));
+    expect(JSON.stringify(r)).toContain('verified');
     expect(has()).toEqual(['twin']);
+    expect(answerText(await h.chat('그 일정 한 시간 뒤로'))).toContain('지워졌어요');
   });
 
   it('옮긴 시각이 겹치거나 기한을 넘기면 카드를 만들지 않는다. 캘린더가 끊기면 기한만 알린다', async () => {
