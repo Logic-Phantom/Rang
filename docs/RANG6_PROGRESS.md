@@ -45,7 +45,7 @@
 | R45-03 | ✅ | `shared/dialog.ts`, `dialog/store·followup·engine.ts`(세션 해시별 목록·선택·초안·미결·version·10분 만료), `agent/loop.ts`(이어 말하기 먼저, 목록 기억), `tools/calendar.ts`(초안 대상 id·시각, 승인 후 최종 시각 기준 알림), `tools/eventReminder.ts`, `routes/rang45.ts`(`GET/DELETE /api/dialog`), `security/session.ts`(`sessionKeyOf`), `src/chat/useChat.ts`·`Console.tsx`(이어 말하기 줄·초안 버리기, 대체된 카드 취소 표시) | `rang45-followup`(3), `rang45-dialog`(7): 지시서 3단 발화·카드 1개·최종 시각 알림, 하지 마(미실행 취소/실행 후 결과 안내), 순서 바뀐 목록, 모호·범위 밖·지워짐·원본 변경, 만료·다른 세션·음성 공용·롤백. Chrome 데모: 3단 발화→카드·이어 말하기 줄, 새로고침 후 유지, 버리기 → 작업함 3장 취소 | 음성 8초 대기(`FOLLOW_UP_MS`)와 문맥 만료(10분)는 분리. 목록 출처는 캘린더만(작업·장부 목록은 R50-06 콘솔에서 확장 검토) |
 | R45-04 | ✅ | `shared/alerts.ts`, `alerts/policy.ts`(P0~P4·하루 12건·3시간 묶음·무시 3회 강등), `alerts/store.ts`(원인 ID 병합 12시간·근거 원본 유지·7가지 조치·종류별 끄기/중요도), `alerts/cause.ts`(서비스 key 근거로만 같은 원인), `alerts/deliver.ts`(조용한 시간 보류·P0 은 사용자가 켠 경우만 밤에·다시 알리기 전 마감/복구 재확인·발송 실패 기록·`deliverExplicit`), 연결: 변화 감지·작업 결과·루틴·Claude 작업·리마인더·생활 마감, `evening/review.ts`(날짜별 1줄·고른 것만 내일로: 내부 알림은 바로, 캘린더는 `proposeApproval` A3 카드), `agenda/Agenda.ts`(저녁 → 알림 단계·다음 깨움), `routes/rang45.ts`(`/api/alerts*`, `/api/today`, `/api/evening/*`), `src/app/TodayPage.tsx`(`/today`, 메뉴 '오늘') | `rang45-alert-policy`(4), `rang45-alerts`(8): E04 사건 1개·근거 3개·오래된 수치 표시·복구 시 닫힘, 조용한 시간·P0 예외, 조치 7종, 마감 재확인·발송 실패≠무시, 리마인더 끄기, 롤백, 저녁 정리 중복 0·선택 재계획(승인 전 외부 쓰기 0). Chrome 데모: 오늘 화면·지금 정리·2건 선택 → 1건 이동·카드 1장 | 데모에서 며칠 밀린 실패 알림이 '지난 날+1'로 옮겨지는 결함 발견 → 정리한 날의 다음 날로 수정·시험 추가. 롤백 플래그 `alerts`·`evening` 을 끄면 예전 발송 경로 |
 | R50-01 | ✅ | `0011_rang50.sql`(R50 표 전부: `insights`·`insight_dismissals`·`automations`·`automation_runs`·`observations`·`projects`·`project_events`), `shared/insight.ts`, `insight/rules.ts`(8개 규칙, 원천 지연 로더), `insight/engine.ts`(정렬: 임박→피해→사용자 순서→시각, 근거 버전 바뀌면 같은 줄 재계산, 해제, 거절 30일·하루 최대 수, 왜? 설명), `plan/slots.ts`(빈 시간·완충, R50-02 재사용), `routes/rang50.ts`(`/api/insights*`), `agent/tools/insight.ts`(`situation_check`·`insight_why`), `Agenda.ts`(1시간마다 재계산·정리), `TodayPage.tsx`(NOW 상위 3개·더 보기·왜?·거절·행동), `lib/composeHandoff.ts`(제안 문장을 콘솔 입력창에만), 날씨 도구 '내일' 정직 응답 | `rang50-insight` 단위(8)·통합(6): 필요한 원천만 읽음, 확정/추정, 재계산·해제, 거절 억제·근거 변경 시 재등장, 하루 최대·규칙 끄기, 대화·수락≠승인, 롤백, 내일 날씨. Chrome 데모: 반품 기한 줄·왜? 펼침·거절 후 사라짐(시험 기록은 삭제) | 기존 발화 유지: “오늘 뭐 챙겨야 해?”=아침 브리핑, “그 제안 왜 했어?”=랭 3.0 제안 목록. 캘린더 목록 2분 캐시 안에서는 이전 값으로 계산(승인 직전 재조회는 R50-02). 로컬 데모 D1 에만 0011 적용(원격 아님) |
-| R50-02 | ⬜ | | | |
+| R50-02 | ✅ | `shared/replan.ts`, `replan/engine.ts`(요청 해석: 범위·시간·완충·제목·분할, 자정 넘김; 후보 최대 3개(기한 위반·변경 수·시각 순); 부족하면 이유+범위 연장(동의 필요)·분할·다른 날; 근거 일정 버전 저장, 캐시 없이 재조회해 바뀌면 이 제안만 재계산), `connectors/gcal.ts`(`listEvents` fresh 옵션), `agent/tools/replan.ts`(`schedule_block` A0, `schedule_apply` A3: 카드에 전후·충돌·영향받는 알림, 승인 직전·실행 직전 재조회, 일부만 성공하면 반영 내역+되돌리기 카드 별도 승인), `agent/loop.ts`(`proposeApprovalOrText`), `routes/rang50.ts`(`/api/replan/*`, `/api/schedule/buffers`), `src/app/ReplanBox.tsx`(오늘 화면 '시간 찾기'), `lib/time.ts`(`hmKst`) | `rang50-replan`(6): 지시서 예(14~15 회의+뒤 30분 → 15:30~18:30 은 범위 연장 동의로만), 3개 후보·원본 변경 시 쓰기 0·재계산, 부분 성공·보상 카드, 종일·반복 회차·다른 시간대·자정·월말, 일정 등록 말 유지. Chrome 데모: 같은 예로 연장·분할·다른 날 표시 → 동의 → 작업함 카드(전후 미리보기) 확인 후 거절 | 화면 시각 표기 결함(`fmtKst(...).split(' ').pop()` 이 '30분'만 남김) 발견 → `hmKst` 로 9곳 수정. 이동 시간은 사용자가 말하거나 설정한 완충만 사용 |
 | R50-03 | ⬜ | | | |
 | R50-04 | ⬜ | | | |
 | R50-05 | ⬜ | | | |
@@ -93,6 +93,7 @@
 | R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
 | R45-02 후 | `npx vitest run` / `tsc -b` / `eslint .` | 562/562(+1 건너뜀) / 0 / 0 |
 | R45-03 후 | `npx vitest run` / `tsc -b` / `eslint .` / `check:layout` | 574/574(+1 건너뜀) / 0 / 0 / 6화면 통과 |
+| R50-02 후 | 같음 | 606/606(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R50-01 후 | 같음 | 600/600(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R45-04 후 | `npx vitest run` / `tsc -b` / `eslint .` / `build` / `check:layout` | 586/586(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R45-02 마무리 | `npx vitest run` / `tsc -b` / `eslint .` / `check:layout` | 564/564(+1 건너뜀) / 0 / 0 / 6화면 통과 |
@@ -107,4 +108,4 @@
 ## 6. 다음 작업
 
 1. 4.5: ~~R45-01~~ → ~~R45-02~~ → ~~R45-03~~ → ~~R45-04~~ 완료.
-2. 5.0: ~~R50-01~~ → **R50-02 일정 재계획(다음 시작점)** → R50-03 … R50-06.
+2. 5.0: ~~R50-01~~ → ~~R50-02~~ → **R50-03 조건부 자동화(다음 시작점)** → R50-04 … R50-06.

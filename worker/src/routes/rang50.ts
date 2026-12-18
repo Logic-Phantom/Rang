@@ -6,6 +6,11 @@ import type { AppDeps, Env } from '../env';
 import { featureState, type FeatureName } from '../lib/features';
 import { conflict, notFound } from '../lib/http';
 import type { AppVars } from '../security/session';
+import { getBuffers, getProposal, parseReplan, propose, BUFFER_KEY } from '../replan/engine';
+import { getSetting, putSetting } from '../lib/kv';
+import { DEFAULT_SETTINGS, type SettingsDto } from '../../../shared/types';
+import { SETTINGS_KEY } from './auth';
+import { badRequest } from '../lib/http';
 import { acceptInsight, computeInsights, dismissInsight, explainInsight, getInsight, getInsightPrefs, InsightError, putInsightPrefs } from '../insight/engine';
 
 export type App50 = Hono<{ Bindings: Env; Variables: AppVars }>;
@@ -62,5 +67,35 @@ export function rang50Routes(app: App50, deps: AppDeps) {
   app.post('/api/insights/:id/accept', async (c) => {
     await gate(c.env, 'insight');
     return c.json({ ok: true, data: await asConflict(acceptInsight(c.env, deps.now(), c.req.param('id')), InsightError) });
+  });
+
+  // ---------------- R50-02 일정 재계획 ----------------
+  app.post('/api/replan/propose', async (c) => {
+    const b = z.object({ text: z.string().min(1).max(300) }).parse(await c.req.json());
+    const r = parseReplan(b.text, deps.now(), await getBuffers(c.env));
+    if (!r) throw badRequest('범위와 필요한 시간을 함께 말해 주세요. 예: 내일 13~18시에 3시간');
+    if ('missing' in r) throw badRequest(`${r.missing}를 알려 주세요.`);
+    return c.json({ ok: true, data: await propose(c.env, deps, r) });
+  });
+  app.get('/api/replan/:id', async (c) => {
+    const p = await getProposal(c.env, c.req.param('id'));
+    if (!p) throw notFound('없는 제안이에요.');
+    return c.json({ ok: true, data: p });
+  });
+  app.post('/api/replan/:id/apply', async (c) => {
+    const b = z.object({ no: z.number().int().min(1).max(3).optional(), option: z.enum(['extend', 'split', 'otherDay']).optional() }).strict().parse(await c.req.json());
+    const settings: SettingsDto = { ...DEFAULT_SETTINGS, ...(await getSetting<Partial<SettingsDto>>(c.env.DB, SETTINGS_KEY, {})) };
+    const { proposeApprovalOrText } = await import('../agent/loop');
+    // 쓰기는 하지 않는다: 승인 카드만(캘린더 쓰기는 A3)
+    const r = await proposeApprovalOrText(c.env, deps, settings, 'schedule_apply', { proposalId: c.req.param('id'), ...b });
+    if (!r.taskId) throw conflict(r.text ?? '승인 카드를 만들지 못했어요.');
+    return c.json({ ok: true, data: { taskId: r.taskId } });
+  });
+  app.get('/api/schedule/buffers', async (c) => c.json({ ok: true, data: await getBuffers(c.env) }));
+  app.put('/api/schedule/buffers', async (c) => {
+    const b = z.object({ beforeMin: z.number().int().min(0).max(180).optional(), afterMin: z.number().int().min(0).max(180).optional() }).strict().parse(await c.req.json());
+    const next = { ...(await getBuffers(c.env)), ...b };
+    await putSetting(c.env.DB, BUFFER_KEY, next, deps.now());
+    return c.json({ ok: true, data: next });
   });
 }

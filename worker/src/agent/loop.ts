@@ -274,9 +274,14 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
 
 /** 대화 밖(저녁 정리 등)에서 같은 정책 경로로 승인 카드를 만든다. 카드 id(만들지 못하면 null) */
 export async function proposeApproval(env: Env, deps: AppDeps, settings: SettingsDto, toolName: string, args: Record<string, unknown>): Promise<string | null> {
+  return (await proposeApprovalOrText(env, deps, settings, toolName, args)).taskId;
+}
+/** 카드를 못 만들면(대상 없음·근거 바뀜 등) 그 이유 문장을 함께 돌려준다 */
+export async function proposeApprovalOrText(env: Env, deps: AppDeps, settings: SettingsDto, toolName: string, args: Record<string, unknown>): Promise<{ taskId: string | null; text: string | null }> {
   const r = await step({ env, deps, settings, userText: '' }, toolName, args);
   const card = r.events.find((e) => e.type === 'approval');
-  return card && card.type === 'approval' ? card.task.id : null;
+  if (card && card.type === 'approval') return { taskId: card.task.id, text: null };
+  return { taskId: null, text: r.message ?? r.output?.text ?? null };
 }
 
 /** 예약 알림: 작업함에 넣고 알람을 건다(대화와 Task Engine 이 같이 쓴다) */
@@ -405,6 +410,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   // 랭 4.5: 내 기록 찾기
   { re: /(찾아|검색|기록|작년|지난\s*달|샀던|산\s*거|예전에)/, tools: ['history_search'] },
   { re: /(챙겨|챙길|놓친|겹치|상황|제안|추천|근거|주의)/, tools: ['situation_check', 'insight_why'] },
+  { re: /(시간|후보|범위|나눠|잡아)/, tools: ['schedule_block', 'schedule_apply'] },
 ];
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);

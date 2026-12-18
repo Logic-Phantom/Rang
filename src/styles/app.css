@@ -1875,3 +1875,6 @@ html.face-debug .stage {
 .note.pre {
   white-space: pre-line;
 }
+.alert-line.pre {
+  white-space: pre-line;
+}

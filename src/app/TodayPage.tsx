@@ -9,6 +9,7 @@ import { COPY } from '@/copy';
 import { api } from '@/lib/api';
 import { linkHandler, navigate } from '@/lib/router';
 import { PageHead } from './PageHead';
+import { ReplanBox } from './ReplanBox';
 
 const T = COPY.today;
 interface TodayDto {
@@ -158,6 +159,8 @@ export function TodayPage() {
             )}
           </section>
         )}
+
+        <ReplanBox />
 
         <section className="section" aria-labelledby="h-plan">
           <h2 id="h-plan" className="mono label">

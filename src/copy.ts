@@ -264,6 +264,19 @@ export const COPY = {
     more: (n: number) => `${n}개 더 보기`,
     less: '접기',
   },
+  replan: {
+    title: 'FIND TIME — 시간 찾기',
+    placeholder: '예: 내일 13~18시에 블로그 작업 3시간, 회의 끝나고 30분 준비',
+    find: '후보 찾기',
+    finding: '찾는 중…',
+    summary: (title: string, min: number, from: string, to: string, before: number, after: number) =>
+      `${title} ${min >= 60 ? `${min / 60}시간` : `${min}분`} · ${from}~${to}${before || after ? ` · 완충 ${[before ? `앞 ${before}분` : '', after ? `뒤 ${after}분` : ''].filter(Boolean).join('·')}` : ''}`,
+    candidate: (n: number) => `${n}번 후보`,
+    makeCard: '승인 카드 만들기',
+    agreeExtend: '범위 늘리기에 동의 · 카드 만들기',
+    carded: '승인 카드를 만들었어요. 작업함에서 승인해야 캘린더에 들어가요(승인 직전에 다시 확인).',
+    option: { extend: '범위 연장(동의 필요)', split: '나눠서', otherDay: '다른 날' } as Record<'extend' | 'split' | 'otherDay', string>,
+  },
   history: {
     title: '기록',
     lead: '일정·작업·구매·마감·승인·실행·변화를 한 줄로 모아 봅니다. 검색은 기억·장부·Inbox·작업·일정까지 함께 찾습니다.',

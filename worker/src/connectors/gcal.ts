@@ -253,11 +253,12 @@ async function saveDemo(env: Env, deps: AppDeps, events: GEvent[]) {
 }
 
 /** 기간 일정(반복 일정은 회차로 펼친다). 2분 캐시로 같은 질문의 반복 호출을 줄인다. */
-export async function listEvents(env: Env, deps: AppDeps, from: Date, to: Date): Promise<CalEvent[]> {
+/** opts.fresh: 캐시를 쓰지 않고 다시 읽는다(승인 직전 재조회, R50-02) */
+export async function listEvents(env: Env, deps: AppDeps, from: Date, to: Date, opts: { fresh?: boolean } = {}): Promise<CalEvent[]> {
   const key = `${from.toISOString()}|${to.toISOString()}`;
   const cache = cacheOf(env);
   const hit = cache.get(key);
-  if (hit && deps.now().getTime() - hit.at < 2 * 60_000) return hit.value;
+  if (!opts.fresh && hit && deps.now().getTime() - hit.at < 2 * 60_000) return hit.value;
   let items: GEvent[];
   if (env.APP_MODE === 'demo') {
     items = (await demoEvents(env, deps)).filter((e) => {

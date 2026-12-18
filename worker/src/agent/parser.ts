@@ -162,6 +162,16 @@ function parseOne(text: string, now: Date): Parsed {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
 
+  // 랭 5.0: 일정 재계획 — 범위+시간("내일 13~18시에 3시간 잡아줘")은 일정 등록보다 먼저. 고르기는 "1번 후보로 잡아줘"
+  if (/\d{1,2}\s*(?:시)?\s*(?:~|-|–|부터|에서)\s*(?:오전|오후|저녁|밤|새벽)?\s*\d{1,2}\s*시/.test(text) && /(\d+(?:\.\d+)?\s*시간|\d+\s*분)/.test(text) && /(잡아|확보|비워|넣어|블록|배치)/.test(text)) {
+    return { kind: 'tool', tool: 'schedule_block', args: { text }, intent: 'schedule_block' };
+  }
+  const pickNo = /(?:(\d)\s*번\s*후보|후보\s*(\d)\s*번?)/.exec(text);
+  if (pickNo && /(잡아|넣어|등록|로\s*해|으로\s*해|확정)/.test(text)) return { kind: 'tool', tool: 'schedule_apply', args: { no: Number(pickNo[1] ?? pickNo[2]) }, intent: 'schedule_apply' };
+  if (/^(?:그럼\s*)?(범위\s*(늘려|연장)|나눠서|쪼개서|다른\s*날로?)[^\d]{0,12}(잡아|넣어|해)\s*(줘|주세요)?[.!]?$/.test(text.trim())) {
+    return { kind: 'tool', tool: 'schedule_apply', args: { option: /범위/.test(text) ? 'extend' : /(나눠|쪼개)/.test(text) ? 'split' : 'otherDay' }, intent: 'schedule_apply' };
+  }
+
   // 랭 5.0: 상황 판단 — "오늘 뭐 챙겨야 해?", "놓친 거 없어?", "왜 이 제안이 나왔어?"
   // "그 제안 왜 했어?"(랭 3.0 제안 목록)는 그대로 두고, "…제안이 (왜) 나왔어/떴어"·"챙길 거 n번 왜"만 여기서
   const why = /(왜|근거|이유).{0,14}(나왔|떴|뜬|나온)/.test(text) && /(제안|추천|챙길|판단|번째|\d\s*번)/.test(text) && !/(그\s*제안|했어|했지|했나)/.test(text);

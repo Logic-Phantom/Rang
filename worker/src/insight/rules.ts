@@ -6,7 +6,7 @@ import type { GoalDto } from '../../../shared/types';
 import type { BriefSnapshot } from '../connectors/morningbrief';
 import { metric, won } from '../connectors/morningbrief';
 import type { CalEvent } from '../connectors/gcal';
-import { fmtKst, fromKst, kstDay, kstParts } from '../lib/time';
+import { fmtKst, hmKst, fromKst, kstDay, kstParts } from '../lib/time';
 import { freeSlots, slotsAtLeast } from '../plan/slots';
 
 export interface Sources {
@@ -62,7 +62,7 @@ export async function scheduleConflict(s: Sources): Promise<Cand[]> {
         ruleId: 'schedule_conflict',
         target: [a.id, b.id].sort().join('+'),
         title: overlap ? `“${a.title}”과 “${b.title}” 시간이 겹쳐요` : `“${b.title}” 앞 준비 시간이 ${Math.max(0, Math.round(gapMin))}분뿐이에요`,
-        facts: [`${a.title}: ${when(a.start)}~${fmtKst(new Date(a.end)).split(' ').pop()}`, `${b.title}: ${when(b.start)}~${fmtKst(new Date(b.end)).split(' ').pop()}`],
+        facts: [`${a.title}: ${when(a.start)}~${hmKst(new Date(a.end))}`, `${b.title}: ${when(b.start)}~${hmKst(new Date(b.end))}`],
         finding: overlap ? `${Math.round(-gapMin)}분 겹침` : `설정한 준비 시간 ${prep}분보다 ${Math.round(prep! - gapMin)}분 모자람`,
         evidence: [ev(a), ev(b), ...(overlap ? [] : [{ type: 'setting' as const, id: 'insight.prepMinutes', version: String(prep), label: `준비 시간 ${prep}분(내가 정한 값)`, asOf: null, href: '/settings' }])],
         impact: overlap ? 'high' : 'medium',
@@ -267,7 +267,7 @@ export async function goalFreeTime(s: Sources): Promise<Cand[]> {
       ruleId: 'goal_free_time',
       target: g.id,
       title: `“${g.title}” ${idle}일째 멈춤 — ${fmtKst(slot.start)}에 2시간 비어요`,
-      facts: [`진행 ${g.progress!.done}/${g.progress!.total}`, `다음 단계: ${g.nextAction ?? '정하기'}`, `빈 시간 ${fmtKst(slot.start)}~${fmtKst(slot.end).split(' ').pop()}`],
+      facts: [`진행 ${g.progress!.done}/${g.progress!.total}`, `다음 단계: ${g.nextAction ?? '정하기'}`, `빈 시간 ${fmtKst(slot.start)}~${hmKst(slot.end)}`],
       finding: '진행이 멈춘 목표와 쓸 수 있는 시간이 겹쳐요',
       evidence: [{ type: 'goal', id: g.id, version: g.lastProgressAt ?? g.createdAt, label: g.title, asOf: g.lastProgressAt, href: '/tasks' }],
       impact: g.targetDate && new Date(`${g.targetDate}T23:59:59+09:00`).getTime() - s.now.getTime() < 7 * D ? 'high' : 'low',
