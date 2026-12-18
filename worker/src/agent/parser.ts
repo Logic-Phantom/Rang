@@ -171,6 +171,10 @@ function parseOne(text: string, now: Date): Parsed {
   if (/목표/.test(text) && /(밀린|밀렸|늦어|지연|막힌|병목|(다음\s*주|이번\s*주).{0,6}계획|남은\s*시간)/.test(text) && !/(목표\s*[:：]|등록)/.test(text)) return { kind: 'tool', tool: 'goal_review', args: {}, intent: 'goal_review' };
   if (/(반복(되는|해서|적인|된)?\s*(실패|문제|오류|장애)|(자꾸|계속)\s*(실패|미루|무시)|(실패|문제|오류).{0,6}(반복|되풀이))/.test(text) && !/(하면|알림\s*(만들|보내)|저장)/.test(text)) return { kind: 'tool', tool: 'pattern_review', args: {}, intent: 'pattern_review' };
 
+  // 랭 6.0(R60-03): 인수인계 정리(보내지 않음) / 연결된 것 보기. "클로드한테 정리해 달라고 해"(맡기기)와 구분
+  if (/(인수\s*인계|(클로드\s*코드|claude\s*code|다음\s*(세션|개발자)).{0,10}(넘길|넘기|넘겨|이어))/i.test(text) && !/(알려\s*줘$|일정|알림)/.test(text)) return { kind: 'tool', tool: 'project_handoff', args: { text }, intent: 'project_handoff' };
+  if (/(연결된|이어진|관련된)\s*(거|것|게|작업|기록)|관계\s*(보여|알려|뭐)/.test(text) && !/(찾아|검색|계좌|기기|캘린더|와이파이)/.test(text)) return { kind: 'tool', tool: 'relation_view', args: { text }, intent: 'relation_view' };
+
   // 랭 5.0(R50-05): 프로젝트 — 진행·운영 미확인·다음 작업 추천(읽기)
   if (/운영\s*(미확인|확인\s*안\s*한)/.test(text)) return { kind: 'tool', tool: 'project_unverified', args: {}, intent: 'project_unverified' };
   if (/다음\s*(작업|할\s*일|개발).{0,6}추천/.test(text)) return { kind: 'tool', tool: 'project_next', args: {}, intent: 'project_next' };

@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { ProjectOverviewDto } from '../../../../shared/projects';
 import { featureOn } from '../../lib/features';
 import { fmtKst } from '../../lib/time';
-import { findProjectByText, overviews } from '../../projects/engine';
+import { findProjectByText, listProjects, overviews } from '../../projects/engine';
+import { buildHandoff, handoffText } from '../../projects/handoff';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 
 const CHIP = { label: '작업함·프로젝트', href: '/tasks#projects' };
@@ -21,6 +22,7 @@ function describe(o: ProjectOverviewDto): string {
     o.workflow ? `${o.workflow.detail}` : null,
     o.hq ? o.hq.detail : null,
     o.opsUnverified ? '운영 미확인: 배포 뒤 운영 확인 기록이 없어요' : null,
+    o.lastVerified ? `마지막으로 확인된 것: ${o.lastVerified.label} ${fmtKst(new Date(o.lastVerified.at))}` : null,
     o.recommend ? `다음: ${o.recommend.action} — ${o.recommend.why}` : '다음: 정해 둔 다음 행동이 없어요',
     `확인 불가: ${o.cannotVerify.join(' ')}`,
   ]
@@ -85,4 +87,26 @@ export const projectNext: ToolDef<z.infer<typeof noArgs>> = {
   },
 };
 
-export const PROJECT_TOOLS = [projectStatus, projectUnverified, projectNext];
+export const projectHandoff: ToolDef<z.infer<typeof textArgs>> = {
+  name: 'project_handoff',
+  label: '인수인계 정리',
+  description: '프로젝트를 Claude Code 등에 넘길 인수인계 문서(Markdown)로 정리한다. 만들기만 하고 보내지 않는다',
+  risk: 'A0',
+  external: false,
+  input: textArgs,
+  parameters: { type: 'object', properties: { text: { type: 'string' } } },
+  async run(ctx, a): Promise<ToolOutput> {
+    if (!(await featureOn(ctx.env.DB, 'projects'))) return OFF(ctx);
+    const ps = await listProjects(ctx.env);
+    if (!ps.length) return EMPTY(ctx);
+    const active = ps.filter((p) => p.status === 'active');
+    // 이름이 없으면 진행 중인 것이 하나일 때만 그것으로(여러 개면 고르게 한다)
+    const p = (await findProjectByText(ctx.env, ctx.userText)) ?? (a.text ? await findProjectByText(ctx.env, a.text) : null) ?? (active.length === 1 ? active[0]! : null);
+    if (!p) return { facts: { ok: false, ask: 'project' }, sensitive: [], text: say(ctx, `어느 프로젝트를 정리할까요? ${(active.length ? active : ps).slice(0, 5).map((x) => x.name).join(', ')}`, `어느 프로젝트? ${(active.length ? active : ps).slice(0, 5).map((x) => x.name).join(', ')}`), sources: [CHIP] };
+    const [o] = await overviews(ctx.env, ctx.deps, [p.id]);
+    const h = await buildHandoff(ctx.env, ctx.deps, p.id);
+    return { facts: { project: p.name, unknown: h.unknown, redacted: h.redacted }, sensitive: [], text: handoffText(o!, h) + say(ctx, '\n미리보기·복사·다운로드는 아래 링크에 있어요. 어디에도 보내지 않았어요.', '\n미리보기랑 복사는 아래 링크에 있어. 보낸 건 없어.'), sources: [{ label: `인수인계 · ${p.name}`, href: `/tasks?handoff=${p.id}#projects` }] };
+  },
+};
+
+export const PROJECT_TOOLS = [projectStatus, projectUnverified, projectNext, projectHandoff];

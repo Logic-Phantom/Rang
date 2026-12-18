@@ -2023,3 +2023,36 @@ html.face-debug .stage {
     gap: 4px;
   }
 }
+
+/* R60-03 관계·인수인계 */
+.rel-panel {
+  margin: 12px 0;
+}
+.rel-panel > form {
+  margin-top: 12px;
+}
+.rel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.handoff-md {
+  max-height: 420px;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rel-slot {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.line-flat:has(> .rel-slot) {
+  flex-wrap: wrap;
+}

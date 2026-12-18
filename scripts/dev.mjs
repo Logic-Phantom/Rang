@@ -16,6 +16,7 @@ if (!existsSync(varsFile)) {
   console.info(`${varsFile} 파일을 만들었습니다.`);
 }
 run(['wrangler', 'd1', 'migrations', 'apply', mode === 'demo' ? 'rang-demo' : 'rang', '--local', ...(mode === 'demo' ? ['--env', 'demo'] : [])]);
+if (mode === 'demo') run(['wrangler', 'd1', 'execute', 'rang-demo', '--local', '--env', 'demo', '--file', 'scripts/seed/demo.sql']);
 
 const workerArgs = ['wrangler', 'dev', '--port', '8787', ...(mode === 'demo' ? ['--env', 'demo', '--env-file', varsFile] : []), '--var', 'PUBLIC_BASE_URL:http://localhost:5173', '--var', 'ALLOWED_ORIGINS:http://localhost:5173'];
 const children = [spawn(npx, workerArgs, { stdio: 'inherit', shell: isWin }), spawn(npx, ['vite'], { stdio: 'inherit', shell: isWin })];

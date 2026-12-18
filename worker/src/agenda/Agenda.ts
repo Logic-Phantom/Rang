@@ -4,6 +4,7 @@
 // 각 단계는 따로 감싸서 하나가 실패해도 나머지는 돈다. 루틴마다·실행마다 DO 나 Cron 을 만들지 않는다.
 import { expireModes, modePolicy, nextModeEndAt } from '../personal/modes';
 import { pruneObservations } from '../personal/observe';
+import { pruneRelations } from '../relations/graph';
 import { nextAutomationAt, pruneAutomationRuns, runAutomations } from '../automation/engine';
 import { computeInsights, pruneInsights } from '../insight/engine';
 import { alertsOn, deliverAlerts, deliverExplicit, nextAlertAt, sendAlert } from '../alerts/deliver';
@@ -141,6 +142,7 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
     await pruneInsights(env, now).catch(() => undefined);
     await pruneAutomationRuns(env, now).catch(() => undefined);
     await pruneObservations(env, now).catch(() => undefined);
+    await pruneRelations(env, deps).catch(() => undefined);
     await putSetting(env.DB, HOUSEKEEPING_KEY, now.toISOString(), now);
     return { expiredMemories: expired };
   });

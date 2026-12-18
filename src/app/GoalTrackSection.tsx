@@ -5,6 +5,7 @@ import { durKo, type GoalReviewDto, type GoalTrackDto, type PatternsDto, type Pl
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
+import { RelationPanel } from './RelationPanel';
 
 const T = COPY.goaltrack;
 const kst = (iso: string) => new Date(new Date(iso).getTime() + 9 * 3_600_000).toISOString();
@@ -107,6 +108,7 @@ export function GoalTrackSection({ onError, onAccepted }: Props) {
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState<string[]>([]);
   const [msg, setMsg] = useState('');
+  const [rel, setRel] = useState<string | null>(null);
   useEffect(() => {
     Promise.all([api<GoalReviewDto>('/api/goal-review'), api<PatternsDto>('/api/patterns')])
       .then(([a, b]) => {
@@ -236,6 +238,13 @@ export function GoalTrackSection({ onError, onAccepted }: Props) {
                     ) : (
                       <StepLine key={s.id} s={s} onEdit={() => setEdit(s.id)} />
                     ),
+                  )}
+                  {rel === g.id ? (
+                    <RelationPanel type="goal" id={g.id} onClose={() => setRel(null)} />
+                  ) : (
+                    <button type="button" className="btn btn-sm" aria-label={COPY.relations.openOf(g.title)} onClick={() => setRel(g.id)}>
+                      {COPY.relations.open}
+                    </button>
                   )}
                 </div>
               </details>

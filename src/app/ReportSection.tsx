@@ -4,6 +4,7 @@ import { coverageText, reportMarkdown, type ReportDto, type ReportPrefs, type Re
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
+import { saveFile } from '@/lib/save';
 
 const T = COPY.report;
 const kst = () => new Date(Date.now() + 9 * 3_600_000).toISOString();
@@ -11,14 +12,6 @@ interface StatusDto {
   prefs: ReportPrefs;
   start: string;
   stored: { month: string; sections: number; updated_at: string }[];
-}
-
-export function saveFile(name: string, text: string, type: string) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function Section({ s, r, onTimeline }: { s: ReportSectionDto; r: ReportDto; onTimeline: (from: string, to: string, cat: string) => void }) {

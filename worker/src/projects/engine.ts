@@ -111,8 +111,12 @@ const NONE = (label: string, detail: string): ProjectSignal => ({ label, status:
 
 /** 한 프로젝트의 지금 상태(기록·자동화·HQ·목표를 모아서). hq 는 여러 프로젝트가 함께 쓰도록 넘겨받는다 */
 export async function overview(env: Env, p: ProjectDto, hq: HqSnapshot, publicRepos: Set<string>): Promise<ProjectOverviewDto> {
-  const events = (await all<{ id: string; kind: ProjectEventKind; status: ProjectEventStatus; ref: string | null; detail: string | null; at: string }>(env.DB, `SELECT id, kind, status, ref, detail, at FROM project_events WHERE project_id = ? ORDER BY at DESC LIMIT 40`, p.id)).map((e) => ({ ...e }));
-  const latest = (k: ProjectEventKind) => events.find((e) => e.kind === k) ?? null;
+  // 인수인계 메모(ref 'handoff:…')는 따로 보인다
+  const events = await all<ProjectEventDto>(env.DB, `SELECT id, kind, status, ref, detail, at FROM project_events WHERE project_id = ? AND COALESCE(ref, '') NOT LIKE 'handoff:%' ORDER BY at DESC LIMIT 40`, p.id);
+  // 오래된 프로젝트를 다시 열어도 종류별 마지막 기록을 찾도록 목록 한도와 따로 읽는다
+  const last = await all<ProjectEventDto>(env.DB, `SELECT id, kind, status, ref, detail, MAX(at) AS at FROM project_events WHERE project_id = ? AND kind != 'note' GROUP BY kind`, p.id);
+  const ok = await first<ProjectEventDto>(env.DB, `SELECT id, kind, status, ref, detail, at FROM project_events WHERE project_id = ? AND kind IN ('test','ops_check') AND status = 'ok' ORDER BY at DESC LIMIT 1`, p.id);
+  const latest = (k: ProjectEventKind) => last.find((e) => e.kind === k) ?? null;
   const stage = (k: Exclude<ProjectEventKind, 'note'>): ProjectSignal => {
     const e = latest(k);
     return e ? { label: PROJECT_EVENT_LABEL[k], status: e.status, at: e.at, detail: [PROJECT_STATUS_LABEL[e.status], e.ref, e.detail].filter(Boolean).join(' · '), source: 'record' } : NONE(PROJECT_EVENT_LABEL[k], '기록 없음');
@@ -160,7 +164,7 @@ export async function overview(env: Env, p: ProjectDto, hq: HqSnapshot, publicRe
   else if (p.nextAction) recommend = { action: p.nextAction, why: '적어 둔 다음 행동' };
   else if (goal?.nextAction) recommend = { action: goal.nextAction, why: `목표 “${goal.title}”의 다음 단계` };
 
-  return { ...p, goal, stages, workflow, hq: hqSig, opsUnverified, cannotVerify, recommend, events };
+  return { ...p, goal, stages, workflow, hq: hqSig, opsUnverified, cannotVerify, recommend, lastVerified: ok ? { label: PROJECT_EVENT_LABEL[ok.kind], at: ok.at, detail: [ok.ref, ok.detail].filter(Boolean).join(' · ') || null } : null, events };
 }
 
 export async function overviews(env: Env, deps: AppDeps, ids?: string[]): Promise<ProjectOverviewDto[]> {

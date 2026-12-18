@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { PROJECT_EVENT_KINDS, PROJECT_EVENT_LABEL, PROJECT_STATUS_LABEL, type ProjectEventKind, type ProjectEventStatus, type ProjectOverviewDto } from '@shared/projects';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
+import { HandoffPanel } from './HandoffPanel';
+import { RelationPanel } from './RelationPanel';
 
 const T = COPY.projects;
 const when = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ') : '-');
@@ -32,6 +34,9 @@ export function ProjectSection({ onError }: { onError: (m: string) => void }) {
   const [form, setForm] = useState<Form | null>(null);
   const [rec, setRec] = useState<{ id: string; kind: ProjectEventKind; status: ProjectEventStatus; detail: string } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  // 채팅 링크(/tasks?handoff=ID#projects)로 오면 문서를 바로 연다
+  const [deep] = useState(() => new URLSearchParams(location.search).get('handoff'));
+  const [panel, setPanel] = useState<{ id: string; kind: 'handoff' | 'rel' } | null>(deep ? { id: deep, kind: 'handoff' } : null);
   const load = () =>
     api<ListDto>('/api/projects')
       .then((x) => {
@@ -41,7 +46,7 @@ export function ProjectSection({ onError }: { onError: (m: string) => void }) {
       .catch((e) => setOff((e as Error).message));
   useEffect(() => {
     // /tasks#projects 바로가기: 지연 로드된 뒤 그 위치로
-    void load().then(() => location.hash === '#projects' && document.getElementById('projects')?.scrollIntoView({ block: 'start' }));
+    void load().then(() => location.hash === '#projects' && requestAnimationFrame(() => (document.querySelector('#projects .rel-panel') ?? document.getElementById('projects'))?.scrollIntoView({ block: 'start' })));
   }, []);
   const call = async (p: Promise<unknown>) => {
     try {
@@ -139,7 +144,7 @@ export function ProjectSection({ onError }: { onError: (m: string) => void }) {
       <ul className="lines">
         {d?.items.map((p) => (
           <li key={p.id}>
-            <details className="line">
+            <details className="line" open={deep === p.id || undefined}>
               <summary>
                 <span className="line-main">
                   {p.name}
@@ -154,6 +159,7 @@ export function ProjectSection({ onError }: { onError: (m: string) => void }) {
                   </p>
                 )}
                 {p.recommend && <p className="note">{T.why(p.recommend.why)}</p>}
+                <p className="note">{p.lastVerified ? T.lastVerified(p.lastVerified.label, when(p.lastVerified.at), p.lastVerified.detail) : T.noVerified}</p>
                 <ul className="lines">
                   {[...Object.values(p.stages), ...(p.workflow ? [p.workflow] : []), ...(p.hq ? [p.hq] : [])].map((s) => (
                     <li key={s.label} className="line line-flat">
@@ -233,6 +239,7 @@ export function ProjectSection({ onError }: { onError: (m: string) => void }) {
                     ))}
                   </ul>
                 )}
+                {panel?.id === p.id && (panel.kind === 'handoff' ? <HandoffPanel projectId={p.id} onClose={() => setPanel(null)} onChanged={() => void load()} /> : <RelationPanel type="project" id={p.id} onClose={() => setPanel(null)} onChanged={() => void load()} />)}
                 {confirm === p.id ? (
                   <div className="line-actions confirm" role="group" aria-label={T.deleteConfirm}>
                     <span className="mono">{T.deleteConfirm}</span>
@@ -245,6 +252,12 @@ export function ProjectSection({ onError }: { onError: (m: string) => void }) {
                   </div>
                 ) : (
                   <div className="line-actions">
+                    <button type="button" className="btn btn-sm" onClick={() => setPanel({ id: p.id, kind: 'handoff' })}>
+                      {COPY.devHandoff.open}
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={() => setPanel({ id: p.id, kind: 'rel' })}>
+                      {COPY.relations.open}
+                    </button>
                     <button type="button" className="btn btn-sm" onClick={() => setRec({ id: p.id, kind: 'deploy', status: 'ok', detail: '' })}>
                       {T.record}
                     </button>

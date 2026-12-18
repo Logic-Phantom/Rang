@@ -1,6 +1,6 @@
 // 생활(랭 4.0): Inbox(확인 후 저장) · 다가오는 일 · 생활 장부 · 사람·날짜 · 가격 감시 · 설정.
 // 원본 파일은 서버에 보내지 않는다: 이미지는 브라우저에서 줄여 한 장만, .eml·.txt 는 글자만 보낸다.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   DATE_KINDS,
   DATE_KIND_LABEL,
@@ -33,6 +33,23 @@ import { parseEml } from '@shared/eml';
 import { COPY } from '@/copy';
 import { api, ApiError } from '@/lib/api';
 import { PageHead } from './PageHead';
+
+const RelationPanel = lazy(() => import('./RelationPanel').then((m) => ({ default: m.RelationPanel })));
+/** 장부·사람·가격 감시 줄에 붙는 관계 보기(눌러야 불러온다) */
+function Rel({ type, id, name }: { type: 'life' | 'person' | 'price'; id: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  return open ? (
+    <div className="rel-slot">
+      <Suspense fallback={<p className="mono note">{COPY.relations.loading}</p>}>
+        <RelationPanel type={type} id={id} onClose={() => setOpen(false)} />
+      </Suspense>
+    </div>
+  ) : (
+    <button className="btn btn-sm" type="button" aria-label={COPY.relations.openOf(name)} onClick={() => setOpen(true)}>
+      {COPY.relations.open}
+    </button>
+  );
+}
 
 type Tab = keyof typeof COPY.life.tabs;
 type Target = keyof typeof COPY.life.targets;
@@ -632,6 +649,7 @@ function RecordsTab({ fail }: TabProps) {
                 {L.end}
               </button>
             </div>
+            <Rel type="life" id={r.id} name={r.name} />
             {ret?.id === r.id && (
               <div className="card" role="group" aria-label={L.returnDone}>
                 <p className="note">{L.returnPlan(ret.reminders)}</p>
@@ -805,6 +823,7 @@ function PeopleTab({ fail }: TabProps) {
                 {L.addDate}
               </button>
             </div>
+            <Rel type="person" id={p.id} name={p.displayName} />
           </li>
         ))}
       </ul>
@@ -911,6 +930,7 @@ function PriceTab({ fail, setNote }: TabProps) {
                 {L.remove}
               </button>
             </div>
+            <Rel type="price" id={p.id} name={p.name} />
           </li>
         ))}
       </ul>

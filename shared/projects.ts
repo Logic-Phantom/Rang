@@ -55,5 +55,7 @@ export interface ProjectOverviewDto extends ProjectDto {
   /** 확인할 수 없는 것(비공개 저장소·로컬 미커밋 변경 등)과 이유 */
   cannotVerify: string[];
   recommend: { action: string; why: string } | null;
+  /** 마지막으로 성공을 확인한 것(테스트·운영 확인). 프로젝트를 닫아도 남는다 */
+  lastVerified: { label: string; at: string; detail: string | null } | null;
   events: ProjectEventDto[];
 }
