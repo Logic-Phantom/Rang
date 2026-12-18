@@ -40,7 +40,8 @@ export function ProjectSection({ onError }: { onError: (m: string) => void }) {
       })
       .catch((e) => setOff((e as Error).message));
   useEffect(() => {
-    void load();
+    // /tasks#projects 바로가기: 지연 로드된 뒤 그 위치로
+    void load().then(() => location.hash === '#projects' && document.getElementById('projects')?.scrollIntoView({ block: 'start' }));
   }, []);
   const call = async (p: Promise<unknown>) => {
     try {

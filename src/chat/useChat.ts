@@ -162,7 +162,8 @@ export function useChat(opts: { tts: boolean }) {
           // 화면 글은 그대로 두고, 읽을 때만 짧게. 승인 카드는 무엇을 할지 읽어 준다
           const say = c ? spokenApproval(c, voiceOk) : spokenText(full);
           await speak(say, { followUpMs: c && voiceOk ? Math.max(followUp(), 15_000) : followUp() });
-        } else face.rest();
+        } else if (c && c.status === 'awaiting_approval') face.set('waiting');
+        else face.rest();
       } catch (err) {
         if ((err as Error).name === 'AbortError') return;
         const msg = err instanceof ApiError ? err.message : '연결이 끊겼습니다. 잠시 후 다시 물어봐 주세요.';

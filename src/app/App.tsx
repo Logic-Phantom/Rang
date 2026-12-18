@@ -10,13 +10,14 @@ import { Console } from './Console';
 import { Login } from './Login';
 import { PairApprovePage, PairClaimPage } from './PairPage';
 import { safeNext } from './pairing';
-import { MemoryPage } from './MemoryPage';
-import { SettingsPage } from './SettingsPage';
-import { TasksPage } from './TasksPage';
 import { TopBar } from './TopBar';
 import { useSession } from './session';
 
 // 생활 화면은 처음 화면 예산(JS)에 넣지 않고 열 때 불러온다
+// R50-06: 첫 화면(콘솔) 밖 화면은 지연 로드(초기 JS 120KB gzip 예산)
+const TasksPage = lazy(() => import('./TasksPage').then((m) => ({ default: m.TasksPage })));
+const MemoryPage = lazy(() => import('./MemoryPage').then((m) => ({ default: m.MemoryPage })));
+const SettingsPage = lazy(() => import('./SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const LifePage = lazy(() => import('./LifePage').then((m) => ({ default: m.LifePage })));
 const TodayPage = lazy(() => import('./TodayPage').then((m) => ({ default: m.TodayPage })));
 const HistoryPage = lazy(() => import('./HistoryPage').then((m) => ({ default: m.HistoryPage })));
@@ -33,6 +34,17 @@ export function App() {
   useEffect(() => {
     if (!modes.policy.tts) stopSpeaking();
   }, [modes.policy.tts]);
+  // R50-06: 오프라인이면 두상도 저비용 정지 표현
+  useEffect(() => {
+    const sync = () => face.setOffline(!navigator.onLine);
+    sync();
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
 
   useEffect(() => {
     // 이어받기(/pair/claim)는 로그인 전에 열리는 화면이다. 승인 화면(/pair)은 로그인한 뒤 다시 돌아온다
@@ -86,11 +98,15 @@ export function App() {
       ) : route === '/login' || !session?.authenticated ? (
         <Login demo={session?.mode === 'demo'} />
       ) : route === '/tasks' ? (
-        <TasksPage />
+        <Suspense fallback={<div className="page" aria-busy="true" />}>
+          <TasksPage />
+        </Suspense>
       ) : route === '/memory' ? (
-        <Masked>
-          <MemoryPage />
-        </Masked>
+        <Suspense fallback={<div className="page" aria-busy="true" />}>
+          <Masked>
+            <MemoryPage />
+          </Masked>
+        </Suspense>
       ) : route === '/life' ? (
         <Suspense fallback={<div className="page" aria-busy="true" />}>
           <Masked>
@@ -108,7 +124,9 @@ export function App() {
           </Masked>
         </Suspense>
       ) : route === '/settings' ? (
-        <SettingsPage session={session} />
+        <Suspense fallback={<div className="page" aria-busy="true" />}>
+          <SettingsPage session={session} />
+        </Suspense>
       ) : route === '/pair' ? (
         <PairApprovePage />
       ) : (

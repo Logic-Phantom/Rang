@@ -38,6 +38,10 @@ export interface AgentInput {
   session?: string | null;
 }
 
+/** R50-06: 찾기 도구는 SEARCHING(좌우 시선), 그 밖의 실행은 WORKING */
+const SEARCH_TOOLS = /^(web_search|research|research_compare|memory_recall|history_search|about_me|knowledge_search|timeline_search|inbox_search|situation_check)$/;
+export const faceFor = (tool: string): 'searching' | 'working' => (SEARCH_TOOLS.test(tool) ? 'searching' : 'working');
+
 export const AUTO_ALLOWED_KEY = 'agent.autoAllowed';
 
 /** 하루 예산 80%에 닿으면 절약 모드(규칙 기반 우선, LLM 호출 안 함) */
@@ -301,7 +305,7 @@ export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: strin
 
 async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Record<string, unknown>, provider: string, final = true): AsyncGenerator<ChatEvent> {
   const tool = getTool(toolName);
-  yield { type: 'state', state: 'working', tool: tool?.label ?? toolName };
+  yield { type: 'state', state: faceFor(toolName), tool: tool?.label ?? toolName };
   const r = await step(ctx, toolName, args);
   let text: string;
   let sources: SourceChip[] = [];
@@ -367,7 +371,7 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
       }
       for (const call of res.toolCalls.slice(0, 2)) {
         const tool = getTool(call.name);
-        yield { type: 'state', state: 'working', tool: tool?.label ?? call.name };
+        yield { type: 'state', state: faceFor(call.name), tool: tool?.label ?? call.name };
         const r = await step(ctx, call.name, call.arguments);
         if (r.kind === 'approval' || r.kind === 'blocked') {
           // 승인·차단은 LLM 문장 없이 바로 카드로 끝낸다

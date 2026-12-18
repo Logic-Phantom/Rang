@@ -123,6 +123,7 @@ export function Login({ demo }: { demo: boolean }) {
         look="pixel"
         frame={[0, 0.02, 0.86]}
         onTap={() => void startQr()}
+        onQr={() => void startQr()}
         qrRatio={wide ? 0.46 : 0.6}
         qrCaption={pair ? COPY.pair.loginWait(fmtLeft(left)) : undefined}
       />

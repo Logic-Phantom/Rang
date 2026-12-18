@@ -14,7 +14,7 @@ export interface Verification {
 const sameInstant = (a?: string | null, b?: string | null) => !!a && !!b && new Date(a).getTime() === new Date(b).getTime();
 
 /** 이 도구 결과를 다시 확인해야 하는지(외부 쓰기·내부 저장) */
-export const VERIFIED_TOOLS = new Set(['calendar_create', 'calendar_update', 'calendar_delete', 'workflow_rerun', 'reminder', 'inbox_add']);
+export const VERIFIED_TOOLS = new Set(['calendar_create', 'calendar_update', 'calendar_delete', 'workflow_rerun', 'reminder', 'inbox_add', 'schedule_apply']);
 
 export async function verifyAfterRun(env: Env, deps: AppDeps, tool: string, args: Record<string, unknown>, out: ToolOutput): Promise<Verification> {
   const f = (out.facts && typeof out.facts === 'object' && !Array.isArray(out.facts) ? out.facts : {}) as Record<string, unknown>;
@@ -34,6 +34,14 @@ export async function verifyAfterRun(env: Env, deps: AppDeps, tool: string, args
         if (typeof args.start === 'string' && !args.allDay && !sameInstant(e.start, args.start)) diffs.push('시작 시각');
         if (typeof args.end === 'string' && !args.allDay && !sameInstant(e.end, args.end)) diffs.push('끝 시각');
         return diffs.length ? { status: 'mismatch', detail: `다시 조회한 일정의 ${diffs.join('·')}이(가) 요청과 다름` } : { status: 'verified', detail: '캐시 없이 다시 조회해 id·제목·시각 일치 확인' };
+      }
+      case 'schedule_apply': {
+        const ids = Array.isArray(f.eventIds) ? (f.eventIds as string[]) : [];
+        const parts = Array.isArray(args.parts) ? (args.parts as { start: string; end: string }[]) : [];
+        if (!ids.length || ids.length !== parts.length) return { status: 'unknown', detail: '만든 일정 수를 확인할 수 없음' };
+        const got = await Promise.all(ids.map((id) => getEvent(env, deps, id)));
+        const bad = got.filter((e, i) => !e || !sameInstant(e.start, parts[i]!.start) || !sameInstant(e.end, parts[i]!.end)).length;
+        return bad ? { status: 'mismatch', detail: `다시 조회한 일정 ${bad}개가 없거나 시각이 다름` } : { status: 'verified', detail: `캐시 없이 다시 조회해 일정 ${ids.length}개의 시각 일치 확인` };
       }
       case 'calendar_delete': {
         const id = String(args.eventId ?? '');

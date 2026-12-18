@@ -400,10 +400,10 @@ export function lastSpokenText(): { text: string; endedAt: number } | null {
 export async function speak(text: string, opt: { followUpMs?: number } = {}): Promise<void> {
   if (!speechSupport.tts() || !text.trim()) return;
   // 랭 5.0(R50-04): 회의·수면·프라이버시 모드면 읽지 않는다(글만)
-  if (!modePolicyNow().tts) return;
+  if (!modePolicyNow().tts) return face.rest();
   lastSpoken = { text, endedAt: Number.POSITIVE_INFINITY };
   const voice = await voiceReady();
-  if (!voice) return; // 한국어 음성이 없으면 글만 보여 준다
+  if (!voice) return face.rest(); // 한국어 음성이 없으면 글만 보여 준다
   speechSynthesis.cancel();
   pauseWake();
   await new Promise<void>((resolve) => {

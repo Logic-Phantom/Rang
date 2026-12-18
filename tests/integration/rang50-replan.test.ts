@@ -58,7 +58,9 @@ describe('R50-02 대화·승인', () => {
     const card = cardOf((await h.chat('범위 늘려서 잡아줘')) as Ev[])!;
     expect(card.what).toContain('요청 범위 밖까지 늘림');
     expect(g.state.posts).toBe(0); // 승인 전 쓰기 0
-    expect((await h.request('POST', `/api/tasks/${card.id}/approve`)).status).toBe(200);
+    const ap = await h.request('POST', `/api/tasks/${card.id}/approve`);
+    expect(ap.status).toBe(200);
+    expect(((await ap.json()) as { data: { verify: string } }).data.verify).toBe('verified'); // 쓴 뒤 다시 읽어 확인
     expect(g.state.posts).toBe(1);
     const made = g.state.events.find((e) => e.summary === '블로그 작업')!;
     expect(made.start.dateTime && new Date(made.start.dateTime).toISOString()).toBe('2026-12-19T06:30:00.000Z');

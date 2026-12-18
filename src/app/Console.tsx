@@ -1,7 +1,7 @@
 // 콘솔: 왼쪽 7열(인사 → 두상 → 판독값 한 줄), 오른쪽 5열 대화(입력창은 패널 맨 아래 고정).
 // 휴대폰: 인사 → 두상(40vh) → 판독값 가로 스크롤 → 대화 시트(기본은 최근 메시지 1개) → 하단 고정 입력.
 import { FRESH_LABEL, freshLine } from '@shared/freshness';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { HEALTH_STATE_LABEL, type AgentOverviewDto, type Readout } from '@shared/types';
 import type { DialogStateDto } from '@shared/dialog';
 import type { LifeOverviewDto } from '@shared/life';
@@ -9,7 +9,7 @@ import { COPY } from '@/copy';
 import { Message } from '@/chat/Message';
 import { useChat } from '@/chat/useChat';
 import { face, useFaceQr, useFaceState } from '@/face/controller';
-import { draft } from '@/live/draft';
+import { draft, publicLabel } from '@/live/draft';
 import { kstHour } from '@/lib/time';
 import { api } from '@/lib/api';
 import { takeHandoff } from '@/lib/composeHandoff';
@@ -18,6 +18,8 @@ import { pauseWake, resumeWake, speechSupport, startDictation, startWakeWord, st
 import { FaceStage } from './FaceStage';
 import { fmtLeft, usePoll, useSecondsLeft } from './pairing';
 import type { SessionDto } from './session';
+
+const TodayPeek = lazy(() => import('./TodayPeek'));
 
 const fmtKstShort = (iso: string) => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 
@@ -135,6 +137,27 @@ export function Console({ session }: { session: SessionDto }) {
     if (!busy) setTimeout(() => face.current() === 'listening' && face.rest(), 600);
   };
 
+  // R50-06 두상 조작: 탭 = 말하기 시작/끝(말하는 중이면 음성 중단), 이중 탭 = 작업 요약, 길게 누르기 = 누르는 동안 말하기, 아래로 당기기 = 브리핑
+  // 화면을 떠나면 받아쓰기(마이크)를 놓는다
+  useEffect(
+    () => () => {
+      dictRef.current?.stop();
+      dictRef.current = null;
+    },
+    [],
+  );
+  const faceTap = () => {
+    if (face.current() === 'speaking' || (typeof speechSynthesis !== 'undefined' && speechSynthesis.speaking)) {
+      stopSpeaking();
+      face.rest();
+      return;
+    }
+    if (dictRef.current) endTalk();
+    else beginTalk();
+  };
+  const askSummary = () => void send(COPY.gesture.summaryAsk, false);
+  const askBriefing = () => void send(COPY.gesture.briefingAsk, false);
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const t = text;
@@ -151,7 +174,7 @@ export function Console({ session }: { session: SessionDto }) {
     readoutsRef.current.querySelectorAll('.readout').forEach((el) => draft.build(el));
   }, [readouts]);
   useEffect(() => {
-    if (state === 'working' && tool && runRef.current) draft.mark('tool', runRef.current, COPY.chat.running(tool));
+    if ((state === 'working' || state === 'searching') && tool && runRef.current) draft.mark('tool', runRef.current, COPY.chat.running(publicLabel(tool)));
     else draft.unmark('tool');
   }, [state, tool]);
   useEffect(() => () => draft.unmark('tool'), []);
@@ -215,15 +238,33 @@ export function Console({ session }: { session: SessionDto }) {
         <FaceStage
           className="console-face"
           frame={[0, 0.02, 1.08]}
-          onTap={() => void startHandoff()}
+          onTap={faceTap}
+          gestures={{ onDouble: askSummary, onLongStart: beginTalk, onLongEnd: () => endTalk(), onPull: askBriefing }}
           qrCaption={handoff ? COPY.pair.handoffLeft(fmtLeft(handoffLeft)) : undefined}
         />
+        <div className="face-actions mono" role="group" aria-label={COPY.gesture.label}>
+          <button type="button" aria-pressed={listening} onClick={faceTap} title={COPY.gesture.tapTip}>
+            {listening ? COPY.gesture.stopTalk : COPY.gesture.talk}
+          </button>
+          <button type="button" onClick={askSummary} title={COPY.gesture.doubleTip}>
+            {COPY.gesture.summary}
+          </button>
+          <button type="button" onClick={askBriefing} title={COPY.gesture.pullTip}>
+            {COPY.gesture.briefing}
+          </button>
+          <button type="button" onClick={() => face.front()} title={COPY.gesture.frontTip}>
+            {COPY.gesture.front}
+          </button>
+          <button type="button" onClick={() => void startHandoff()}>
+            {COPY.gesture.qr}
+          </button>
+        </div>
         <div className="readouts mono" ref={readoutsRef} aria-label={COPY.chat.readouts}>
-          {state === 'working' && tool && (
+          {(state === 'working' || state === 'searching') && tool && (
             <span className="readout readout-run" ref={runRef}>
-              <span className="r-label">RUNNING</span>
-              <b className="r-value">{tool}</b>
-              <span className="r-delta">{COPY.stateSr.working}</span>
+              <span className="r-label">{COPY.state[state]}</span>
+              <b className="r-value">{publicLabel(tool)}</b>
+              <span className="r-delta">{COPY.stateSr[state]}</span>
             </span>
           )}
           {[...agentReadouts(overview), ...lifeReadouts(life)].map((r) => (
@@ -255,6 +296,9 @@ export function Console({ session }: { session: SessionDto }) {
         <button className="grabber" type="button" aria-label={expanded ? COPY.chat.sheetClose : COPY.chat.sheetOpen} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
           <span aria-hidden="true" />
         </button>
+        <Suspense fallback={null}>
+          <TodayPeek />
+        </Suspense>
         <div className="log" ref={logRef} aria-live="polite" aria-label={COPY.chat.log}>
           {messages.length === 0 && (
             <div className="examples">

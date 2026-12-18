@@ -3,7 +3,8 @@ import type { Freshness } from './freshness';
 // 문자열 값은 D1에 그대로 저장되므로 바꾸지 않는다.
 
 // ---------------- 얼굴 상태 ----------------
-export const FACE_STATES = ['idle', 'listening', 'thinking', 'working', 'speaking', 'alert'] as const;
+// 랭 5.0(R50-06): 앞 6개(기존 상태·debug 1~6)는 그대로, 뒤에 찾기·승인 대기·검증·성공·오프라인을 더한다
+export const FACE_STATES = ['idle', 'listening', 'thinking', 'working', 'speaking', 'alert', 'searching', 'waiting', 'verifying', 'success', 'offline'] as const;
 export type FaceState = (typeof FACE_STATES)[number];
 export const FACE_STATE_LABEL: Record<FaceState, string> = {
   idle: '대기',
@@ -12,6 +13,11 @@ export const FACE_STATE_LABEL: Record<FaceState, string> = {
   working: '작업 중',
   speaking: '말하는 중',
   alert: '확인 필요',
+  searching: '찾는 중',
+  waiting: '승인 대기',
+  verifying: '확인 중',
+  success: '완료 확인',
+  offline: '오프라인',
 };
 
 // ---------------- 위험 등급 (AutoMateHQ policy.ts 와 같은 정의) ----------------
@@ -56,6 +62,8 @@ export interface TaskDto {
   dueAt: string | null;
   createdAt: string;
   events: TaskEventDto[];
+  /** 승인 응답에만: 실행 뒤 다시 읽어 확인한 결과(verified | mismatch | unknown | pending | not_needed) */
+  verify?: string | null;
 }
 
 // ---------------- 출처 칩 ----------------

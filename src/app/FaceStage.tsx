@@ -6,6 +6,7 @@ import { FACE_STATES, type FaceState } from '@shared/types';
 import { COPY } from '@/copy';
 import { face, useFaceQr, useFaceState } from '@/face/controller';
 import { isTap } from '@/face/tap';
+import { GestureRecognizer, type GestureEvent } from '@/face/gestures';
 import { draft } from '@/live/draft';
 import type { FaceStats, RenderMode } from '@/face/FaceEngine';
 import type { FaceLook, QualityTier } from '@/face/quality';
@@ -20,15 +21,19 @@ interface Props {
   /** 두상 모양(기본 chrome). 화면 전체를 덮는 로그인은 pixel(가볍다) */
   look?: FaceLook;
   className?: string;
-  /** 두상을 탭했을 때(QR 이 떠 있지 않을 때만). 있으면 "탭하면 QR" 안내가 붙는다 */
+  /** 두상을 탭했을 때(QR 이 떠 있지 않을 때만) */
   onTap?: () => void;
+  /** R50-06: 이중 탭·길게 누르기(시작/끝)·아래로 당기기. 하나라도 있으면 판별기가 탭을 맡는다 */
+  gestures?: { onDouble?: () => void; onLongStart?: () => void; onLongEnd?: (cancelled: boolean) => void; onPull?: () => void };
+  /** 있으면 두상 아래 "탭하면 QR" 버튼(키보드로도) */
+  onQr?: () => void;
   /** QR 한 변 = 캔버스 짧은 변 × 이 값 */
   qrRatio?: number;
   /** QR 아래 한 줄(남은 시간·안내). 없으면 링크만 */
   qrCaption?: ReactNode;
 }
 
-export function FaceStage({ frame, variant = 'stage', look, className, onTap, qrRatio, qrCaption }: Props) {
+export function FaceStage({ frame, variant = 'stage', look, className, onTap, gestures, onQr, qrRatio, qrCaption }: Props) {
   const icon = variant === 'icon';
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
@@ -39,6 +44,9 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
   const qr = useFaceQr();
   const tapRef = useRef(onTap);
   tapRef.current = onTap;
+  const gRef = useRef(gestures);
+  gRef.current = gestures;
+  const hasGestures = !!gestures;
   const ratioRef = useRef(qrRatio);
   ratioRef.current = qrRatio;
   useEffect(() => {
@@ -136,6 +144,23 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
     let last: { x: number; y: number; id: number } | null = null;
     // 탭 판정용: 누른 위치·시각(잡지 않은 누름도 기록한다 — QR 이 떠 있으면 어디를 탭해도 닫힌다)
     let press: { x: number; y: number; at: number; id: number } | null = null;
+    // R50-06: 판별기(탭·이중 탭·길게 누르기·당기기). 회전은 기존 잡아 돌리기가 그대로 맡는다
+    const rec = hasGestures
+      ? new GestureRecognizer(
+          (ev: GestureEvent) => {
+            const g = gRef.current;
+            if (ev.type === 'tap') tapRef.current?.();
+            else if (ev.type === 'double') g?.onDouble?.();
+            else if (ev.type === 'longStart') g?.onLongStart?.();
+            else if (ev.type === 'longEnd') g?.onLongEnd?.(ev.cancelled);
+            else if (ev.type === 'pull') {
+              face.engine?.release();
+              g?.onPull?.();
+            }
+          },
+          { double: !!gRef.current?.onDouble, long: !!gRef.current?.onLongStart },
+        )
+      : null;
     const onHead = (e: PointerEvent) => {
       const r = face.engine?.getFaceRect();
       if (!r) return false;
@@ -150,6 +175,7 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
       if (e.button !== 0) return;
       const qrOn = face.qrState().text !== null;
       if (qrOn || (tapRef.current && onHead(e))) press = { x: e.clientX, y: e.clientY, at: performance.now(), id: e.pointerId };
+      if (rec && !qrOn && onHead(e)) rec.down(e.pointerId, e.clientX, e.clientY, performance.now());
       if (qrOn || !onHead(e) || !face.engine) return;
       last = { x: e.clientX, y: e.clientY, id: e.pointerId };
       face.engine.grab();
@@ -157,6 +183,7 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
       c.classList.add('grabbing');
     };
     const move = (e: PointerEvent) => {
+      rec?.move(e.pointerId, e.clientX, e.clientY);
       if (last && e.pointerId === last.id) {
         face.engine?.drag(e.clientX - last.x, e.pointerType === 'touch' ? 0 : e.clientY - last.y);
         last = { x: e.clientX, y: e.clientY, id: e.pointerId };
@@ -168,8 +195,12 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
         press = null;
         if (e.type === 'pointerup' && isTap(e.clientX - p.x, e.clientY - p.y, performance.now() - p.at)) {
           if (face.qrState().text !== null) face.qrHide();
-          else tapRef.current?.();
+          else if (!rec) tapRef.current?.();
         }
+      }
+      if (rec) {
+        if (e.type === 'pointercancel') rec.cancel(e.pointerId);
+        else rec.up(e.pointerId, e.clientX, e.clientY, performance.now());
       }
       if (!last || e.pointerId !== last.id) return;
       last = null;
@@ -185,8 +216,9 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
       c.removeEventListener('pointermove', move);
       c.removeEventListener('pointerup', up);
       c.removeEventListener('pointercancel', up);
+      rec?.dispose();
     };
-  }, [failed, icon]);
+  }, [failed, icon, hasGestures]);
 
   // 디버그: 1~6 상태, M 모드, G 글자 세트, W 호출 연출
   useEffect(() => {
@@ -196,7 +228,10 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       const n = Number(e.key);
+      // 기존 1~6 그대로, 추가 상태는 7·8·9·0·-
+      const extra: Record<string, number> = { '7': 6, '8': 7, '9': 8, '0': 9, '-': 10 };
       if (n >= 1 && n <= 6) face.set(FACE_STATES[n - 1]!);
+      else if (e.key in extra) face.set(FACE_STATES[extra[e.key]!]!);
       const eng = face.engine;
       if (e.key === 'm' && eng) face.mode(modes[(modes.indexOf(eng.getMode()) + 1) % 3]!);
       if (e.key === 'g') {
@@ -242,7 +277,7 @@ export function FaceStage({ frame, variant = 'stage', look, className, onTap, qr
           {tool ? `, ${tool}` : ''}
         </p>
       )}
-      {!icon && <QrBar text={qr.text} caption={qrCaption} onTap={onTap} />}
+      {!icon && <QrBar text={qr.text} caption={qrCaption} onTap={onQr} />}
       {debug && !icon && <DebugPanel state={state} stats={stats} />}
     </div>
   );

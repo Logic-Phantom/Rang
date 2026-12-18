@@ -1895,3 +1895,58 @@ html.face-debug .stage {
 .line-body {
   padding: 8px 0 12px;
 }
+
+/* R50-06: 두상 조작의 버튼 대안 — 두상 아래 한 줄(두상 위에 글자를 겹치지 않는다), 작은 화면에서는 줄바꿈 */
+.face-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+  margin: 4px 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.face-actions button {
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--mute);
+  cursor: pointer;
+  min-height: 32px;
+}
+.face-actions button:hover,
+.face-actions button:focus-visible,
+.face-actions button[aria-pressed='true'] {
+  color: var(--ink);
+}
+.state[data-state='searching'] .dot,
+.state[data-state='verifying'] .dot,
+.state[data-state='waiting'] .dot {
+  animation: none;
+  opacity: 0.8;
+}
+.state[data-state='offline'] {
+  color: var(--mute);
+}
+
+/* R50-06: 콘솔 펼침 영역의 오늘 계획. 작은 화면에서는 시트를 펼쳤을 때만 */
+.today-peek {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.today-peek summary {
+  min-height: 32px;
+  cursor: pointer;
+}
+.today-peek ul {
+  margin: 8px 0;
+  padding-left: 16px;
+}
+@media (max-width: 1023px) {
+  .console[data-expanded='false'] .today-peek {
+    display: none;
+  }
+  .console[data-expanded='true'] .today-peek {
+    margin-right: 80px;
+  }
+}

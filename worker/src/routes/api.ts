@@ -203,6 +203,7 @@ export function apiRoutes(deps: AppDeps) {
     if (!claimed) throw conflict('이미 처리된 작업입니다.');
     await addTaskEvent(c.env.DB, now, row.id, 'approved', voice ? '승인함(음성)' : '승인함');
     await audit(c.env.DB, now, voice ? 'task.approve.voice' : 'task.approve', row.id, row.tool);
+    let verified: string | null = null; // 화면의 성공 연출은 이 값이 verified 일 때만
     try {
       const args = JSON.parse(row.plan_json) as Record<string, unknown>;
       const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, args, row.id);
@@ -210,6 +211,7 @@ export function apiRoutes(deps: AppDeps) {
       // 랭 4.1: 실행 결과를 캐시 없이 다시 읽어 확인한다(성공이라 말하기 전에)
       const verify = await verifyAfterRun(c.env, deps, row.tool, args, out);
       await recordCardVerification(c.env, row.id, verify.status, verify.detail);
+      verified = verify.status;
       if (verify.status === 'mismatch' || verify.status === 'unknown') {
         out.text = `${out.text}\n확인 결과: ${VERIFY_LABEL[verify.status]} — ${verify.detail}`.trim();
         out.alert = true;
@@ -230,7 +232,7 @@ export function apiRoutes(deps: AppDeps) {
       await setTaskStatus(c.env.DB, deps.now(), row.id, 'failed');
       await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok: false, text: `실행 실패: ${redact((err as Error).message, 120)}`, voice }).catch(() => undefined);
     }
-    return c.json({ ok: true, data: await getTask(c.env.DB, row.id) });
+    return c.json({ ok: true, data: { ...(await getTask(c.env.DB, row.id)), verify: verified } });
   });
 
   app.post('/api/tasks/:id/reject', async (c) => {

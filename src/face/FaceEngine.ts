@@ -290,7 +290,8 @@ export class FaceEngine {
     if (state === 'alert' && this.state !== 'alert' && this.animated) this.invertUntil = performance.now() + 200;
     if (state !== this.state && this.animated) {
       this.sweepStart = performance.now();
-      this.buildPulse = Math.max(this.buildPulse, 0.35);
+      // 성공은 "짧은 픽셀 정돈": 한 번 크게 흩었다가 다시 조립
+      this.buildPulse = Math.max(this.buildPulse, state === 'success' ? 0.75 : 0.35);
     }
     this.state = state;
     this.kick();
@@ -329,6 +330,15 @@ export class FaceEngine {
   release() {
     this.dragging = false;
     this.lastDragAt = performance.now();
+  }
+  /** R50-06 정면 복귀: 돌려 둔 두상을 바로 제자리(가장 가까운 바퀴)로 돌려보낸다 */
+  front() {
+    this.dragging = false;
+    this.dragVelYaw = 0;
+    this.dragVelPitch = 0;
+    this.lastDragAt = 0;
+    this.wakeUntil = Math.max(this.wakeUntil, performance.now() + 900);
+    this.kick();
   }
   isDragging() {
     return this.dragging;
@@ -588,7 +598,8 @@ export class FaceEngine {
   private readonly tick = (now: number) => {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.tick);
-    const minGap = 1000 / this.profile.fps - 2;
+    // 오프라인은 저비용: 초당 2장만
+    const minGap = (this.state === 'offline' ? 500 : 1000 / this.profile.fps) - 2;
     if (now - this.lastDraw < minGap) return;
     const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
@@ -609,8 +620,11 @@ export class FaceEngine {
     const driftPitch = Math.sin(t * 0.15 + 1.3) * p.drift * 0.4;
     // QR 이 보이는 동안은 호출어 때처럼 정면으로 고정(시선·흔들림 없음)
     const waking = now < this.wakeUntil || this.qrTarget > 0;
-    const targetYaw = waking ? -BASE_YAW : this.gaze.x * GAZE_MAX + driftYaw;
-    const targetPitch = waking ? -0.03 : -this.gaze.y * GAZE_MAX * 0.6 + driftPitch;
+    // 찾기: 좌우로 천천히 살핀다 / 승인 대기·성공·오프라인: 정면 응시(커서를 따르지 않음)
+    const follow = 1 - Math.min(1, p.stare);
+    const sweepYaw = Math.sin(t * 1.7) * 0.32 * p.sweep;
+    const targetYaw = waking ? -BASE_YAW : (this.gaze.x * GAZE_MAX + driftYaw) * follow + sweepYaw - BASE_YAW * (1 - follow);
+    const targetPitch = waking ? -0.03 : (-this.gaze.y * GAZE_MAX * 0.6 + driftPitch) * follow - 0.03 * (1 - follow);
     const k = waking ? 38 : 9; // 무겁고 느리게
     const c = waking ? 8.5 : 6.5;
     this.yawVel += ((targetYaw - this.yaw) * k - this.yawVel * c) * dt;
