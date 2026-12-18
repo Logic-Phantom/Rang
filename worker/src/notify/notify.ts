@@ -8,6 +8,7 @@ import { run } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
 import { kstParts } from '../lib/time';
 import { newId } from '../lib/time';
+import { featureOn } from '../lib/features';
 
 export const NOTIFY_PREFS_KEY = 'notify.prefs';
 
@@ -32,19 +33,35 @@ export function isQuietHour(now: Date, prefs: Pick<NotifyPrefsDto, 'quietEnabled
 }
 
 export interface Delivery {
+  /** 제공자가 접수한 웹 푸시 수(기기 수신은 아님) */
   pushed: number;
+  /** 카카오가 접수함(수신 확인 아님) */
   kakao: boolean;
+  /** notifications 행 id(실제 수신은 delivered_at) */
+  id?: string;
 }
 
 /** 나에게 한 건 보낸다. 실패해도 예외를 던지지 않는다(다른 기능으로 장애가 번지지 않게). */
 export async function notifyMe(env: Env, deps: AppDeps, body: string, path = '/tasks'): Promise<Delivery> {
   const now = deps.now();
+  const id = newId('ntf');
   try {
-    await run(env.DB, `INSERT INTO notifications (id, body, url, created_at) VALUES (?,?,?,?)`, newId('ntf'), body.slice(0, 500), path, now.toISOString());
+    await run(env.DB, `INSERT INTO notifications (id, body, url, created_at) VALUES (?,?,?,?)`, id, body.slice(0, 500), path, now.toISOString());
   } catch (err) {
     console.error('notify_record_failed', (err as Error).message);
   }
-  const pushed = await sendPushAll(env, deps).catch(() => 0);
-  const kakao = await sendKakaoToMe(env, deps, body, env.PUBLIC_BASE_URL ? `${env.PUBLIC_BASE_URL}${path}` : null).catch(() => false);
-  return { pushed, kakao };
+  let pushErr = '';
+  const pushed = await sendPushAll(env, deps).catch((e) => {
+    pushErr = `push: ${(e as Error).message}`;
+    return 0;
+  });
+  let kakaoErr = '';
+  const kakao = await sendKakaoToMe(env, deps, body, env.PUBLIC_BASE_URL ? `${env.PUBLIC_BASE_URL}${path}` : null).catch((e) => {
+    kakaoErr = `kakao: ${(e as Error).message}`;
+    return false;
+  });
+  // 랭 4.1: 발송 요청(행) → 제공자 접수(이 열) → 실제 수신(기기가 내용을 가져간 delivered_at)을 따로 남긴다
+  if (await featureOn(env.DB, 'verify'))
+    await run(env.DB, `UPDATE notifications SET push_accepted = ?, kakao_accepted = ?, error = ? WHERE id = ?`, pushed, kakao ? 1 : 0, [pushErr, kakaoErr].filter(Boolean).join(' / ').slice(0, 200) || null, id).catch(() => undefined);
+  return { pushed, kakao, id };
 }

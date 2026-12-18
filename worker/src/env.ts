@@ -63,6 +63,8 @@ export interface Env {
   RANG_DISPATCH_TOKEN?: string;
   /** PC 러너(scripts/claude-runner.mjs)가 Claude 맡기기 줄에 들어오는 토큰. 없으면 맡기기를 끄고 claude.ai 링크만 준다 */
   RANG_RUNNER_TOKEN?: string;
+  /** 랭 4.1: 외부 무료 스케줄러가 감시 엔드포인트를 부를 때 쓰는 비밀(Authorization: Bearer). 없으면 외부 감시 끔 */
+  RANG_WATCH_SECRET?: string;
   GEMINI_API_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   KAKAO_REST_API_KEY?: string;

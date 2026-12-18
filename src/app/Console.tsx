@@ -1,5 +1,6 @@
 // 콘솔: 왼쪽 7열(인사 → 두상 → 판독값 한 줄), 오른쪽 5열 대화(입력창은 패널 맨 아래 고정).
 // 휴대폰: 인사 → 두상(40vh) → 판독값 가로 스크롤 → 대화 시트(기본은 최근 메시지 1개) → 하단 고정 입력.
+import { FRESH_LABEL, freshLine } from '@shared/freshness';
 import { useEffect, useRef, useState } from 'react';
 import { HEALTH_STATE_LABEL, type AgentOverviewDto, type Readout } from '@shared/types';
 import type { LifeOverviewDto } from '@shared/life';
@@ -15,6 +16,8 @@ import { pauseWake, resumeWake, speechSupport, startDictation, startWakeWord, st
 import { FaceStage } from './FaceStage';
 import { fmtLeft, usePoll, useSecondsLeft } from './pairing';
 import type { SessionDto } from './session';
+
+const fmtKstShort = (iso: string) => new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 
 const HANDOFF_OWNER = 'handoff';
 const HANDOFF_MS = 60_000;
@@ -236,10 +239,11 @@ export function Console({ session }: { session: SessionDto }) {
               onClick={r.href?.startsWith('/') ? linkHandler : undefined}
               target={r.href && !r.href.startsWith('/') ? '_blank' : undefined}
               rel="noopener noreferrer"
+              title={r.freshness ? freshLine(r.freshness, fmtKstShort) : undefined}
             >
               <span className="r-label">{r.label}</span>
               <b className="r-value">{r.value}</b>
-              <span className="r-delta">{COPY.readoutState[r.state]}</span>
+              <span className="r-delta">{r.freshness && r.freshness.state !== 'fresh' ? FRESH_LABEL[r.freshness.state] : COPY.readoutState[r.state]}</span>
             </a>
           ))}
         </div>

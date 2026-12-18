@@ -1,3 +1,4 @@
+import type { Freshness } from './freshness';
 // 프런트·Worker 공용 정의(타입·상수만 — zod 스키마는 shared/schemas.ts, 프런트 번들에 넣지 않음).
 // 문자열 값은 D1에 그대로 저장되므로 바꾸지 않는다.
 
@@ -104,6 +105,8 @@ export interface Readout {
   /** ok | stale(오늘 것 아님) | missing */
   state: 'ok' | 'stale' | 'missing';
   href: string | null;
+  /** 랭 4.1: 출처·관측 시각·최신/지연/만료/확인 불가 */
+  freshness?: Freshness;
 }
 
 // ---------------- 설정 ----------------

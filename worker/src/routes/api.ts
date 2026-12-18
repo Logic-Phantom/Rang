@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { chatInput, memoryInput, notifyPrefsInput, routineInput, routinePatchInput, settingsInput } from '../../../shared/schemas';
 import { MEMORY_CATEGORIES, MEMORY_IMPORTANCE } from '../../../shared/types';
 import { DEFAULT_SETTINGS, type Readout, type SettingsDto } from '../../../shared/types';
-import { ensureAgenda, pokeAgenda } from '../agenda/Agenda';
+import { ensureAgenda, pokeAgenda, watchAgenda } from '../agenda/Agenda';
 import { addHolding, deleteHolding, holdingInput, listHoldings } from '../agent/holdings';
 import { executeApproved, runAgent } from '../agent/loop';
 import { addTaskEvent, addUsage, checkMemory, createMemory, createTask, deleteMemory, getMemory, getTask, getTaskRow, listMemories, listTasks, memoryRejectReason, searchMemories, setTaskStatus, updateMemory } from '../agent/repo';
@@ -50,6 +50,8 @@ import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowled
 import { SETTINGS_KEY, logoutAll } from './auth';
 import { agent3Routes } from './agent3';
 import { lifeRoutes } from './life';
+import { FRESH_POLICY, freshnessOf, type Freshness } from '../../../shared/freshness';
+import { rang41PublicRoutes, rang41Routes, WATCH_EXTERNAL_PATH } from './rang41';
 import { pairSessionRoutes } from './pair';
 import { guardApproval, onApprovalResolved } from '../taskengine/control';
 import { checkCard, recordCardVerification, reissueCalendarCard } from '../verify/card';
@@ -58,6 +60,9 @@ import { VERIFY_LABEL, verifyAfterRun } from '../verify/check';
 async function settingsOf(env: Env): Promise<SettingsDto> {
   return { ...DEFAULT_SETTINGS, ...(await getSetting<Partial<SettingsDto>>(env.DB, SETTINGS_KEY, {})) };
 }
+
+/** isolate 마다 첫 판독값 요청에서 한 번 감시(배포 직후 점검) */
+const bootWatched = new WeakSet<object>();
 
 export function apiRoutes(deps: AppDeps) {
   const app = new Hono<{ Bindings: Env; Variables: AppVars }>();
@@ -71,8 +76,11 @@ export function apiRoutes(deps: AppDeps) {
     if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback' || p === '/api/calendar/callback') return next();
     // PC 러너: 로그인 세션 대신 RANG_RUNNER_TOKEN 으로만 들어온다(아래 각 경로에서 검사)
     if (p.startsWith('/api/claude/runner/')) return next();
+    // 랭 4.1 외부 감시: RANG_WATCH_SECRET 으로만(routes/rang41.ts)
+    if (p === WATCH_EXTERNAL_PATH) return next();
     return requireSession(deps.now)(c, next);
   });
+  rang41PublicRoutes(app, deps);
 
   // ---------------- 대화 ----------------
   app.post('/api/chat', async (c) => {
@@ -96,19 +104,32 @@ export function apiRoutes(deps: AppDeps) {
   app.get('/api/readouts', async (c) => {
     // 알람이 비어 있으면 건다(변화 감지·실행 추적·정리가 배포 뒤에도 스스로 돌기 시작하도록)
     await ensureAgenda(c.env).catch(() => undefined);
+    // 랭 4.1: isolate 첫 요청(배포 직후 포함)에 한 번 감시 — 늦은 알람·만료된 잠금 복구
+    if (!bootWatched.has(c.env.DB)) {
+      bootWatched.add(c.env.DB);
+      await watchAgenda(c.env, deps, 'boot').catch((err) => console.error('boot_watch_failed', (err as Error).message));
+    }
     const [brief, hq] = await Promise.all([loadBrief(c.env, deps), loadHq(c.env, deps)]);
     const s = brief.services;
     const out: Readout[] = [];
+    const nowR = deps.now();
+    // 랭 4.1: 판독값마다 출처·관측 시각·최신성. 최신이 아니면 값은 보이되 state 를 stale 로(현재 상태의 근거로 쓰지 않음)
+    const fr = (key: 'jarvis' | 'fixedcost' | 'chiply' | 'cheongyak', policy: keyof typeof FRESH_POLICY) => freshnessOf(`MorningBrief · ${s[key]?.name ?? key}`, s[key]?.fetchedAt ?? brief.generatedAt, nowR, FRESH_POLICY[policy]!, { fetchedAt: brief.generatedAt, error: brief.available ? null : brief.reason });
+    const st = (has: boolean, f: Freshness): Readout['state'] => (!has ? 'missing' : f.state === 'fresh' ? 'ok' : 'stale');
     const jd = s.jarvis?.digest;
     const lo = metric(jd, '최저');
     const hi = metric(jd, '최고');
-    out.push({ key: 'weather', label: '날씨', value: jd && lo !== null && hi !== null ? `${lo}°/${hi}°${/우산/.test(jd.headline) ? ' 우산' : ''}` : '확인 필요', state: jd ? 'ok' : 'missing', href: jd?.report_url ?? null });
+    const fW = fr('jarvis', 'brief');
+    out.push({ key: 'weather', label: '날씨', value: jd && lo !== null && hi !== null ? `${lo}°/${hi}°${/우산/.test(jd.headline) ? ' 우산' : ''}` : '확인 필요', state: st(!!jd && lo !== null, fW), href: jd?.report_url ?? null, freshness: fW });
     const fm = metric(s.fixedcost?.digest, '이번 달 예상');
-    out.push({ key: 'fixedcost', label: '고정비', value: fm !== null ? won(fm) : '확인 필요', state: fm !== null ? 'ok' : 'missing', href: s.fixedcost?.digest?.report_url ?? null });
+    const fF = fr('fixedcost', 'fixedcost');
+    out.push({ key: 'fixedcost', label: '고정비', value: fm !== null ? won(fm) : '확인 필요', state: st(fm !== null, fF), href: s.fixedcost?.digest?.report_url ?? null, freshness: fF });
     const sox = metric(s.chiply?.digest, 'SOX');
-    out.push({ key: 'sox', label: 'SOX', value: sox !== null ? `${sox < 0 ? '▼' : '▲'}${Math.abs(sox).toFixed(2)}%` : '확인 필요', state: sox !== null ? 'ok' : 'missing', href: s.chiply?.digest?.report_url ?? null });
+    const fS = fr('chiply', 'quote');
+    out.push({ key: 'sox', label: 'SOX', value: sox !== null ? `${sox < 0 ? '▼' : '▲'}${Math.abs(sox).toFixed(2)}%` : '확인 필요', state: st(sox !== null, fS), href: s.chiply?.digest?.report_url ?? null, freshness: fS });
     const cy = s.cheongyak?.digest;
-    out.push({ key: 'cheongyak', label: '청약', value: cy ? cy.headline.replace('청약 ', '') : '확인 필요', state: cy ? 'ok' : 'missing', href: cy?.report_url ?? null });
+    const fC = fr('cheongyak', 'cheongyak');
+    out.push({ key: 'cheongyak', label: '청약', value: cy ? cy.headline.replace('청약 ', '') : '확인 필요', state: st(!!cy, fC), href: cy?.report_url ?? null, freshness: fC });
     // 오늘 확인할 것: 확인 안 한 중요 변화 + 승인 대기 + 진행 중 실행(계산은 DB 만, 외부 호출 없음)
     const since = new Date(deps.now().getTime() - 48 * 3600_000).toISOString();
     const [crit, waiting, running] = await Promise.all([
@@ -118,7 +139,10 @@ export function apiRoutes(deps: AppDeps) {
     ]);
     const todo = crit.length + (waiting?.n ?? 0);
     out.push({ key: 'today', label: '확인', value: todo ? `${todo}건${running?.n ? ` · 실행 ${running.n}` : ''}` : running?.n ? `실행 ${running.n}` : '없음', state: crit.length ? 'missing' : 'ok', href: '/tasks' });
-    out.push({ key: 'hq', label: 'HQ', value: hq.available ? (hq.openIncidents.length ? `장애 ${hq.openIncidents.length}` : '정상') : '확인 필요', state: hq.available ? 'ok' : 'missing', href: hq.available ? hqLink('/') : null });
+    const fH = freshnessOf('AutoMateHQ', hq.available ? hq.generatedAt : null, nowR, FRESH_POLICY.hq!, { fetchedAt: hq.available ? hq.generatedAt : null, error: hq.available ? null : hq.reason });
+    // 오래된 스냅샷으로 "정상"이라고 하지 않는다(장애는 지연돼도 보여 줌)
+    const hqValue = !hq.available ? '확인 필요' : hq.openIncidents.length ? `장애 ${hq.openIncidents.length}${fH.state === 'fresh' ? '' : '(지연)'}` : fH.state === 'fresh' ? '정상' : '확인 필요';
+    out.push({ key: 'hq', label: 'HQ', value: hqValue, state: !hq.available ? 'missing' : fH.state === 'fresh' ? 'ok' : 'stale', href: hq.available ? hqLink('/') : null, freshness: fH });
     return c.json({ ok: true, data: out });
   });
 
@@ -483,6 +507,7 @@ export function apiRoutes(deps: AppDeps) {
   // ---------------- 랭 3.0 ----------------
   agent3Routes(app, deps);
   lifeRoutes(app, deps);
+  rang41Routes(app, deps);
 
   // ---------------- 기기 연결(QR) ----------------
   pairSessionRoutes(app, deps);

@@ -210,6 +210,10 @@ export const COPY = {
   },
 
   life: {
+    reachedStale: '목표 이하였음(오래된 가격, 다시 확인 필요)',
+    total: '배송비 포함',
+    shipUnknown: '배송비 모름(총액 미확정)',
+    nextCheck: (d: string) => `다음 확인 ${d}`,
     title: '생활',
     lead: '링크·문자·메일·사진을 넣으면 정리해서 확인을 받은 뒤 저장합니다. 주민번호·카드·계좌·비밀번호는 저장하지 않습니다.',
     tabs: { inbox: 'INBOX', upcoming: '다가오는 일', records: '생활 장부', people: '사람·날짜', price: '가격 감시', settings: '설정' },
@@ -507,6 +511,27 @@ export const COPY = {
       approval_waiting: '승인 카드가 오래 남았을 때',
     },
   },
+  watch: {
+    title: 'SCHEDULE WATCH',
+    failed: '스케줄 감시 상태를 불러오지 못했어요.',
+    never: '아직 감시 기록이 없어요.',
+    last: (at: string, src: string, ok: boolean, n: number) => `마지막 감시 ${at} · ${src} · ${ok ? '정상' : '오류'}${n ? ` · ${n}건 복구` : ''}`,
+    source: { alarm: '알람', ensure: '접속 확인', boot: '배포·시작 직후', scheduled: '예약 트리거', external: '외부 감시', app: '직접 점검' },
+    kind: { reminder: '알림', routine: '루틴', agent_task: '작업', job: '자동 점검' },
+    oldest: (k: string, min: number) => `가장 오래 늦은 일: ${k} ${min}분`,
+    noneLate: '늦은 일 없음',
+    externalOn: '외부 감시 연결됨(앱을 열지 않아도 늦은 알림을 찾아요).',
+    externalOff: '외부 감시 꺼짐. 앱 접속·알람만으로 점검해요(설정 방법: 문서 SETUP).',
+    quarantined: (until: string) => `반복 실패로 ${until}까지 쉼`,
+    locked: '실행 중',
+    retry: (n: number, at: string) => `실패 ${n}회 · 다시 ${at}`,
+    lastOk: (at: string) => `마지막 성공 ${at}`,
+    neverOk: '성공 기록 없음',
+    release: '다시 시도',
+    run: '알림 감시 점검',
+    running: '감시 점검 중…',
+  },
+
   system: {
     title: '시스템 상태',
     lead: '연결과 사용량을 점검합니다. 비밀값은 보이지 않고, 재발급·권한 변경·삭제 같은 복구는 랭이 직접 하지 않습니다.',

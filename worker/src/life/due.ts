@@ -2,6 +2,7 @@
 // Agenda 알람이 "생활 점검 시각"(하루 1회, 기본 08시 KST)과 "가장 이른 가격 확인 시각"에 깨어나 여기 함수를 부른다.
 // 알림 시점은 종류별 기본값(DEFAULT_OFFSETS) 또는 항목별 설정. 지문(life:{id}:{milestone}:{date}:{offset})으로 한 번만 보낸다.
 // 카카오 문구는 기본적으로 상세 없이 "앱에서 확인"만(이름·금액을 카카오 서버로 보내지 않음). 웹 푸시는 페이로드 없음 → 앱이 상세를 가져간다.
+import { FRESH_POLICY } from '../../../shared/freshness';
 import { DEFAULT_OFFSETS, DUE_LABEL, DATE_KIND_LABEL, LIFE_KIND_LABEL, type LifeOverviewDto, type UpcomingDto } from '../../../shared/life';
 import { sendPushAll } from '../agenda/webpush';
 import { sendKakaoToMe } from '../connectors/kakao';
@@ -167,7 +168,7 @@ export async function lifeOverview(env: Env, now: Date): Promise<LifeOverviewDto
   const counts = await all<{ status: string; n: number }>(env.DB, `SELECT status, COUNT(*) AS n FROM inbox_items WHERE status IN ('new','classified','needs_confirmation') GROUP BY status`);
   const n = (s: string) => counts.find((c) => c.status === s)?.n ?? 0;
   const up = await upcoming(env, now, 7);
-  const priceReached = (await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM price_watch_items WHERE status = 'active' AND target_minor IS NOT NULL AND last_price_minor IS NOT NULL AND last_price_minor <= target_minor`))?.n ?? 0;
+  const priceReached = (await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM price_watch_items WHERE status = 'active' AND target_minor IS NOT NULL AND last_price_minor IS NOT NULL AND last_price_minor <= target_minor AND last_ok_at IS NOT NULL AND last_ok_at >= ?`, new Date(now.getTime() - FRESH_POLICY.price!.freshMs).toISOString()))?.n ?? 0;
   return {
     inboxNew: n('new') + n('classified'),
     inboxNeedsConfirm: n('needs_confirmation'),

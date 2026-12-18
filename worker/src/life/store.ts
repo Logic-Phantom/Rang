@@ -1,5 +1,7 @@
 // 생활 정보 저장소(랭 4.0). 업체·이름·금액·메모·근거는 행 단위 AES-GCM 암호문(payload_enc)에만 둔다.
 // 키는 기존 RANG_ENCRYPTION_KEY(+ _PREVIOUS)를 쓴다. 용도별 AAD: rang-inbox / rang-life / rang-person / rang-date / rang-price.
+import { FRESH_POLICY, freshnessOf } from '../../../shared/freshness';
+import { estimateCheckDays, priceUsedToday } from './price';
 import {
   DEFAULT_LIFE_PREFS,
   FIELD_SOURCE_LABEL,
@@ -579,9 +581,10 @@ export interface PriceRow {
 }
 export const PRICE_STALE_MS = 7 * 86400_000;
 
-export async function priceDto(env: Env, r: PriceRow, now: Date): Promise<PriceWatchDto> {
+export async function priceDto(env: Env, r: PriceRow, now: Date, est?: Map<string, string>): Promise<PriceWatchDto> {
   const p = await open<{ name: string }>(env, r.payload_enc, 'rang-price', { name: r.domain });
   const hist = await all<{ observed_at: string; price_minor: number; method: string }>(env.DB, `SELECT observed_at, price_minor, method FROM price_observations WHERE item_id = ? ORDER BY observed_at DESC LIMIT 10`, r.id);
+  const fresh = freshnessOf(r.domain, r.last_ok_at, now, FRESH_POLICY.price!, { fetchedAt: r.last_try_at, error: r.last_result && !['ok', 'not_modified', 'manual'].includes(r.last_result) ? r.last_result : null });
   return {
     id: r.id,
     status: r.status,
@@ -596,17 +599,26 @@ export async function priceDto(env: Env, r: PriceRow, now: Date): Promise<PriceW
     lastOkAt: r.last_ok_at,
     lastTryAt: r.last_try_at,
     lastResult: r.last_result,
-    stale: !!r.last_ok_at && now.getTime() - new Date(r.last_ok_at).getTime() > PRICE_STALE_MS,
-    targetReached: r.target_minor != null && r.last_price_minor != null && r.last_price_minor <= r.target_minor,
+    stale: !r.last_ok_at || now.getTime() - new Date(r.last_ok_at).getTime() > PRICE_STALE_MS,
+    // 랭 4.1: 오래된 가격으로 "지금 도달"이라고 하지 않는다(최신일 때만)
+    targetReached: r.target_minor != null && r.last_price_minor != null && r.last_price_minor <= r.target_minor && fresh.state === 'fresh',
+    lastBelowTarget: r.target_minor != null && r.last_price_minor != null && r.last_price_minor <= r.target_minor,
     checkHours: r.check_hours,
+    nextCheckAt: r.next_check_at,
+    estimatedCheckDay: r.status === 'active' ? (est?.get(r.id) ?? null) : null,
+    freshness: fresh,
+    // 총액은 배송비를 알 때만(모르면 확정하지 않음)
+    totalMinor: r.last_price_minor != null && r.last_ship_minor != null ? r.last_price_minor + r.last_ship_minor : null,
     history: hist.map((h) => ({ at: h.observed_at, priceMinor: h.price_minor, method: h.method })),
   };
 }
 
 export async function listPrice(env: Env, now: Date): Promise<PriceWatchDto[]> {
   const rows = await all<PriceRow>(env.DB, `SELECT * FROM price_watch_items ORDER BY created_at DESC`);
+  const prefs = await getLifePrefs(env);
+  const est = estimateCheckDays(rows.filter((r) => r.status === 'active'), prefs.priceDailyFetches, await priceUsedToday(env, now), now);
   const out: PriceWatchDto[] = [];
-  for (const r of rows) out.push(await priceDto(env, r, now));
+  for (const r of rows) out.push(await priceDto(env, r, now, est));
   return out;
 }
 

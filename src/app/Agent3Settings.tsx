@@ -366,6 +366,87 @@ export function SystemSection() {
           {S.run}
         </button>
       </div>
+      <ScheduleHealth />
     </Section>
+  );
+}
+
+// ---------------- 랭 4.1 스케줄 감시 ----------------
+interface ScheduleHealthDto {
+  enabled: boolean;
+  reason: string | null;
+  lastWatch: { source: string; ranAt: string; ok: boolean; recovered: number } | null;
+  late: { kind: string; id: string; dueAt: string; lateMs: number }[];
+  jobs: { job: string; lastSuccessAt: string | null; attempt: number; lastError: string | null; quarantinedUntil: string | null; retryAt: string | null; locked: boolean }[];
+  external: { configured: boolean };
+}
+function ScheduleHealth() {
+  const W = COPY.watch;
+  const [h, setH] = useState<ScheduleHealthDto | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const load = () =>
+    api<ScheduleHealthDto>('/api/agenda/health')
+      .then(setH)
+      .catch(() => setH(null));
+  useEffect(() => {
+    void load();
+  }, []);
+  const watchNow = async () => {
+    setBusy(true);
+    try {
+      await api('/api/agenda/watch', { method: 'POST', body: {} });
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const release = async (job: string) => {
+    await api(`/api/agenda/jobs/${encodeURIComponent(job)}/release`, { method: 'POST', body: {} }).catch(() => undefined);
+    await load();
+  };
+  const oldest = h?.late[0];
+  return (
+    <>
+      <p className="mono label">{W.title}</p>
+      {h === null && <p className="note">{W.failed}</p>}
+      {h && !h.enabled && <p className="note">{h.reason}</p>}
+      {h && h.enabled && (
+        <>
+          <p className="mono note" role="status">
+            {h.lastWatch ? W.last(fmt(h.lastWatch.ranAt), W.source[h.lastWatch.source as keyof typeof W.source] ?? h.lastWatch.source, h.lastWatch.ok, h.lastWatch.recovered) : W.never}
+          </p>
+          <p className="mono note">{oldest ? W.oldest(W.kind[oldest.kind as keyof typeof W.kind] ?? oldest.kind, Math.round(oldest.lateMs / 60_000)) : W.noneLate}</p>
+          <p className="note">{h.external.configured ? W.externalOn : W.externalOff}</p>
+          <ul className="lines">
+            {h.jobs
+              .filter((j) => j.attempt > 0 || j.quarantinedUntil || j.locked)
+              .map((j) => (
+                <li key={j.job} className="line line-flat">
+                  <div className="line-main">
+                    <span className="mono">{j.job}</span>
+                    <span className="line-meta mono" data-state={j.quarantinedUntil ? 'failed' : 'waiting'}>
+                      {j.quarantinedUntil ? W.quarantined(fmt(j.quarantinedUntil)) : j.locked ? W.locked : W.retry(j.attempt, j.retryAt ? fmt(j.retryAt) : '-')}
+                    </span>
+                    {j.lastError && <span className="note">{j.lastError}</span>}
+                    <span className="note">{j.lastSuccessAt ? W.lastOk(fmt(j.lastSuccessAt)) : W.neverOk}</span>
+                  </div>
+                  {j.quarantinedUntil && (
+                    <div className="line-actions">
+                      <button className="btn btn-sm" type="button" onClick={() => void release(j.job)}>
+                        {W.release}
+                      </button>
+                    </div>
+                  )}
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
+      <div className="actions">
+        <button className="btn" type="button" disabled={busy} onClick={() => void watchNow()}>
+          {busy ? W.running : W.run}
+        </button>
+      </div>
+    </>
   );
 }

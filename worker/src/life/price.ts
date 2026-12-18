@@ -117,6 +117,9 @@ export function evaluatePrice(prev: Pick<PriceRow, 'id' | 'last_price_minor' | '
 
 /** 오늘 가격 감시에 쓴 읽기 수(조사와 같은 usage_daily.fetches 안에서, 가격 몫 상한은 settings 로 따로 센다) */
 const PRICE_FETCH_KEY = (day: string) => `price.fetches.${day}`;
+export async function priceUsedToday(env: Env, now: Date): Promise<number> {
+  return Number((await first<{ value: string }>(env.DB, `SELECT value FROM settings WHERE key = ?`, PRICE_FETCH_KEY(kstDay(now))))?.value ?? 0);
+}
 
 async function fetchText(deps: AppDeps, url: string, headers: Record<string, string>): Promise<Response> {
   checkUrl(url); // 내부망·사용자 정보 URL 차단(기존 조사와 같은 검사)
@@ -208,7 +211,16 @@ export async function runPriceChecks(env: Env, deps: AppDeps, names: (r: PriceRo
   const researchLeft = Number(env.RESEARCH_DAILY_FETCH_LIMIT ?? 30) - (await usageToday(env.DB, now)).fetches;
   const room = Math.min(PRICE_BATCH, prefs.priceDailyFetches - used, Math.max(0, researchLeft));
   if (room <= 0) return { checked: 0, alerts: [] };
-  const due = await all<PriceRow>(env.DB, `SELECT * FROM price_watch_items WHERE status = 'active' AND (next_check_at IS NULL OR next_check_at <= ?) ORDER BY next_check_at LIMIT ?`, now.toISOString(), room);
+  // 랭 4.1: 오래 기다린 항목부터(예정 시각 → 마지막 시도 시각), 상품마다 하루(KST) 최대 1회
+  const dayStart = new Date(`${day}T00:00:00+09:00`).toISOString();
+  const due = await all<PriceRow>(
+    env.DB,
+    `SELECT * FROM price_watch_items WHERE status = 'active' AND (next_check_at IS NULL OR next_check_at <= ?) AND (last_try_at IS NULL OR last_try_at < ?)
+     ORDER BY COALESCE(next_check_at, '') , COALESCE(last_try_at, ''), created_at LIMIT ?`,
+    now.toISOString(),
+    dayStart,
+    room,
+  );
   const alerts: { fingerprint: string; title: string }[] = [];
   for (const r of due) {
     const out = await checkPriceItem(env, deps, r, await names(r));
@@ -223,4 +235,25 @@ export async function runPriceChecks(env: Env, deps: AppDeps, names: (r: PriceRo
 
 export async function nextPriceCheckAt(env: Env): Promise<string | null> {
   return (await first<{ t: string | null }>(env.DB, `SELECT MIN(next_check_at) AS t FROM price_watch_items WHERE status = 'active'`))?.t ?? null;
+}
+
+/**
+ * 랭 4.1: 다음 확인 예정일 추정(순수 함수). 하루 상한(cap)·상품당 하루 1회·오래 기다린 순서로 날짜를 배정한다.
+ * items 는 active 항목. usedToday 는 오늘 이미 쓴 확인 수. 반환: id → 예정 날짜(KST YYYY-MM-DD)
+ */
+export function estimateCheckDays(items: { id: string; next_check_at: string | null; last_try_at: string | null; created_at: string }[], cap: number, usedToday: number, now: Date): Map<string, string> {
+  const kday = (d: Date) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+  const today = kday(now);
+  const order = [...items].sort((a, b) => (a.next_check_at ?? '').localeCompare(b.next_check_at ?? '') || (a.last_try_at ?? '').localeCompare(b.last_try_at ?? '') || a.created_at.localeCompare(b.created_at));
+  const out = new Map<string, string>();
+  const used = new Map<string, number>([[today, Math.max(0, usedToday)]]);
+  for (const it of order) {
+    // 가장 이른 가능 날짜: 예정 시각 날짜와 오늘 중 늦은 것, 오늘 이미 시도했으면 내일부터
+    let d = it.next_check_at && kday(new Date(it.next_check_at)) > today ? kday(new Date(it.next_check_at)) : today;
+    if (it.last_try_at && kday(new Date(it.last_try_at)) === today && d === today) d = kday(new Date(now.getTime() + 86400_000));
+    for (let guard = 0; guard < 400 && (used.get(d) ?? 0) >= cap; guard++) d = kday(new Date(new Date(`${d}T12:00:00+09:00`).getTime() + 86400_000));
+    used.set(d, (used.get(d) ?? 0) + 1);
+    out.set(it.id, d);
+  }
+  return out;
 }

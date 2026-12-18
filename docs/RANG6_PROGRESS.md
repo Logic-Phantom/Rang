@@ -1,0 +1,92 @@
+# Rang 4.1 → 6.0 진행 기록
+
+> 다음 세션은 이 파일 → `git log --oneline feat/rang-6.0` → `git diff` → `npm test` 순서로 대조하고 **첫 미완료 ID**부터 이어 간다.
+> 지시서 원문: 사용자 첨부 `Rang-6.0-Claude-Code.md`(저장소 밖). 이 문서의 ID 는 지시서와 같다.
+
+## 0. 기준선 (2026-12-18)
+
+| 항목 | 값 |
+|---|---|
+| 시작 브랜치 | `fix/rang-4.0-prod-test` (`9c045ef`, origin 과 같음). `origin/main` 은 `44dfbc6`(PR #6 병합)이고 이 브랜치는 그 위 3커밋(운영 시험 수정·로그인 문구·README) |
+| 작업 브랜치 | `feat/rang-6.0` (위 브랜치에서 분기) |
+| 4.0 확인 | 생활 화면(`src/app/LifePage.tsx`), Inbox(`routes/life.ts`), 생활 표 7개(`0008_rang4.sql`), `/share-target`(`app.ts`·`wrangler.jsonc run_worker_first`) 모두 있음 |
+| 테스트 | vitest **488/488** (지시서 참고값 486 과 다름 — 4.0 운영 수정에서 2개 추가) |
+| 타입·린트 | `tsc -b` 0, `eslint .` 0 |
+| 빌드 | 통과. 첫 화면 JS = `index` 109.34KB + runtime 0.36KB = **109.7KB gzip** (예산 120KB, 여유 약 10KB). 3D 청크 170.47KB, 생활 화면 6.91KB(지연) |
+| 레이아웃 | `npm run check:layout` 6화면 통과 |
+| 마이그레이션 | 0001~0008. 새 번호는 0009부터 |
+
+## 1. 지시서 검토 — 고치거나 보완한 점
+
+| # | 지시서 내용 | 문제 | 이렇게 진행 |
+|---|---|---|---|
+| 1 | "연동할 때 크롬 열어서 직접 연동"(사용자 추가 요청) | 지시서는 운영 캘린더 쓰기·원격 변경·키 교체를 금지. 안전 규칙상 Claude 는 비밀번호·인증번호 입력과 OAuth 동의를 사용자 대신 하지 않음 | 로컬 어댑터·가짜 응답·데모로 끝까지 검증. 실연동은 `docs/RANG6_OPS_CHECK.md` 절차로 사용자가 로그인·동의 버튼을 직접 누르고, 그 앞뒤(페이지 열기·상태 확인)는 Claude 가 브라우저로 돕는다 |
+| 2 | R41-02 "독립 scheduled 핸들러" | `wrangler.jsonc` 주석: 계정의 무료 Cron 5개가 이미 다 쓰임(D-08) | Cron 을 새로 늘리지 않는다. `scheduled()` 핸들러는 코드로 넣되(Cron 이 생기면 바로 동작), 기본 감시는 ① DO 알람 ② 앱·API 접속 시 `/ensure` ③ MorningBrief 의 기존 `morning-dispatch` Cron 이 부를 수 있는 인증된 감시 엔드포인트. 결정은 DECISIONS D-50 |
+| 3 | R45-01 무료 OCR 지연 로드 | Tesseract 계열은 한국어 학습 데이터가 수 MB. CDN 에서 받으면 데모 "외부 호출 0건"을 어기고 개인 이미지와 무관해도 외부 요청이 생김 | 엔진·언어 데이터를 `public/ocr/` 에 같이 배포(같은 출처). 데모에서도 외부 호출 0. 용량·라이선스는 기록 |
+| 4 | 초기 JS 120KB | 현재 109.7KB, 여유 10KB | 새 화면(TODAY·HISTORY·보고서·OCR·백업)은 모두 `lazy()` 청크. 공용 코드만 index 에 |
+| 5 | 범위 | 25개 ID × (데이터→정책→API→UI→오류→테스트) | 한 세션에 다 끝나지 않을 수 있다. ID 마다 커밋하고 이 표를 갱신해 재개 가능하게 한다. 축소·생략하지 않고 "미완료"로 남긴다 |
+| 6 | 테스트 기준값 486 | 실제 488 | 실제값 기준 |
+| 7 | 이벤트 아웃박스(공통 제약) | 기존 코드는 동기 처리 + 지문 표로 중복 방지 | 필요해지는 ID(R45-04·R50-01·R60-01)에서 `domain_events`(최소 필드)·소비자별 처리 키를 추가 |
+| 8 | 로그인 화면 "랭" 글자 제거(사용자 추가 요청) | — | 완료(`a2aea31`): 화면에서 지우고 화면 읽기용 `h1.sr-only` 만 남김. `check:layout` 통과 |
+
+## 2. ID 별 상태
+
+상태: ✅ 완료(코드·UI·테스트) · 🟡 진행/부분 · ⬜ 미착수
+
+| ID | 상태 | 주요 파일 | 검증 | 남은 것 |
+|---|---|---|---|---|
+| R41-01 | 🟡 핵심 완료 | `verify/graph·effects·check·card.ts`, `taskengine/runner·store·control.ts`, `routes/api.ts`(approve), `connectors/gcal.ts`, `agent/tools/calendar.ts`, `src/app/AgentTasks.tsx`, `src/chat/Message.tsx` | `tests/unit/rang41-graph.test.ts`(8), `tests/integration/rang41-verify.test.ts`(10) 통과 | 알림 전달 3단계 기록(`notifications.push_accepted` 등)을 `notifyMe` 에 연결, GitHub run 대응 근거 표시 보강 |
+| R41-02 | ⬜ | | | |
+| R41-03 | ⬜ | | | |
+| R41-04 | ⬜ | | | |
+| R41-05 | ⬜ | | | |
+| R45-01 | ⬜ | | | |
+| R45-02 | ⬜ | | | |
+| R45-03 | ⬜ | | | |
+| R45-04 | ⬜ | | | |
+| R50-01 | ⬜ | | | |
+| R50-02 | ⬜ | | | |
+| R50-03 | ⬜ | | | |
+| R50-04 | ⬜ | | | |
+| R50-05 | ⬜ | | | |
+| R50-06 | ⬜ | | | |
+| R60-01 | ⬜ | | | |
+| R60-02 | ⬜ | | | |
+| R60-03 | ⬜ | | | |
+
+## 3. 인수 시나리오 E01~E12
+
+| ID | 테스트 파일 | 결과 |
+|---|---|---|
+| E01 | | ⬜ |
+| E02 | | ⬜ |
+| E03 | `tests/integration/rang41-verify.test.ts` "E03: 승인 직전 원본 일정이…" | ✅ 카드 무효화·새 카드에 변경 전후·옛 카드 재전송 409·새 카드 승인 후 PATCH 1회 |
+| E04 | | ⬜ |
+| E05 | | ⬜ |
+| E06 | | ⬜ |
+| E07 | | ⬜ |
+| E08 | | ⬜ |
+| E09 | | ⬜ |
+| E10 | | ⬜ |
+| E11 | | ⬜ |
+| E12 | | ⬜ |
+
+## 4. 마이그레이션
+
+| 파일 | 내용 | 로컬 | 원격 |
+|---|---|---|---|
+| `0009_rang41.sql` | 단계 의존성·검증 열, 승인 카드 묶음 열, `external_effects`, `agenda_jobs`, `agenda_watch`, 알림 전달 열, `backup_log`, `eval_runs` | 테스트 하네스(빈 DB)에서 적용 확인 | **미적용(승인 필요)** |
+
+적용 순서: 0009 → 0010 → 0011 → 0012(번호 순, `wrangler d1 migrations apply`). 롤백은 settings `rang6.features` 에 `{"기능": false}` → 새 쓰기 중지, 기존 경로 유지.
+
+## 5. 실행 기록
+
+| 시각 | 명령 | 결과 |
+|---|---|---|
+| 기준선 | `npx vitest run` | 488/488 |
+| 기준선 | `npm run build` | 첫 화면 109.7KB gzip |
+| R41-01 후 | `npx vitest run` / `tsc -b` / `eslint .` | 505/505 / 0 / 0 |
+
+## 6. 다음 작업
+
+1. R41-01 남은 것(알림 전달 단계) → R41-02 스케줄 복구(`agenda_jobs`, 가짜 시계 재현).

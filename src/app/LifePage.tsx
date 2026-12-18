@@ -667,7 +667,9 @@ function PriceTab({ fail, setNote }: TabProps) {
                 {p.domain} · {p.lastPriceMinor == null ? L.notChecked : `${won(p.lastPriceMinor, p.currency)}${p.lastOkAt ? ` (${md(p.lastOkAt.slice(0, 10))})` : ''}`}
                 {p.stale ? ` · ${L.stale}` : ''}
                 {p.targetMinor != null ? ` · ${L.priceTarget} ${won(p.targetMinor, p.currency)}` : ''}
-                {p.targetReached && !p.stale ? ` · ${L.reached}` : ''}
+                {p.targetReached && !p.stale ? ` · ${L.reached}` : p.lastBelowTarget ? ` · ${L.reachedStale}` : ''}
+                {p.totalMinor != null ? ` · ${L.total} ${won(p.totalMinor, p.currency)}` : p.lastPriceMinor != null ? ` · ${L.shipUnknown}` : ''}
+                {p.estimatedCheckDay ? ` · ${L.nextCheck(md(p.estimatedCheckDay))}` : ''}
                 {p.lastResult && !['ok', 'not_modified', 'manual'].includes(p.lastResult) ? ` · ${L.blocked}` : ''}
                 {p.status === 'paused' ? ` · ${L.pause}` : ''}
               </span>

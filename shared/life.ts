@@ -1,3 +1,4 @@
+import type { Freshness } from './freshness';
 // 랭 4.0 생활 정보 공용 타입·분류 체계(프론트·워커 같이 쓴다).
 // 분류는 하나다: Inbox 분류 → (확인 후) 생활 장부 종류·사람 날짜·가격 감시·기억·참고 보관. 메일 분류는 Inbox 분류에 대응시킨다.
 
@@ -247,9 +248,19 @@ export interface PriceWatchDto {
   lastResult: string | null;
   /** 마지막 성공 확인이 7일 넘게 지났거나 없음 */
   stale: boolean;
+  /** 최신 가격으로 목표 이하(오래된 가격은 false) */
   targetReached: boolean;
+  /** 마지막 가격이 목표 이하였음(최신 여부 무관, 표시용) */
+  lastBelowTarget?: boolean;
   checkHours: number;
   history: { at: string; priceMinor: number; method: string }[];
+  /** 랭 4.1 */
+  nextCheckAt?: string | null;
+  /** 하루 상한·순환을 반영한 다음 확인 예정일(KST) */
+  estimatedCheckDay?: string | null;
+  freshness?: Freshness;
+  /** 가격 + 배송비. 배송비를 모르면 null(추측하지 않음) */
+  totalMinor?: number | null;
 }
 
 /** 다가오는 일 한 줄(생활 장부·사람 날짜·가격 감시 공통) */
