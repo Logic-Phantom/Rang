@@ -1,5 +1,8 @@
 // 랭 5.0 API. 각 기능은 표가 없거나 롤백 플래그가 꺼져 있으면 404 와 이유를 돌려준다.
 import type { Hono } from 'hono';
+import { PROJECT_EVENT_KINDS } from '../../../shared/projects';
+import { addProjectEvent, createProject, deleteProject, deleteProjectEvent, overviews, ProjectError, updateProject } from '../projects/engine';
+import { listGoals } from '../proactive/goals';
 import { MODES } from '../../../shared/personal';
 import { endMode, ModeError, modeState, startMode } from '../personal/modes';
 import { confirmObservation, deleteObservation, getObservePrefs, listObservations, ObserveError, putObservePrefs, rejectObservation, resetObservations } from '../personal/observe';
@@ -200,6 +203,55 @@ export function rang50PersonalRoutes(app: App50, deps: AppDeps) {
   app.delete('/api/observations/:id', async (c) => {
     await gate(c.env, 'personal');
     if (!(await deleteObservation(c.env, c.req.param('id')))) throw notFound('없는 관찰이에요.');
+    return c.json({ ok: true, data: { deleted: true } });
+  });
+}
+
+// ---------------- R50-05 프로젝트 관리 ----------------
+export function rang50ProjectRoutes(app: App50, deps: AppDeps) {
+  const docZ = z.object({ title: z.string().min(1).max(80), url: z.string().url().max(500) }).strict();
+  const nullStr = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v === '' ? null : v));
+  const projZ = z
+    .object({
+      name: z.string().trim().min(1).max(60),
+      aliases: z.array(z.string().max(30)).max(8).optional(),
+      goalId: nullStr(40),
+      repo: nullStr(100),
+      workflowKey: nullStr(40),
+      hqKey: nullStr(60),
+      deployUrl: nullStr(300),
+      docs: z.array(docZ).max(10).optional(),
+      nextAction: nullStr(200),
+      status: z.enum(['active', 'paused', 'done']).optional(),
+    })
+    .strict();
+  app.get('/api/projects', async (c) => {
+    await gate(c.env, 'projects');
+    return c.json({ ok: true, data: { items: await overviews(c.env, deps), workflows: workflowList(c.env).map((w) => ({ key: w.key, label: w.label })), goals: (await listGoals(c.env.DB)).map((g) => ({ id: g.id, title: g.title })) } });
+  });
+  app.post('/api/projects', async (c) => {
+    await gate(c.env, 'projects');
+    const b = projZ.parse(await c.req.json());
+    return c.json({ ok: true, data: await asConflict(createProject(c.env, deps.now(), b), ProjectError) });
+  });
+  app.patch('/api/projects/:id', async (c) => {
+    await gate(c.env, 'projects');
+    const b = projZ.partial().parse(await c.req.json());
+    return c.json({ ok: true, data: await asConflict(updateProject(c.env, deps.now(), c.req.param('id'), b), ProjectError) });
+  });
+  app.delete('/api/projects/:id', async (c) => {
+    await gate(c.env, 'projects');
+    if (!(await deleteProject(c.env, c.req.param('id')))) throw notFound('없는 프로젝트예요.');
+    return c.json({ ok: true, data: { deleted: true } });
+  });
+  app.post('/api/projects/:id/events', async (c) => {
+    await gate(c.env, 'projects');
+    const b = z.object({ kind: z.enum(PROJECT_EVENT_KINDS), status: z.enum(['ok', 'failed', 'pending', 'unknown']), ref: nullStr(120), detail: nullStr(300), at: z.string().datetime().nullable().optional() }).strict().parse(await c.req.json());
+    return c.json({ ok: true, data: await asConflict(addProjectEvent(c.env, deps.now(), c.req.param('id'), b), ProjectError) });
+  });
+  app.delete('/api/projects/:id/events/:eid', async (c) => {
+    await gate(c.env, 'projects');
+    if (!(await deleteProjectEvent(c.env, c.req.param('id'), c.req.param('eid')))) throw notFound('없는 기록이에요.');
     return c.json({ ok: true, data: { deleted: true } });
   });
 }

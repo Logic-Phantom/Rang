@@ -60,7 +60,7 @@ import { lifeRoutes } from './life';
 import { FRESH_POLICY, freshnessOf, type Freshness } from '../../../shared/freshness';
 import { rang41PublicRoutes, rang41Routes, WATCH_EXTERNAL_PATH } from './rang41';
 import { rang45Routes } from './rang45';
-import { rang50AutomationRoutes, rang50PersonalRoutes, rang50Routes } from './rang50';
+import { rang50AutomationRoutes, rang50PersonalRoutes, rang50ProjectRoutes, rang50Routes } from './rang50';
 import { pairSessionRoutes } from './pair';
 import { guardApproval, onApprovalResolved } from '../taskengine/control';
 import { checkCard, recordCardVerification, reissueCalendarCard } from '../verify/card';
@@ -542,6 +542,7 @@ export function apiRoutes(deps: AppDeps) {
   rang50Routes(app, deps);
   rang50AutomationRoutes(app, deps);
   rang50PersonalRoutes(app, deps);
+  rang50ProjectRoutes(app, deps);
 
   // ---------------- 기기 연결(QR) ----------------
   pairSessionRoutes(app, deps);

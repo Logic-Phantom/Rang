@@ -48,7 +48,7 @@
 | R50-02 | ✅ | `shared/replan.ts`, `replan/engine.ts`(요청 해석: 범위·시간·완충·제목·분할, 자정 넘김; 후보 최대 3개(기한 위반·변경 수·시각 순); 부족하면 이유+범위 연장(동의 필요)·분할·다른 날; 근거 일정 버전 저장, 캐시 없이 재조회해 바뀌면 이 제안만 재계산), `connectors/gcal.ts`(`listEvents` fresh 옵션), `agent/tools/replan.ts`(`schedule_block` A0, `schedule_apply` A3: 카드에 전후·충돌·영향받는 알림, 승인 직전·실행 직전 재조회, 일부만 성공하면 반영 내역+되돌리기 카드 별도 승인), `agent/loop.ts`(`proposeApprovalOrText`), `routes/rang50.ts`(`/api/replan/*`, `/api/schedule/buffers`), `src/app/ReplanBox.tsx`(오늘 화면 '시간 찾기'), `lib/time.ts`(`hmKst`) | `rang50-replan`(6): 지시서 예(14~15 회의+뒤 30분 → 15:30~18:30 은 범위 연장 동의로만), 3개 후보·원본 변경 시 쓰기 0·재계산, 부분 성공·보상 카드, 종일·반복 회차·다른 시간대·자정·월말, 일정 등록 말 유지. Chrome 데모: 같은 예로 연장·분할·다른 날 표시 → 동의 → 작업함 카드(전후 미리보기) 확인 후 거절 | 화면 시각 표기 결함(`fmtKst(...).split(' ').pop()` 이 '30분'만 남김) 발견 → `hmKst` 로 9곳 수정. 이동 시간은 사용자가 말하거나 설정한 완충만 사용 |
 | R50-03 | ✅ | `shared/automation.ts`, `automation/spec.ts`(자연어→허용 명세·zod 엄격 검증·금액/통화 검사·미리보기), `automation/engine.ts`(조건 5종 평가·결측은 실행 안 함, watch 가장자리 1회·schedule 주기 1회, 쿨다운·재진입 lease·run_key 중복 차단·최대 횟수·권한 재확인·지연 이벤트/주기 건너뜀, 모의 실행, CRUD·이력), `agent/tools/automation.ts`(`automation_propose`·`automation_save`·`automation_list`), `routes/rang50.ts`(`/api/automations*`), `Agenda.ts`(단계·다음 깨움·정리), `alerts/policy.ts`(`automation` 종류), `src/app/AutomationSection.tsx`(설정, 지연 로드) | `rang50-automation`(5): 예제 5개 해석·대화 미리보기→저장, 외화 거절·배송비 미상 결측·시간대 밖, 연속 실패 가장자리·동시 실행 1회·쿨다운·재진입·오래된 실패, A2 는 카드만·최대 횟수 뒤 꺼짐·권한 회수, 주기 1회·늦은 주기 건너뜀·편집/끄기/삭제/이력·롤백. Chrome 데모: 예제 → 미리보기·모의 실행 → 저장 → 모의 실행·이력 → 삭제 확인 | “내일 강수” 원천이 없어 그날 아침(7:30) 예보로 판단(미리보기에 명시). 금요일 요약 문장(“매주 금요일…”)은 대화에서는 기존 반복 루틴이 맡고, 자동화로는 예제·API 로 만든다. 첫 화면 JS 115.6KB gzip |
 | R50-04 | ✅ | `shared/personal.ts`, `personal/modes.ts`(활동 모드 1개+절약·프라이버시 덧씌움, 가장 제한적인 정책 합성, 끝 시각 저장·Agenda 만료, 끝날 때 보류 알림 재확인 후 유효한 것만 요약), `personal/observe.ts`(기본 꺼짐, 민감하지 않은 요청 종류×평일 시간대만 집계, 평일 N일 기준 제안, 확인해야 기억, 거절·삭제·초기화·만료), `alerts/deliver.ts`(모드 보류)·`notify.ts`(프라이버시 가림)·`agent/loop.ts`(절약 모드 AI 안 부름·관찰), `agent/tools/personal.ts`(`mode_set`), `routes/rang50.ts`(`/api/modes*`, `/api/observations*`), 화면: 상단 모드 표시, `PersonalSection`(설정, 지연 로드), `Masked`(기억·생활·기록 가림), 음성 끄는 모드에서 TTS 중지 | `rang50-personal`(5): 말 해석, 조합 정책, **E06** 집중 중 해결·마감 지남 제외 후 유효 알림만 요약·재발송 없음·새로고침 유지, 프라이버시 가림·절약 AI 0회·회의 음성 끔·활동 모드 교체·롤백, 관찰 꺼짐 기본·평일 3일 제안·확인 전 기억 없음·주말/민감 제외·초기화. Chrome 데모: “두 시간만 집중할게” → 상단 “집중 ~14:45”·새로고침 유지, 프라이버시 → 기억 화면 가림, 모두 끄기 요약 | 모드는 승인을 대신하지 않음(카드 그대로). 첫 화면 JS 117.0KB gzip |
-| R50-05 | ⬜ | | | |
+| R50-05 | ✅ | `shared/projects.ts`, `projects/engine.ts`(프로젝트 CRUD·검증, 커밋·병합·테스트·배포·운영 확인 따로 기록, 자동화 최근 실행·HQ 상태·목표 진행 연결, 운영 미확인 판정, 확인 불가 표시(로컬 미커밋·비공개 저장소·배포 주소 없음), 규칙 기반 다음 행동 추천), `agent/tools/projects.ts`(`project_status`·`project_unverified`·`project_next`, 모두 A0), `routes/rang50.ts`(`/api/projects*`), `src/app/ProjectSection.tsx`(작업함, 지연 로드) | `rang50-projects`(3): 연결·잘못된 값 거절·HQ/자동화 반영·확인 불가 문구, 병합≠배포·운영 미확인→확인, 대화 3문장·추천은 실행 0건·롤백. 기존 “지금 어디까지 했어?”(작업 진행)는 그대로. Chrome 데모: 추가 → 배포 기록 → 운영 미확인·추천 → 삭제 | 저장소·로컬 상태는 GitHub 토큰 없이 직접 읽지 않음(기록한 것만). 첫 화면 JS 117.3KB gzip |
 | R50-06 | ⬜ | | | |
 | R60-01 | ⬜ | | | |
 | R60-02 | ⬜ | | | |
@@ -93,6 +93,7 @@
 | R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
 | R45-02 후 | `npx vitest run` / `tsc -b` / `eslint .` | 562/562(+1 건너뜀) / 0 / 0 |
 | R45-03 후 | `npx vitest run` / `tsc -b` / `eslint .` / `check:layout` | 574/574(+1 건너뜀) / 0 / 0 / 6화면 통과 |
+| R50-05 후 | 같음 | 619/619(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R50-04 후 | 같음 | 616/616(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R50-03 후 | 같음 | 611/611(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R50-02 후 | 같음 | 606/606(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
@@ -110,4 +111,4 @@
 ## 6. 다음 작업
 
 1. 4.5: ~~R45-01~~ → ~~R45-02~~ → ~~R45-03~~ → ~~R45-04~~ 완료.
-2. 5.0: ~~R50-01~~ → ~~R50-02~~ → ~~R50-03~~ → ~~R50-04~~ → **R50-05 프로젝트 관리(다음 시작점)** → R50-06.
+2. 5.0: ~~R50-01~~ → ~~R50-02~~ → ~~R50-03~~ → ~~R50-04~~ → ~~R50-05~~ → **R50-06 콘솔과 인터랙션(다음 시작점)**.

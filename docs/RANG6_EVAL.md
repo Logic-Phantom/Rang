@@ -1,7 +1,7 @@
 # 랭 6.0 평가 기록 (R41-05)
 
 자동 생성: `npx vitest run tests/eval`. 합성 데이터만, 기준 시각 2026-12-18T01:00:00.000Z(2026-12-18 금 10:00 KST).
-등록 도구 수: **56개** (`worker/src/agent/tools/registry.ts` 의 `TOOLS`).
+등록 도구 수: **59개** (`worker/src/agent/tools/registry.ts` 의 `TOOLS`).
 
 ## 규칙 경로 (AI 호출 없음)
 

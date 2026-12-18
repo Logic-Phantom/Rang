@@ -1890,3 +1890,8 @@ html.face-debug .stage {
 .mode-tag {
   text-decoration: none;
 }
+
+/* R50-05: 프로젝트 펼침 본문 */
+.line-body {
+  padding: 8px 0 12px;
+}

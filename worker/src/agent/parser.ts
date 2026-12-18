@@ -163,6 +163,11 @@ function parseOne(text: string, now: Date): Parsed {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
 
+  // 랭 5.0(R50-05): 프로젝트 — 진행·운영 미확인·다음 작업 추천(읽기)
+  if (/운영\s*(미확인|확인\s*안\s*한)/.test(text)) return { kind: 'tool', tool: 'project_unverified', args: {}, intent: 'project_unverified' };
+  if (/다음\s*(작업|할\s*일|개발).{0,6}추천/.test(text)) return { kind: 'tool', tool: 'project_next', args: {}, intent: 'project_next' };
+  if (/(어디까지\s*(했|됐|진행|왔)|프로젝트\s*(진행|상황|현황))/.test(text) && !/(읽|봤|들었|지금|방금|작업|그거|그\s*일)/.test(text)) return { kind: 'tool', tool: 'project_status', args: { text }, intent: 'project_status' };
+
   // 랭 5.0(R50-04): 모드 — "두 시간만 집중할게", "회의 끝", "지금 무슨 모드야?"
   const mc = parseModeKo(text, now);
   if (mc) return { kind: 'tool', tool: 'mode_set', args: mc.op === 'start' ? { op: 'start', mode: mc.mode, until: mc.until } : mc.op === 'end' ? { op: 'end', mode: mc.mode } : { op: 'status' }, intent: 'mode_set' };
