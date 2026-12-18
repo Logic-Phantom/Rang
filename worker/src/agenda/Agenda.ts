@@ -2,6 +2,7 @@
 // HQ SchedulerAlarm 과 같은 방식: 실패해도 다음 알람은 반드시 다시 건다.
 // Rang 2.0: 같은 알람 하나가 예약 알림·반복 루틴·워크플로 실행 확인·변화 감지(30분)·변화 알림 전달·정리(6시간)를 모두 맡는다.
 // 각 단계는 따로 감싸서 하나가 실패해도 나머지는 돈다. 루틴마다·실행마다 DO 나 Cron 을 만들지 않는다.
+import { nextAutomationAt, pruneAutomationRuns, runAutomations } from '../automation/engine';
 import { computeInsights, pruneInsights } from '../insight/engine';
 import { alertsOn, deliverAlerts, deliverExplicit, nextAlertAt, sendAlert } from '../alerts/deliver';
 import { pruneAlertItems } from '../alerts/store';
@@ -64,9 +65,10 @@ export async function nextWakeAt(env: Env, now: Date): Promise<number> {
   const jobRetry = await nextJobRetryAt(env).catch(() => null);
   // 랭 4.5: 통합 알림(미룸·조용한 시간 끝·묶음)·저녁 정리 시각
   const alertsAt = await nextAlertAt(env, now).catch(() => Infinity);
+  const autoNext = (await featureOn(env.DB, 'automation').catch(() => false)) ? await nextAutomationAt(env, now).catch(() => Infinity) : Infinity;
   const eveningNext = (await featureOn(env.DB, 'evening').catch(() => false)) ? await nextEveningAt(env, now).catch(() => Infinity) : Infinity;
   const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Infinity);
-  const target = Math.min(alertsAt, eveningNext, ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, life, ms(jobRetry), nowMs + HOUSEKEEPING_MS);
+  const target = Math.min(alertsAt, eveningNext, autoNext, ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, life, ms(jobRetry), nowMs + HOUSEKEEPING_MS);
   return Math.max(target, nowMs + 1000);
 }
 
@@ -99,6 +101,8 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
   if ((await nextLifeScanAt(env, deps.now()).catch(() => Infinity)) <= deps.now().getTime()) await stepRun('life', () => runLifeTick(env, deps));
   // 랭 4.5(R45-04): 저녁 정리 → 통합 알림 발송(앞 단계들이 넣은 후보까지)(기능이 꺼져 있거나 표가 없으면 건너뜀)
   if ((await featureOn(env.DB, 'evening').catch(() => false)) && (await nextEveningAt(env, deps.now())) <= deps.now().getTime()) await stepRun('evening', () => runEvening(env, deps));
+  // 랭 5.0(R50-03): 조건부 자동화(때가 된 것만 평가)
+  if (await featureOn(env.DB, 'automation').catch(() => false)) await stepRun('automations', () => runAutomations(env, deps));
   // 랭 5.0(R50-01): 상황 판단은 한 시간에 한 번 다시 계산(화면을 열면 그때도 계산). 알림은 보내지 않는다(제안은 화면·대화에서만)
   if ((await featureOn(env.DB, 'insight').catch(() => false)) && deps.now().getTime() - new Date(await getSetting<string>(env.DB, 'insight.last_tick', '1970-01-01T00:00:00Z')).getTime() >= 3600_000) {
     await stepRun('insight', async () => {
@@ -127,6 +131,7 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
     await pruneWatch(env, now).catch(() => 0);
     await pruneAlertItems(env, now).catch(() => undefined);
     await pruneInsights(env, now).catch(() => undefined);
+    await pruneAutomationRuns(env, now).catch(() => undefined);
     await putSetting(env.DB, HOUSEKEEPING_KEY, now.toISOString(), now);
     return { expiredMemories: expired };
   });

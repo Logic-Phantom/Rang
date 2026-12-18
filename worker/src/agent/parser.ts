@@ -162,6 +162,13 @@ function parseOne(text: string, now: Date): Parsed {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
 
+  // 랭 5.0: 조건부 자동화 — "…면 알려줘/다시 돌려줘"(조건+동작). 반복 루틴 말("매일 …")은 아래 루틴 규칙이 그대로 맡는다
+  if (/^(그\s*)?(자동화|조건부\s*자동화)\s*(저장|켜|등록)/.test(text.trim()) || /^(그거\s*)?(저장|켜)\s*(해\s*줘|해줘|줘)$/.test(text.trim())) return { kind: 'tool', tool: 'automation_save', args: {}, intent: 'automation_save' };
+  if (/(자동화|조건부).{0,6}(목록|뭐\s*있|보여)/.test(text)) return { kind: 'tool', tool: 'automation_list', args: {}, intent: 'automation_list' };
+  if (/(오면|올\s*때|늘면|오르면|이하면|아래면|실패하면|있으면|되면)/.test(text) && /(알려|알림|다시\s*돌려|재실행|보내)/.test(text) && /(비|강수|우산|실패|고정비|재고|품절|배송비)/.test(text) && !/(기억해|찾아\s*줘)/.test(text)) {
+    return { kind: 'tool', tool: 'automation_propose', args: { text }, intent: 'automation_propose' };
+  }
+
   // 랭 5.0: 일정 재계획 — 범위+시간("내일 13~18시에 3시간 잡아줘")은 일정 등록보다 먼저. 고르기는 "1번 후보로 잡아줘"
   if (/\d{1,2}\s*(?:시)?\s*(?:~|-|–|부터|에서)\s*(?:오전|오후|저녁|밤|새벽)?\s*\d{1,2}\s*시/.test(text) && /(\d+(?:\.\d+)?\s*시간|\d+\s*분)/.test(text) && /(잡아|확보|비워|넣어|블록|배치)/.test(text)) {
     return { kind: 'tool', tool: 'schedule_block', args: { text }, intent: 'schedule_block' };

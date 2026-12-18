@@ -1878,3 +1878,10 @@ html.face-debug .stage {
 .alert-line.pre {
   white-space: pre-line;
 }
+
+/* R50-03: 자동화 미리보기 상자 */
+.card-lite {
+  border: 1px solid var(--rule);
+  padding: 12px 14px;
+  margin: 12px 0;
+}

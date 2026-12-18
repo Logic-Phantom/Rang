@@ -19,6 +19,7 @@ import { LIFE_TOOLS } from './life';
 import { HISTORY_TOOLS } from './history';
 import { INSIGHT_TOOLS } from './insight';
 import { REPLAN_TOOLS } from './replan';
+import { AUTOMATION_TOOLS } from './automation';
 import { listHoldings } from '../holdings';
 import { addUsage, checkMemory, recallMemories } from '../repo';
 import { parseWhen } from '../timeparse';
@@ -530,7 +531,7 @@ const help: ToolDef = {
 };
 
 export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
-  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS, ...LIFE_TOOLS, ...HISTORY_TOOLS, ...INSIGHT_TOOLS, ...REPLAN_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS, ...LIFE_TOOLS, ...HISTORY_TOOLS, ...INSIGHT_TOOLS, ...REPLAN_TOOLS, ...AUTOMATION_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
 );
 
 export function getTool(name: string): ToolDef<Record<string, unknown>> | null {

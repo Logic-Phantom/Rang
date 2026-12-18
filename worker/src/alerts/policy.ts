@@ -15,6 +15,7 @@ export const IGNORE_DEMOTE_AFTER = 3;
 export const KIND_LABEL: Record<string, string> = {
   incident: '자동화 장애',
   automation_failed: '자동화 실패',
+  automation: '조건부 자동화',
   workflow_failed: 'GitHub 실행 실패',
   brief_missing: '브리핑 지연',
   hq_incident: 'HQ 장애',
@@ -41,6 +42,7 @@ export const DEFAULT_PRIORITY: Record<string, AlertPriority> = {
   incident: 'P1',
   hq_incident: 'P0',
   automation_failed: 'P1',
+  automation: 'P1',
   workflow_failed: 'P1',
   brief_missing: 'P2',
   integration_error: 'P2',

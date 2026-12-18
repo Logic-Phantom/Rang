@@ -1,5 +1,9 @@
 // 랭 5.0 API. 각 기능은 표가 없거나 롤백 플래그가 꺼져 있으면 404 와 이유를 돌려준다.
 import type { Hono } from 'hono';
+import { AUTOMATION_TEMPLATES, AUTOMATION_TEMPLATE_LABEL, AUTOMATION_TEMPLATE_TEXT, type AutomationSpec } from '../../../shared/automation';
+import { AutomationError, createAutomation, deleteAutomation, dryRun, getAutomation, listAutomationRuns, listAutomations, updateAutomation } from '../automation/engine';
+import { parseAutomationKo, specZ } from '../automation/spec';
+import { workflowList } from '../workflows/tracker';
 import { z } from 'zod';
 import { INSIGHT_RULES } from '../../../shared/insight';
 import type { AppDeps, Env } from '../env';
@@ -97,5 +101,52 @@ export function rang50Routes(app: App50, deps: AppDeps) {
     const next = { ...(await getBuffers(c.env)), ...b };
     await putSetting(c.env.DB, BUFFER_KEY, next, deps.now());
     return c.json({ ok: true, data: next });
+  });
+}
+
+// ---------------- R50-03 조건부 자동화 ----------------
+
+export function rang50AutomationRoutes(app: App50, deps: AppDeps) {
+  app.get('/api/automations', async (c) => {
+    await gate(c.env, 'automation');
+    return c.json({ ok: true, data: { items: await listAutomations(c.env), templates: AUTOMATION_TEMPLATES.map((t) => ({ id: t, label: AUTOMATION_TEMPLATE_LABEL[t], text: AUTOMATION_TEMPLATE_TEXT[t] })) } });
+  });
+  app.get('/api/automations/runs', async (c) => {
+    await gate(c.env, 'automation');
+    return c.json({ ok: true, data: await listAutomationRuns(c.env, null, 50) });
+  });
+  app.post('/api/automations/preview', async (c) => {
+    await gate(c.env, 'automation');
+    const b = z.object({ text: z.string().min(1).max(300) }).strict().parse(await c.req.json());
+    const d = parseAutomationKo(b.text, workflowList(c.env));
+    if (!d) throw conflict('지원하는 조건으로 바꾸지 못했어요. 예제에서 골라 보세요.');
+    if ('refuse' in d) throw conflict(d.refuse);
+    return c.json({ ok: true, data: { draft: d, dry: await dryRun(c.env, deps, d) } });
+  });
+  const draftZ = z.object({ name: z.string().min(1).max(60), template: z.enum(AUTOMATION_TEMPLATES).nullable(), spec: specZ, cooldownMin: z.number().int().min(0).max(7 * 24 * 60), maxRuns: z.number().int().min(1).max(1000).nullable() }).strict();
+  app.post('/api/automations', async (c) => {
+    await gate(c.env, 'automation');
+    const b = draftZ.parse(await c.req.json());
+    return c.json({ ok: true, data: await asConflict(createAutomation(c.env, deps.now(), { ...b, spec: b.spec as AutomationSpec }), AutomationError) });
+  });
+  app.patch('/api/automations/:id', async (c) => {
+    await gate(c.env, 'automation');
+    const b = z.object({ name: z.string().min(1).max(60).optional(), enabled: z.boolean().optional(), cooldownMin: z.number().int().min(0).max(7 * 24 * 60).optional(), maxRuns: z.number().int().min(1).max(1000).nullable().optional(), spec: specZ.optional() }).strict().parse(await c.req.json());
+    return c.json({ ok: true, data: await asConflict(updateAutomation(c.env, deps.now(), c.req.param('id'), { ...b, spec: b.spec as AutomationSpec | undefined }), AutomationError) });
+  });
+  app.delete('/api/automations/:id', async (c) => {
+    await gate(c.env, 'automation');
+    if (!(await deleteAutomation(c.env, c.req.param('id')))) throw notFound('없는 자동화예요.');
+    return c.json({ ok: true, data: { deleted: true } });
+  });
+  app.post('/api/automations/:id/dry-run', async (c) => {
+    await gate(c.env, 'automation');
+    const a = await getAutomation(c.env, c.req.param('id'));
+    if (!a) throw notFound('없는 자동화예요.');
+    return c.json({ ok: true, data: await dryRun(c.env, deps, a) });
+  });
+  app.get('/api/automations/:id/runs', async (c) => {
+    await gate(c.env, 'automation');
+    return c.json({ ok: true, data: await listAutomationRuns(c.env, c.req.param('id')) });
   });
 }

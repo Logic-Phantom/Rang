@@ -411,6 +411,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(찾아|검색|기록|작년|지난\s*달|샀던|산\s*거|예전에)/, tools: ['history_search'] },
   { re: /(챙겨|챙길|놓친|겹치|상황|제안|추천|근거|주의)/, tools: ['situation_check', 'insight_why'] },
   { re: /(시간|후보|범위|나눠|잡아)/, tools: ['schedule_block', 'schedule_apply'] },
+  { re: /(자동화|하면|오면|늘면|이하면|실패하면|저장)/, tools: ['automation_propose', 'automation_save', 'automation_list'] },
 ];
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);
