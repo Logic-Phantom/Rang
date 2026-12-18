@@ -11,6 +11,7 @@ const LINKS = [
   { href: '/tasks', label: COPY.nav.tasks },
   { href: '/memory', label: COPY.nav.memory },
   { href: '/life', label: COPY.nav.life },
+  { href: '/history', label: COPY.nav.history },
   { href: '/settings', label: COPY.nav.settings },
 ] as const;
 

@@ -15,6 +15,7 @@ import { useSession } from './session';
 
 // 생활 화면은 처음 화면 예산(JS)에 넣지 않고 열 때 불러온다
 const LifePage = lazy(() => import('./LifePage').then((m) => ({ default: m.LifePage })));
+const HistoryPage = lazy(() => import('./HistoryPage').then((m) => ({ default: m.HistoryPage })));
 
 const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(inapp|Line\//i;
 
@@ -82,6 +83,10 @@ export function App() {
       ) : route === '/life' ? (
         <Suspense fallback={<div className="page" aria-busy="true" />}>
           <LifePage />
+        </Suspense>
+      ) : route === '/history' ? (
+        <Suspense fallback={<div className="page" aria-busy="true" />}>
+          <HistoryPage />
         </Suspense>
       ) : route === '/settings' ? (
         <SettingsPage session={session} />

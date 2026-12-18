@@ -41,7 +41,7 @@
 | R41-04 | ✅ | `backup/backup.ts`, `shared/backupCrypto.ts`, `routes/rang41.ts`(/api/backup/*), `src/app/BackupSection.tsx`(지연 로드), PRIVACY 백업·한계 | `rang41-backup-crypto`(4), `rang41-backup`(5): 새 DB·다른 서버 키 복원, 변조·중간 실패 불변, 범위 삭제 | 데모에서 내보내기·미리보기·삭제 확인 문구 확인 |
 | R41-05 | ✅ | `worker/src/eval/cases·run.ts`(한국어 126 + 보류 25, 합성), `agent/parser.ts`·`timeparse.ts` 결함 수정, 중복 알림 방지(`registry.ts` reminder), `loop.ts`(되묻기·복합 실행·`modelFirstChoice`), `docs/RANG6_EVAL.md` | `tests/eval/rules.eval`(3), `safety.eval`(4), `model.eval`(명시 실행, 미측정) | 규칙 100%(튜닝 세트)·보류 첫 측정 92%, 모델 경로 미측정 |
 | R45-01 | ✅ | `0010_rang45.sql`(`inbox_links`), `life/multi.ts`(미리보기·실행·반품), `life/convert.ts`(`multi`·다가오는 날짜), `life/dates.ts`(`nearestRole`), `routes/life.ts`(`/api/inbox/:id/multi*`, `/api/life/records/:id/return`), `src/lib/ocr.ts`(기기 OCR, 지연 로드), `scripts/copy-ocr.mjs`, `LifePage.tsx`(다중 선택·미리보기·반품·OCR 확인) | `rang45-inbox`(5), `rang45-ocr`(2), 데모 화면: 3곳 저장·반품 처리 | 실제 사진 OCR 정확도는 기기에서만 확인 가능(테스트는 합성 글자 경로) |
-| R45-02 | ⬜ | | | |
+| R45-02 | ✅ | `shared/timeline.ts`, `search/timeline.ts`(모으기·접기·커서), `search/search.ts`(기간·종류·조건 해석, 동의어, 평문 색인 없음), `routes/rang45.ts`(`/api/timeline`, `/api/search`), `src/app/HistoryPage.tsx`(지연 로드, `/history`, 메뉴 '기록') | `rang45-timeline`(6) | 채팅 도구 연결(“…찾아줘”)은 아직, 데모 화면 최종 레이아웃 확인·`check:layout` 미실행 |
 | R45-03 | ⬜ | | | |
 | R45-04 | ⬜ | | | |
 | R50-01 | ⬜ | | | |
@@ -91,6 +91,7 @@
 | R41-03 후 | 같음 | 533/533 / 0 / 0 |
 | R41-05 후 | 같음 | 549/549(+모델 평가 1 건너뜀) / 0 / 0 |
 | R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
+| R45-02 후 | `npx vitest run` / `tsc -b` / `eslint .` | 562/562(+1 건너뜀) / 0 / 0 |
 | R45-01 후 | 같음 + `npm run build` | 558/558(+1 건너뜀) / 0 / 0, 첫 화면 112.7KB gzip. OCR 은 첫 사진 때만: 래퍼 1.3KB + tesseract.js 17KB + 엔진 wasm.js 1개(약 3.9MB) + 한국어 데이터 1.5MB |
 
 ## 5-1. 알게 된 기존 한계(이번 범위 밖, 기록만)
