@@ -157,6 +157,8 @@ const createArgs = z.object({
   durationMin: z.number().int().min(10).max(1440).optional(),
   /** 일정 N분 전 나에게 알림(선택) */
   remindBeforeMin: z.number().int().min(0).max(1440).optional(),
+  /** 생활 장부에서 시작한 일정이면 그 기록 id(반품을 끝내면 딸린 알림도 정리) */
+  lifeId: z.string().max(80).optional(),
   // plan 이 확정한 값(승인 카드와 같은 값으로 실행)
   start: z.string().datetime().optional(),
   end: z.string().datetime().optional(),
@@ -214,7 +216,7 @@ export const calendarCreate: ToolDef<z.infer<typeof createArgs>> = {
         const at = new Date(new Date(w.start).getTime() - args.remindBeforeMin * 60_000);
         const dupReminder = await first<{ id: string }>(ctx.env.DB, `SELECT id FROM tasks WHERE tool = 'reminder' AND status = 'planned' AND plan_json LIKE ?`, `%"eventId":${JSON.stringify(e.id)}%`);
         if (at > ctx.deps.now() && !dupReminder) {
-          await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${args.title}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: `${args.title} ${args.remindBeforeMin}분 전`, eventId: e.id }, what: `${fmtKst(at)}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: at.toISOString() });
+          await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${args.title}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: `${args.title} ${args.remindBeforeMin}분 전`, eventId: e.id, ...(args.lifeId ? { lifeId: args.lifeId } : {}) }, what: `${fmtKst(at)}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: at.toISOString() });
           await pokeAgenda(ctx.env).catch(() => undefined);
           reminder = ` ${args.remindBeforeMin}분 전에 알려 드릴게요.`;
         }

@@ -5,7 +5,7 @@
 // - "하지 마": 미실행 초안은 취소, 이미 실행된 변경은 결과부터 알려 준다
 import { DIALOG_TTL_MS, type DialogDraft, type DialogItem, type DialogStateDto } from '../../../shared/dialog';
 import type { ChatEvent, SourceChip } from '../../../shared/types';
-import { getEvent } from '../connectors/gcal';
+import { getEvent, listEvents, overlaps } from '../connectors/gcal';
 import { featureOn } from '../lib/features';
 import { fmtKst, fromKst, kstParts } from '../lib/time';
 import { getTaskRow, setTaskStatus } from '../agent/repo';
@@ -25,7 +25,7 @@ export interface DialogReply {
 }
 
 /** 승인 카드 만들기(loop.ts 의 step 을 넘겨받는다 — 정책·승인은 일반 경로와 같다) */
-export type MakeCard = (args: Record<string, unknown>) => Promise<{ taskId: string | null; text: string; events: ChatEvent[] }>;
+export type MakeCard = (args: Record<string, unknown>, tool: 'calendar_update' | 'calendar_create') => Promise<{ taskId: string | null; text: string; events: ChatEvent[] }>;
 
 const CAL: SourceChip = { label: 'Google 캘린더·일정', href: null };
 const mins = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60}시간` : `${m}분`);
@@ -99,7 +99,9 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
     }
 
     // ---------- 대상 ----------
-    const { item, error } = pickItem(state, f);
+    const picked = pickItem(state, f);
+    let item = picked.item;
+    const error = picked.error;
     if (!item) {
       const q = error ?? say(ctx, '어느 일정인지 번호로 말해 주세요.', '어느 일정인지 번호로 말해 줘.');
       await save({ ...state, pending: { question: q, options: state.list.map((x) => x.ref) } });
@@ -115,26 +117,67 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
         prevCancelled = true;
       }
     };
+    // 후보(slot)를 승인해 일정이 됐으면 이제부터는 그 일정이 대상이다
+    if (item.kind === 'slot' && state.draft?.ref === item.ref && state.draft.taskId) {
+      const t = await getTaskRow(db, state.draft.taskId);
+      const eventId = t?.status === 'done' ? /"eventId":"([^"]+)"/.exec(t.result_json ?? '')?.[1] : undefined;
+      if (eventId) {
+        const made: DialogItem = { ...item, kind: 'event', ref: `cal:${eventId}`, id: eventId, start: state.draft.start ?? item.start, end: state.draft.end ?? item.end, lifeId: item.id };
+        // 저장은 이 말을 다 처리한 뒤 한 번만(버전 확인)
+        state = { ...state, list: state.list.map((x) => (x.ref === item!.ref ? made : x)), selectedRef: made.ref, draft: null };
+        item = made;
+      }
+    }
     let draft = state.draft && state.draft.ref === item.ref ? state.draft : null;
-    if (state.draft && state.draft.ref !== item.ref && (f.shiftMin !== null || f.dayText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
+    if (state.draft && state.draft.ref !== item.ref && (item.kind === 'slot' || f.shiftMin !== null || f.dayText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
     // 실행이 끝난(또는 거절·만료된) 카드의 초안은 더 이어 붙이지 않는다 — 다음 변경은 지금 원본에서 시작
     if (draft?.taskId) {
       const t = await getTaskRow(db, draft.taskId);
       if (t && t.status !== 'awaiting_approval') draft = null;
     }
 
+    // ---------- 빈 시간 후보(아직 일정이 아님): 고르거나 옮기면 등록 카드 ----------
+    if (item.kind === 'slot') {
+      const slot = item;
+      const dur = new Date(slot.end).getTime() - new Date(slot.start).getTime();
+      let start = new Date(draft?.start ?? slot.start);
+      if (f.dayText) {
+        const d = applyDay(f.dayText, f.dayHasTime, start, now);
+        if (!d) return { text: say(ctx, `“${f.dayText}”을(를) 날짜로 이해하지 못했어요.`, `“${f.dayText}” 날짜를 못 알아들었어.`), events: [], sources: [], state };
+        start = d;
+      }
+      if (f.shiftMin !== null) start = new Date(start.getTime() + f.shiftMin * 60_000);
+      const end = new Date(start.getTime() + dur);
+      const remind = f.remindBeforeMin ?? draft?.remindBeforeMin ?? null;
+      const stop = async (polite: string, casual: string) => {
+        await save({ list: state.list, selectedRef: slot.ref, draft, pending: null });
+        return { text: say(ctx, polite, casual), events: [], sources: [CAL], state };
+      };
+      if (start <= now) return await stop(`${fmtKst(start)}은(는) 이미 지난 시각이에요. 다른 시각을 말해 주세요.`, `${fmtKst(start)}은 이미 지난 시각이야. 다른 시각을 말해 줘.`);
+      if (slot.until && end > new Date(slot.until)) return await stop(`${fmtKst(start)}은(는) 기한(${fmtKst(new Date(slot.until))})을 넘겨요. 더 이른 시각을 말해 주세요.`, `${fmtKst(start)}은 기한(${fmtKst(new Date(slot.until))})을 넘겨. 더 이른 시각을 말해 줘.`);
+      // 바꾼 시각으로 충돌을 다시 확인(캐시 없이)
+      const day = 86_400_000;
+      const hit = overlaps((await listEvents(ctx.env, ctx.deps, new Date(start.getTime() - day), new Date(end.getTime() + day), { fresh: true })).filter((e) => !e.allDay), start.toISOString(), end.toISOString());
+      if (hit.length) return await stop(`${fmtKst(start)}에는 “${hit[0]!.title}” 일정과 겹쳐서 카드를 만들지 않았어요. 다른 시각을 말해 주세요.`, `${fmtKst(start)}에는 “${hit[0]!.title}” 일정이랑 겹쳐서 카드 안 만들었어. 다른 시각을 말해 줘.`);
+      await cancelDraftCard(draft);
+      const card = await makeCard({ title: slot.title.slice(0, 80), when: fmtKst(start), start: start.toISOString(), end: end.toISOString(), allDay: false, lifeId: slot.id, ...(remind !== null ? { remindBeforeMin: Math.min(remind, 1440) } : {}) }, 'calendar_create');
+      await save({ list: state.list, selectedRef: slot.ref, draft: card.taskId ? { ref: slot.ref, tool: 'calendar_create', start: start.toISOString(), end: end.toISOString(), remindBeforeMin: remind, taskId: card.taskId } : null, pending: null });
+      const text = card.taskId ? say(ctx, `“${slot.title}” ${fmtKst(start)}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정은 없어요. 승인하면 이 시각 그대로 등록할게요.`, `“${slot.title}” ${fmtKst(start)}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정 없어. 승인하면 이 시각 그대로 등록할게.`) : card.text;
+      return { text: [text, prevCancelled ? say(ctx, '앞 카드는 취소했어요.', '앞 카드는 취소했어.') : ''].filter(Boolean).join('\n'), events: card.events, sources: [CAL], state };
+    }
+
     // ---------- 원본 다시 확인 ----------
     const fresh = await getEvent(ctx.env, ctx.deps, item.id);
     if (!fresh) {
       await cancelDraftCard(draft);
-      const list = state.list.filter((x) => x.ref !== item.ref);
+      const list = state.list.filter((x) => x.ref !== item!.ref);
       await save({ list, selectedRef: null, draft: null, pending: null });
       return { text: say(ctx, `“${item.title}” 일정이 캘린더에서 지워졌어요. 다른 일정을 골라 주세요.`, `“${item.title}” 일정이 캘린더에서 지워졌어. 다른 거 골라 줘.`) + (list.length ? `\n${numbered(list).join('\n')}` : ''), events: [], sources: [], alert: true, state };
     }
     const moved = fresh.start !== item.start || fresh.title !== item.title;
     const note = moved ? say(ctx, `목록을 보여 드린 뒤 원본이 바뀌었어요: ${item.title} ${when(item.start)} → ${fresh.title} ${when(fresh.start)}.`, `목록 보여 준 뒤 원본이 바뀌었어: ${item.title} ${when(item.start)} → ${fresh.title} ${when(fresh.start)}.`) : '';
     const cur: DialogItem = { ...item, title: fresh.title, start: fresh.start, end: fresh.end, allDay: fresh.allDay, etag: fresh.etag ?? null };
-    const list = state.list.map((x) => (x.ref === item.ref ? cur : x));
+    const list = state.list.map((x) => (x.ref === item!.ref ? cur : x));
 
     // 고르기만("두 번째 거")
     if (f.shiftMin === null && f.dayText === null && f.remindBeforeMin === null) {
@@ -168,7 +211,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
 
     await cancelDraftCard(draft);
     const end = new Date(start.getTime() + dur);
-    const card = await makeCard({ query: cur.title, eventId: cur.id, start: start.toISOString(), end: end.toISOString(), allDay: cur.allDay, ...(remind !== null ? { remindBeforeMin: remind } : {}) });
+    const card = await makeCard({ query: cur.title, eventId: cur.id, start: start.toISOString(), end: end.toISOString(), allDay: cur.allDay, ...(remind !== null ? { remindBeforeMin: remind } : {}) }, 'calendar_update');
     const nextDraft: DialogDraft | null = card.taskId ? { ref: cur.ref, tool: 'calendar_update', start: start.toISOString(), end: end.toISOString(), remindBeforeMin: remind, taskId: card.taskId } : null;
     await save({ list, selectedRef: cur.ref, draft: nextDraft, pending: null });
     const summary = card.taskId

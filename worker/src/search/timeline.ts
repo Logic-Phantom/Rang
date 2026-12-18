@@ -93,6 +93,7 @@ export async function collectTimeline(env: Env, deps: AppDeps, from: string, to:
     for (const r of await listLife(env, { includeEnded: true })) {
       const d = r.dates;
       if (d.date && (r.kind === 'purchase' || r.kind === 'delivery')) push({ key: `life:${r.id}:date`, at: kstStart(d.date), date: d.date, category: 'purchase', phase: 'done', status: r.status, title: r.vendor ? `${r.name} · ${r.vendor}` : r.name, source: '생활 장부', ref: { type: 'life', id: r.id }, href: '/life' });
+      if (d.returnedDate) push({ key: `life:${r.id}:returned`, at: kstStart(d.returnedDate), date: d.returnedDate, category: 'purchase', phase: 'done', status: r.recordState, title: `${r.name} 반품 정리(내가 표시)`, source: '생활 장부', ref: { type: 'life', id: r.id }, href: '/life' });
       for (const [k, label] of Object.entries(DEADLINE_LABEL)) {
         const v = d[k];
         if (!v || r.status === 'archived') continue;

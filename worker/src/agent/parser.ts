@@ -164,6 +164,10 @@ function parseOne(text: string, now: Date): Parsed {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
 
+  // 랭 6.0 목표 장면: 반품할 것 + 갈 시간 / 반품 끝남(딸린 알림만 정리)
+  if (/반품/.test(text) && /(시간|언제)/.test(text) && /(잡아|찾아|갈|비는|빈)/.test(text)) return { kind: 'tool', tool: 'return_time', args: { text }, intent: 'return_time' };
+  if (/반품.{0,8}(끝났|끝냈|다\s*했|했어|마쳤|완료(했|됐|야|$)|보냈)/.test(text) && !/(알려|하면|되면|\?)/.test(text)) return { kind: 'tool', tool: 'return_done', args: { text }, intent: 'return_done' };
+
   // 랭 6.0(R60-01): 월간·연간 보고서(“주간 보고서”·남의 보고서 찾기는 아님)
   if (/(보고서|리포트|결산)/.test(text) && /(이번|지난|저번)\s*달|월간|연간|올해|작년|\d{1,2}\s*월|20\d{2}\s*년/.test(text) && !/(주간|찾아|작성|써\s*줘|제출|알림|일정|까지)/.test(text)) return { kind: 'tool', tool: 'report_get', args: reportPeriodKo(text, now), intent: 'report' };
 

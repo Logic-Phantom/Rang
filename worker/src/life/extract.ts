@@ -136,11 +136,12 @@ export function extractLife(input: ExtractInput): ExtractResult {
   const fields: ExtractedField[] = [];
 
   const vendor = findVendor(text, input.url);
-  // 제목: 받은 제목 → "[업체] 긴 문장"이면 "업체 종류" → 첫 줄
+  // 제목: 받은 제목 → "상품: …"처럼 이름표가 붙은 물건 이름 → "[업체] 긴 문장"이면 "업체 종류" → 첫 줄
   const line = firstLine(text);
   const short = vendor?.exact && line.length > 30 && kind !== 'unknown' && kind !== 'reference' ? `${vendor.value} ${INBOX_KIND_LABEL[kind]}` : null;
-  const title = (input.title?.trim() || short || line || input.url || '새 정보').slice(0, 80);
-  fields.push(field('title', title, input.title ? 'verified' : 'needs_confirmation', src, input.title ? null : around(text, (short ? vendor!.evidence : title).slice(0, 20))));
+  const item = /^[ \t]*(?:주문\s*|구매\s*)?(?:상품|제품|품)명?\s*[:：][ \t]*(\S.{0,78})$/m.exec(text)?.[1]?.trim() ?? null;
+  const title = (input.title?.trim() || item || short || line || input.url || '새 정보').slice(0, 80);
+  fields.push(field('title', title, input.title ? 'verified' : 'needs_confirmation', src, input.title ? null : around(text, (!item && short ? vendor!.evidence : title).slice(0, 20))));
 
   if (vendor) fields.push(field('vendor', vendor.value, vendor.exact ? 'verified' : 'needs_confirmation', src, vendor.evidence));
 

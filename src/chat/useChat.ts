@@ -54,7 +54,7 @@ export function useChat(opts: { tts: boolean }) {
   // R45-03: 이어 말하기 상태(서버가 세션별로 가진 것과 같다 — 음성·화면 공용)
   const [dialog, setDialog] = useState<DialogStateDto | null>(null);
   const draftCardRef = useRef<string | null>(null);
-  useEffect(() => {
+  const loadDialog = useCallback(() => {
     api<DialogStateDto | null>('/api/dialog')
       .then((d) => {
         draftCardRef.current = d?.draft?.taskId ?? null;
@@ -62,6 +62,7 @@ export function useChat(opts: { tts: boolean }) {
       })
       .catch(() => undefined);
   }, []);
+  useEffect(loadDialog, [loadDialog]);
   // 만료 시각이 지나면 화면에서도 내린다
   useEffect(() => {
     if (!dialog) return;
@@ -212,7 +213,14 @@ export function useChat(opts: { tts: boolean }) {
     [opts.tts, patch, push, send],
   );
 
-  const updateMessage = patch;
+  // 카드를 승인·거절하면 이어 말하기 줄의 '승인 대기'도 같이 바뀐다
+  const updateMessage = useCallback<typeof patch>(
+    (id, fn) => {
+      patch(id, fn);
+      loadDialog();
+    },
+    [patch, loadDialog],
+  );
   const saving = useSavingMode();
   return { messages, send, handleVoice, busy, saving, updateMessage, dialog, dropDialog };
 }

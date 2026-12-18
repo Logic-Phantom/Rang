@@ -50,7 +50,10 @@ export function rang45Routes(app: Hono<{ Bindings: Env; Variables: AppVars }>, d
     if (!(await featureOn(c.env.DB, 'dialog'))) return c.json({ ok: true, data: null });
     const key = await sessionKeyOf(c);
     const cur = key ? await loadDialog(c.env.DB, key, deps.now()) : null;
-    return c.json({ ok: true, data: cur && !cur.expired ? cur.state : null });
+    if (!cur || cur.expired) return c.json({ ok: true, data: null });
+    // 카드가 이미 승인·거절됐으면 '승인 대기' 초안으로 보이지 않게 한다
+    const t = cur.state.draft?.taskId ? await getTaskRow(c.env.DB, cur.state.draft.taskId) : null;
+    return c.json({ ok: true, data: t && t.status !== 'awaiting_approval' ? { ...cur.state, draft: null } : cur.state });
   });
   // 초안 버리기: 미실행 승인 카드는 취소, 실행된 것은 그대로(결과는 작업함)
   app.delete('/api/dialog', async (c) => {

@@ -41,11 +41,19 @@ class Statement implements DbStatement {
 
 export class TestD1 implements Db {
   readonly raw: DatabaseSync;
-  constructor() {
+  private applied = 0;
+  /** upTo: 이 번호까지만 적용(예: 8 = 랭 4.0). 나머지는 migrate() 로 이어서 올린다 */
+  constructor(upTo = Infinity) {
     this.raw = new DatabaseSync(':memory:');
+    this.migrate(upTo);
+  }
+  migrate(upTo = Infinity): void {
     const dir = join(process.cwd(), 'worker', 'migrations');
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+      const n = Number(file.slice(0, 4));
+      if (n <= this.applied || n > upTo) continue;
       this.raw.exec(readFileSync(join(dir, file), 'utf8'));
+      this.applied = n;
     }
   }
   prepare(sql: string): DbStatement {

@@ -97,7 +97,7 @@ export const COPY = {
     sources: '근거',
     running: (tool: string) => `RUNNING · ${tool}`,
     dialogLabel: '이어 말하기',
-    dialogPicked: (title: string) => `고른 일정 · ${title}`,
+    dialogPicked: (title: string) => `고른 것 · ${title}`,
     dialogDraft: (title: string, change: string) => `${title} → ${change} · 승인 대기`,
     dialogList: (n: number) => `최근 목록 ${n}개 · “두 번째 거”처럼 말할 수 있어요`,
     dialogCancel: '초안 버리기',

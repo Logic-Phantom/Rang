@@ -3,6 +3,7 @@
 // - 각 목적지는 기존 convertInbox 를 그대로 쓴다(캘린더는 A3 승인 카드, 기억은 화면 확인)
 // - 하나가 실패해도 나머지는 진행하고, 다시 누르면 실패·미완료만 이어서 한다
 // - 반품 처리: 그 원본에서 만든 알림만 정리하고(수동 알림은 그대로), 보증·가격 감시는 유지 여부를 묻는다
+import { todayKst } from './dates';
 import type { ExtractedField, LifeKind, RelationshipType } from '../../../shared/life';
 import type { SettingsDto } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
@@ -173,6 +174,9 @@ export async function planReturn(env: Env, recordId: string): Promise<ReturnPlan
   const reminders = reminderIds.length
     ? await all<{ id: string; title: string; due_at: string | null }>(env.DB, `SELECT id, title, due_at FROM tasks WHERE id IN (${reminderIds.map(() => '?').join(',')}) AND tool = 'reminder' AND status = 'planned'`, ...reminderIds)
     : [];
+  // 이 기록에서 시작한 일정에 딸린 알림("30분 전에 알려줘")도 이 반품의 알림이다
+  const linked = await all<{ id: string; title: string; due_at: string | null }>(env.DB, `SELECT id, title, due_at FROM tasks WHERE tool = 'reminder' AND status = 'planned' AND json_extract(plan_json, '$.lifeId') = ?`, recordId);
+  for (const l of linked) if (!reminders.some((r) => r.id === l.id)) reminders.push(l);
   const price = inboxId ? await first<{ result_id: string }>(env.DB, `SELECT result_id FROM inbox_links WHERE inbox_id = ? AND target = 'price' AND status = 'done'`, inboxId) : null;
   return {
     recordId,
@@ -190,6 +194,8 @@ export async function applyReturn(env: Env, now: Date, recordId: string, keep: {
   for (const r of p.reminders) cancelled += (await run(env.DB, `UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'planned'`, at, r.id)).meta.changes;
   const rec = (await getLife(env, recordId))!;
   const { returnDeadline: _drop, ...dates } = rec.dates;
+  // 타임라인에 한 번만 남도록 처음 표시한 날만 적는다
+  if (rec.recordState === 'normal') dates.returnedDate = todayKst(now);
   const ended = !(keep.warranty && p.ask.warranty);
   await updateLife(env, now, recordId, { dates, recordState: rec.recordState === 'normal' ? 'returned' : rec.recordState, ...(ended ? { status: 'ended' as const } : {}) });
   let paused = false;

@@ -1,0 +1,262 @@
+{
+  "at": "2026-12-18T08:23:20.858Z",
+  "external": [],
+  "results": [
+    {
+      "name": "오늘",
+      "width": 360,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "작업함·인수인계",
+      "width": 360,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "생활",
+      "width": 360,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "기억",
+      "width": 360,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "기록·보고서",
+      "width": 360,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "설정",
+      "width": 360,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "관계(긴 이름)",
+      "width": 360,
+      "ok": true
+    },
+    {
+      "name": "오프라인·재연결",
+      "width": 360,
+      "ok": true
+    },
+    {
+      "name": "오늘",
+      "width": 375,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "작업함·인수인계",
+      "width": 375,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "생활",
+      "width": 375,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "기억",
+      "width": 375,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "기록·보고서",
+      "width": 375,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "설정",
+      "width": 375,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "관계(긴 이름)",
+      "width": 375,
+      "ok": true
+    },
+    {
+      "name": "오프라인·재연결",
+      "width": 375,
+      "ok": true
+    },
+    {
+      "name": "오늘",
+      "width": 768,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "작업함·인수인계",
+      "width": 768,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 29
+    },
+    {
+      "name": "생활",
+      "width": 768,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "기억",
+      "width": 768,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 28
+    },
+    {
+      "name": "기록·보고서",
+      "width": 768,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "설정",
+      "width": 768,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "관계(긴 이름)",
+      "width": 768,
+      "ok": true
+    },
+    {
+      "name": "오프라인·재연결",
+      "width": 768,
+      "ok": true
+    },
+    {
+      "name": "오늘",
+      "width": 1280,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 29
+    },
+    {
+      "name": "작업함·인수인계",
+      "width": 1280,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "생활",
+      "width": 1280,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 29
+    },
+    {
+      "name": "기억",
+      "width": 1280,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 29
+    },
+    {
+      "name": "기록·보고서",
+      "width": 1280,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "설정",
+      "width": 1280,
+      "ok": true,
+      "overflow": [],
+      "badFocus": [],
+      "errors": [],
+      "focused": 30
+    },
+    {
+      "name": "관계(긴 이름)",
+      "width": 1280,
+      "ok": true
+    },
+    {
+      "name": "오프라인·재연결",
+      "width": 1280,
+      "ok": true
+    }
+  ]
+}

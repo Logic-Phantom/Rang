@@ -104,8 +104,8 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // ---- 랭 4.5(R45-03): 앞 목록·초안을 가리키는 이어 말하기 ----
-  const fu = await handleFollowUp(ctx, input.text, async (args) => {
-    const r = await step(ctx, 'calendar_update', args);
+  const fu = await handleFollowUp(ctx, input.text, async (args, tool) => {
+    const r = await step(ctx, tool, args);
     const card = r.events.find((e) => e.type === 'approval');
     return { taskId: card && card.type === 'approval' ? card.task.id : null, text: r.output?.text ?? r.message ?? '', events: r.events };
   });
@@ -424,6 +424,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(모드|집중|회의|미팅|수면|외출|절약|프라이버시)/, tools: ['mode_set'] },
   { re: /(보고서|리포트|결산|월간|연간)/, tools: ['report_get'] },
   { re: /(목표|밀린|병목|자꾸|반복|계속\s*실패)/, tools: ['goal_review', 'pattern_review'] },
+  { re: /(반품|환불)/, tools: ['return_time', 'return_done'] },
   { re: /(인수인계|넘길|넘기|연결된|관계)/, tools: ['project_handoff', 'relation_view'] },
   { re: /(프로젝트|어디까지|배포|운영|다음\s*작업)/, tools: ['project_status', 'project_unverified', 'project_next'] },
   { re: /(자동화|하면|오면|늘면|이하면|실패하면|저장)/, tools: ['automation_propose', 'automation_save', 'automation_list'] },
