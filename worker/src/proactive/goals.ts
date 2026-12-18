@@ -214,10 +214,15 @@ export async function linkStepTask(db: Db, goalId: string, taskId: string): Prom
 
 /** 작업이 끝나면 연결된 목표 단계를 완료로(실제 완료된 작업만 진행률에 반영) */
 export async function onTaskCompleted(env: { DB: Db }, now: Date, taskId: string): Promise<void> {
-  const steps = await all<{ id: string; goal_id: string }>(env.DB, `SELECT id, goal_id FROM goal_steps WHERE task_id = ? AND status = 'todo'`, taskId);
+  const steps = await all<{ id: string; goal_id: string; title: string }>(env.DB, `SELECT id, goal_id, title FROM goal_steps WHERE task_id = ? AND status = 'todo'`, taskId);
+  // 일부만 됐거나 거절·확인 불가면 완료 근거가 아니다(R60-02)
+  const task = await first<{ outcome: string | null }>(env.DB, `SELECT outcome FROM agent_tasks WHERE id = ?`, taskId);
+  if (task?.outcome && task.outcome !== 'succeeded') return;
   // 일정 등록 단계가 실제로 실행됐을 때만(건너뛰거나 거절했으면 진행으로 치지 않음)
-  const created = await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM agent_task_steps WHERE task_id = ? AND status = 'done' AND tool = 'calendar_create' AND json_extract(output_json, '$.facts.ok') != 0`, taskId);
-  const anyWrite = await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM agent_task_steps WHERE task_id = ? AND tool = 'calendar_create'`, taskId);
+  const created = await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM agent_task_steps WHERE task_id = ? AND status = 'done' AND tool IN ('calendar_create','schedule_apply') AND json_extract(output_json, '$.facts.ok') != 0`, taskId);
+  const anyWrite = await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM agent_task_steps WHERE task_id = ? AND tool IN ('calendar_create','schedule_apply')`, taskId);
   if ((anyWrite?.n ?? 0) > 0 && (created?.n ?? 0) === 0) return;
-  for (const s of steps) await setGoalStep(env.DB, now, s.goal_id, s.id, 'done', 'task');
+  // 시간을 잡은 것은 ‘일정 잡기’ 단계의 근거일 뿐, 그 시간에 할 일(공부·접수 등)을 끝낸 근거가 아니다
+  const booked = (anyWrite?.n ?? 0) > 0;
+  for (const s of steps.filter((x) => !booked || /(캘린더|일정|시간).{0,6}(잡|넣|등록)/.test(x.title))) await setGoalStep(env.DB, now, s.goal_id, s.id, 'done', 'task');
 }

@@ -176,7 +176,8 @@ export async function gatherInput(env: Env, now: Date): Promise<ProactiveInput> 
   const since7 = new Date(now.getTime() - 7 * DAY).toISOString();
   const failedRuns = await all<{ workflow_id: string; workflow_name: string; n: number; last_at: string }>(
     db,
-    `SELECT workflow_id, workflow_name, COUNT(*) AS n, MAX(requested_at) AS last_at FROM workflow_executions WHERE status IN ('failed','timed_out') AND requested_at >= ? GROUP BY workflow_id, workflow_name`,
+    // 마지막 실패 뒤에 성공했으면 해결된 것 — 새 장애로 다시 제안하지 않는다(R60-02)
+    `SELECT workflow_id, workflow_name, COUNT(*) AS n, MAX(requested_at) AS last_at FROM workflow_executions f WHERE status IN ('failed','timed_out') AND requested_at >= ? AND NOT EXISTS (SELECT 1 FROM workflow_executions c WHERE c.workflow_id = f.workflow_id AND c.status = 'completed' AND c.requested_at > f.requested_at) GROUP BY workflow_id, workflow_name`,
     since7,
   );
   const fixedcostChanges = await all<{ id: string; title: string; detected_at: string }>(db, `SELECT id, title, detected_at FROM change_events WHERE category = 'fixedcost' AND acknowledged_at IS NULL AND detected_at >= ? ORDER BY detected_at DESC LIMIT 3`, since7);

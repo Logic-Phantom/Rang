@@ -167,6 +167,10 @@ function parseOne(text: string, now: Date): Parsed {
   // 랭 6.0(R60-01): 월간·연간 보고서(“주간 보고서”·남의 보고서 찾기는 아님)
   if (/(보고서|리포트|결산)/.test(text) && /(이번|지난|저번)\s*달|월간|연간|올해|작년|\d{1,2}\s*월|20\d{2}\s*년/.test(text) && !/(주간|찾아|작성|써\s*줘|제출|알림|일정|까지)/.test(text)) return { kind: 'tool', tool: 'report_get', args: reportPeriodKo(text, now), intent: 'report' };
 
+  // 랭 6.0(R60-02): 목표가 밀린 이유·다음 주 계획 / 반복되는 실패
+  if (/목표/.test(text) && /(밀린|밀렸|늦어|지연|막힌|병목|(다음\s*주|이번\s*주).{0,6}계획|남은\s*시간)/.test(text) && !/(목표\s*[:：]|등록)/.test(text)) return { kind: 'tool', tool: 'goal_review', args: {}, intent: 'goal_review' };
+  if (/(반복(되는|해서|적인|된)?\s*(실패|문제|오류|장애)|(자꾸|계속)\s*(실패|미루|무시)|(실패|문제|오류).{0,6}(반복|되풀이))/.test(text) && !/(하면|알림\s*(만들|보내)|저장)/.test(text)) return { kind: 'tool', tool: 'pattern_review', args: {}, intent: 'pattern_review' };
+
   // 랭 5.0(R50-05): 프로젝트 — 진행·운영 미확인·다음 작업 추천(읽기)
   if (/운영\s*(미확인|확인\s*안\s*한)/.test(text)) return { kind: 'tool', tool: 'project_unverified', args: {}, intent: 'project_unverified' };
   if (/다음\s*(작업|할\s*일|개발).{0,6}추천/.test(text)) return { kind: 'tool', tool: 'project_next', args: {}, intent: 'project_next' };

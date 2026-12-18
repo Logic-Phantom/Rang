@@ -423,6 +423,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(시간|후보|범위|나눠|잡아)/, tools: ['schedule_block', 'schedule_apply'] },
   { re: /(모드|집중|회의|미팅|수면|외출|절약|프라이버시)/, tools: ['mode_set'] },
   { re: /(보고서|리포트|결산|월간|연간)/, tools: ['report_get'] },
+  { re: /(목표|밀린|병목|자꾸|반복|계속\s*실패)/, tools: ['goal_review', 'pattern_review'] },
   { re: /(프로젝트|어디까지|배포|운영|다음\s*작업)/, tools: ['project_status', 'project_unverified', 'project_next'] },
   { re: /(자동화|하면|오면|늘면|이하면|실패하면|저장)/, tools: ['automation_propose', 'automation_save', 'automation_list'] },
 ];

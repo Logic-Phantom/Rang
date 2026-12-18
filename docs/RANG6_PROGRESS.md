@@ -51,7 +51,7 @@
 | R50-05 | ✅ | `shared/projects.ts`, `projects/engine.ts`(프로젝트 CRUD·검증, 커밋·병합·테스트·배포·운영 확인 따로 기록, 자동화 최근 실행·HQ 상태·목표 진행 연결, 운영 미확인 판정, 확인 불가 표시(로컬 미커밋·비공개 저장소·배포 주소 없음), 규칙 기반 다음 행동 추천), `agent/tools/projects.ts`(`project_status`·`project_unverified`·`project_next`, 모두 A0), `routes/rang50.ts`(`/api/projects*`), `src/app/ProjectSection.tsx`(작업함, 지연 로드) | `rang50-projects`(3): 연결·잘못된 값 거절·HQ/자동화 반영·확인 불가 문구, 병합≠배포·운영 미확인→확인, 대화 3문장·추천은 실행 0건·롤백. 기존 “지금 어디까지 했어?”(작업 진행)는 그대로. Chrome 데모: 추가 → 배포 기록 → 운영 미확인·추천 → 삭제 | 저장소·로컬 상태는 GitHub 토큰 없이 직접 읽지 않음(기록한 것만). 첫 화면 JS 117.3KB gzip |
 | R50-06 | ✅ | `face/gestures.ts`(탭·이중 탭·길게·당기기·회전·취소 판별), `face/states.ts`(기존 6+SEARCHING·WAITING·VERIFYING·SUCCESS·OFFLINE, `outcomeFace`), `FaceEngine.ts`(좌우 시선·정면 응시·정면 복귀·오프라인 2fps), `controller.ts`, `FaceStage.tsx`·`Console.tsx`(조작+버튼 대안, 오늘 계획 펼침 `TodayPeek.tsx`), `live/draft.ts`(`publicLabel`), `TopBar.tsx`(메뉴 순서·모드), `App.tsx`(작업함·기억·설정 지연 로드, 오프라인), `routes/api.ts`(승인 응답에 `verify`), `verify/check.ts`(`schedule_apply` 쓴 뒤 재조회) | `rang50-gestures`(5), `face.test`(검증 전 성공 금지·상태 11개), `rang50-replan`(승인 뒤 verified). Chrome 데모: 두 번 클릭→작업 요약, 아래로 당기기→브리핑, 끌기→회전, 오프라인↔복귀, 오늘 계획 펼침 | 탭·길게 누르기의 **실제 마이크 받아쓰기**, 실기기 발열·프레임, WebGL 자원 해제 계측은 미확인(운영 검증 목록). debug 추가 키 7·8·9·0·-. 첫 화면 JS 84.9KB gzip |
 | R60-01 | ✅ | `0012_rang60.sql`(`monthly_rollups`), `shared/report.ts`(내보내기 포함), `worker/src/report/{rollup,report}.ts`, `routes/rang60.ts`(`/api/reports*`), `agent/tools/report.ts`(“지난달 보고서”), Agenda `reports` 단계(원문 정리보다 먼저, 하루 1번), `app/ReportSection.tsx`(기록 화면), 생활 장부 처리 상태(환불·반품·취소·중복), 캘린더 100건 넘는 달 이어 읽기, 백업에 보고서 집계·프로젝트 추가 | `rang60-report`(7, **E10**: 13개월·연도 경계·중도 시작·원문 정리 뒤 연간·다시 집계 중복 0·일부 삭제). Chrome 데모: 월간·연간 표, 빠진 달 표시 | 고정비·분류별 원인은 이 기능을 켠 뒤부터 쌓인다(과거 복원 불가). 예약 알림은 완료율에서 제외. D1 복합 SELECT 5항 제한을 테스트 DB 에도 적용 |
-| R60-02 | ⬜ | | | |
+| R60-02 | ✅ | `goal_step_meta`(0012), `shared/goaltrack.ts`, `worker/src/goaltrack/{track,patterns}.ts`, `/api/goal-review*`·`/api/patterns*`(`routes/rang60.ts`), `agent/tools/goaltrack.ts`(“목표가 밀린 이유와 다음 주 계획”, “자꾸 실패하는 거”), `app/GoalTrackSection.tsx`(작업함), 알림 미루기 기록(`audit_log alert.snooze`), 해결된 실패를 다시 제안하지 않음(`suggestions.ts`), 일부 완료·거절·시간 잡기만으로 단계 완료 처리하지 않음(`goals.ts`) | `rang60-goaltrack`(12, **E11**). Chrome 데모: 수락 → 승인 카드만 생기고 쓰기 0, 정리함 | 빈 시간은 09~21시 기준. 실패 집계는 랭이 시작한 실행만(GitHub 예약 실행은 제외). 미루기 횟수는 이 기능을 켠 뒤부터 |
 | R60-03 | ⬜ | | | |
 
 ## 3. 인수 시나리오 E01~E12
@@ -93,6 +93,7 @@
 | R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
 | R45-02 후 | `npx vitest run` / `tsc -b` / `eslint .` | 562/562(+1 건너뜀) / 0 / 0 |
 | R45-03 후 | `npx vitest run` / `tsc -b` / `eslint .` / `check:layout` | 574/574(+1 건너뜀) / 0 / 0 / 6화면 통과 |
+| R60-02 후 | 같음 | 644/644(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R60-01 후 | 같음 | 632/632(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R50-06 후 | 같음 | 625/625(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
 | R50-05 후 | 같음 | 619/619(+1 건너뜀) / 0 / 0 / 성공 / 6화면 통과 |
@@ -114,4 +115,4 @@
 
 1. 4.5: ~~R45-01~~ → ~~R45-02~~ → ~~R45-03~~ → ~~R45-04~~ 완료.
 2. 5.0: ~~R50-01~~ → ~~R50-02~~ → ~~R50-03~~ → ~~R50-04~~ → ~~R50-05~~ → ~~R50-06~~.
-3. 6.0: ~~R60-01~~ → **R60-02 목표 추적·반복 문제(다음 시작점)** → R60-03.
+3. 6.0: ~~R60-01~~ → ~~R60-02~~ → **R60-03 관계·인수인계(다음 시작점)**.

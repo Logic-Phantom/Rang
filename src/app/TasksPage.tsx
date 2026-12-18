@@ -10,6 +10,7 @@ import { PageHead } from './PageHead';
 import { ActivitySection, AgentTaskSection, SuggestionSection } from './AgentTasks';
 import { refreshSession } from './session';
 
+const GoalTrackSection = lazy(() => import('./GoalTrackSection').then((m) => ({ default: m.GoalTrackSection })));
 const ProjectSection = lazy(() => import('./ProjectSection').then((m) => ({ default: m.ProjectSection })));
 
 const fmt = (iso: string) =>
@@ -106,6 +107,15 @@ export function TasksPage() {
         )}
         <AgentTaskSection key={agentKey} onError={setError} />
         <SuggestionSection onError={setError} onAccepted={() => setAgentKey((k) => k + 1)} />
+        <Suspense fallback={null}>
+          <GoalTrackSection
+            onError={setError}
+            onAccepted={() => {
+              setAgentKey((k) => k + 1);
+              void load();
+            }}
+          />
+        </Suspense>
         <Suspense fallback={null}>
           <ProjectSection onError={setError} />
         </Suspense>

@@ -1,4 +1,5 @@
 // R45-04 알림 저장: 같은 원인(cause_key)은 열린 사건 하나로 묶는다(12시간 창). 원문 대신 짧은 근거 줄만 남긴다.
+import { audit } from '../lib/kv';
 import { ALERT_PRIORITIES, type AlertAction, type AlertDto, type AlertKindPrefDto, type AlertPriority, type AlertSourceRef, type AlertStatus } from '../../../shared/alerts';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
@@ -183,6 +184,8 @@ export async function actOnAlert(env: Env, deps: AppDeps, id: string, action: Al
     case 'tomorrow': {
       const until = action === 'snooze30' ? new Date(now.getTime() + 30 * 60_000) : tomorrowMorning(now);
       await run(env.DB, `UPDATE alert_items SET status = 'snoozed', snooze_until = ?, delivered_at = NULL WHERE id = ?`, until.toISOString(), id);
+      // R60-02: 실제로 누른 미루기만 반복 문제에 센다
+      await audit(env.DB, now, 'alert.snooze', r.kind, action);
       break;
     }
     case 'ignore':

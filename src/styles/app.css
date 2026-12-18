@@ -1980,6 +1980,15 @@ html.face-debug .stage {
 .line-body > .note {
   margin-top: 8px;
 }
+.line-body > .label,
+#goaltrack > div > .label {
+  margin-top: 24px;
+}
+#goaltrack .card,
+#patterns .card {
+  padding-top: 16px;
+  margin: 12px 0;
+}
 @media (max-width: 767px) {
   .report-table thead {
     position: absolute;
