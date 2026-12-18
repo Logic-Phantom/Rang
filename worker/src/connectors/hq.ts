@@ -1,7 +1,7 @@
 // AutoMateHQ 커넥터: Service Binding 으로만 부르는 읽기 전용 스냅샷(GET /api/v1/rang/snapshot).
 // HQ 쪽 추가 코드는 integrations/automatehq 참조. 공유 비밀 RANG_LINK_SECRET 을 헤더로 보낸다.
+import { logSafe } from '../privacy/policy';
 import type { AppDeps, Env } from '../env';
-import { redact } from '../security/redact';
 
 export interface HqSnapshot {
   available: boolean;
@@ -48,7 +48,7 @@ export async function loadHq(env: Env, deps: AppDeps): Promise<HqSnapshot> {
     if (!body.ok || !body.data) return empty('HQ 스냅샷 형식이 올바르지 않아요.');
     return { available: true, reason: null, ...body.data };
   } catch (err) {
-    console.error('hq_snapshot_failed', redact((err as Error).message));
+    console.error('hq_snapshot_failed', logSafe((err as Error).message));
     return empty('HQ에 연결하지 못했어요.');
   }
 }

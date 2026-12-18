@@ -1,10 +1,11 @@
 // 대화 한 줄 + 출처 칩 + 승인/기억/넘겨받기 카드.
 // 랭의 말: 카드 없이 본문만, 위에 `RANG · 07:12`. 내 말: 오른쪽, 패널 면. 승인 카드: 1px 테두리 + 반전 띠 `APPROVAL REQUIRED · A3`.
+import { face } from '@/face/controller';
 import { useEffect, useRef, useState } from 'react';
 import { COPY } from '@/copy';
 import { kstHm } from '@/lib/time';
 import { MEMORY_CATEGORIES, MEMORY_CATEGORY_LABEL, MEMORY_IMPORTANCE, MEMORY_IMPORTANCE_LABEL, MEMORY_KIND_LABEL, RISK_LABEL, type MemoryCategory, type MemoryImportance, type SourceChip, type TaskDto } from '@shared/types';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { refreshSession } from '@/app/session';
 import type { ChatMessage } from './useChat';
@@ -157,11 +158,21 @@ export function ApprovalCard({ task, onDone, onEdit }: { task: TaskDto; onDone: 
   const act = async (action: 'approve' | 'reject') => {
     setBusy(true);
     setErr('');
+    if (action === 'approve') face.set('verifying');
     try {
-      onDone(await api<TaskDto>(`/api/tasks/${task.id}/${action}`, { method: 'POST' }));
+      const r = await api<TaskDto>(`/api/tasks/${task.id}/${action}`, { method: 'POST' });
+      onDone(r);
+      face.outcome(r); // R50-06: 성공 연출은 서버가 다시 읽어 확인한(verified) 때만
       void refreshSession();
     } catch (e) {
       setErr((e as Error).message);
+      face.outcome({ status: 'failed' });
+      // 랭 4.1: 승인 직전 대상이 바뀌었으면 서버가 새 카드를 만들었다 → 그 카드로 바꿔 변경 전후를 다시 보여 준다
+      const newId = e instanceof ApiError ? (e.details as { newCardId?: string } | undefined)?.newCardId : undefined;
+      if (newId) {
+        const fresh = (await api<TaskDto[]>('/api/tasks').catch(() => [] as TaskDto[])).find((x) => x.id === newId);
+        if (fresh) onDone(fresh);
+      }
     } finally {
       setBusy(false);
     }

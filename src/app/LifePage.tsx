@@ -1,6 +1,6 @@
 // 생활(랭 4.0): Inbox(확인 후 저장) · 다가오는 일 · 생활 장부 · 사람·날짜 · 가격 감시 · 설정.
 // 원본 파일은 서버에 보내지 않는다: 이미지는 브라우저에서 줄여 한 장만, .eml·.txt 는 글자만 보낸다.
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   DATE_KINDS,
   DATE_KIND_LABEL,
@@ -10,7 +10,10 @@ import {
   INBOX_KIND_LABEL,
   LIFE_KINDS,
   LIFE_KIND_LABEL,
+  RECORD_STATES,
+  RECORD_STATE_LABEL,
   RELATIONSHIP_LABEL,
+  INBOX_TO_LIFE,
   RELATIONSHIP_TYPES,
   type DateKind,
   type ExtractedField,
@@ -22,17 +25,44 @@ import {
   type MailStatusDto,
   type PersonDto,
   type PriceWatchDto,
+  type RecordState,
   type RelationshipType,
   type UpcomingDto,
 } from '@shared/life';
 import { parseEml } from '@shared/eml';
 import { COPY } from '@/copy';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { PageHead } from './PageHead';
+
+const RelationPanel = lazy(() => import('./RelationPanel').then((m) => ({ default: m.RelationPanel })));
+/** 장부·사람·가격 감시 줄에 붙는 관계 보기(눌러야 불러온다) */
+function Rel({ type, id, name }: { type: 'life' | 'person' | 'price'; id: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  return open ? (
+    <div className="rel-slot">
+      <Suspense fallback={<p className="mono note">{COPY.relations.loading}</p>}>
+        <RelationPanel type={type} id={id} onClose={() => setOpen(false)} />
+      </Suspense>
+    </div>
+  ) : (
+    <button className="btn btn-sm" type="button" aria-label={COPY.relations.openOf(name)} onClick={() => setOpen(true)}>
+      {COPY.relations.open}
+    </button>
+  );
+}
 
 type Tab = keyof typeof COPY.life.tabs;
 type Target = keyof typeof COPY.life.targets;
 const L = COPY.life;
+interface MultiPlanItem {
+  target: string;
+  linkKey: string;
+  existing: string | null;
+  willRun: boolean;
+  needsApproval: boolean;
+  problem: string | null;
+  effect: string;
+}
 const won = (minor: number | null, cur = 'KRW') => (minor == null ? '-' : cur === 'KRW' ? `${minor.toLocaleString('ko-KR')}원` : `${(minor / 100).toFixed(2)} ${cur}`);
 const md = (d: string | null) => (d ? d.slice(5).replace('-', '/') : '-');
 const dday = (n: number | null) => (n == null ? '' : n === 0 ? '오늘' : `D-${n}`);
@@ -165,6 +195,32 @@ function InboxTab({ fail, setNote }: TabProps) {
     void send(onlyUrl ? { type: 'url', url: t, shared } : { type: 'text', text: t, shared });
     setShared(false);
   };
+  const [ocr, setOcr] = useState<{ state: 'running' | 'review' | 'failed'; progress: number; text: string; message?: string; file?: File; hash?: string; confidence?: number } | null>(null);
+  const ocrAbort = useRef<AbortController | null>(null);
+  const runOcr = async (f: File, fileHash: string) => {
+    const ac = new AbortController();
+    ocrAbort.current = ac;
+    setOcr({ state: 'running', progress: 0, text: '', file: f, hash: fileHash });
+    try {
+      const { ocrImage } = await import('@/lib/ocr');
+      const r = await ocrImage(f, { signal: ac.signal, onProgress: (p) => setOcr((o) => (o ? { ...o, progress: p } : o)) });
+      setOcr({ state: 'review', progress: 1, text: r.text, confidence: r.confidence, file: f, hash: fileHash });
+    } catch (err) {
+      setOcr({ state: 'failed', progress: 0, text: '', message: (err as Error).message, file: f, hash: fileHash });
+    }
+  };
+  const sendOcr = () => {
+    if (!ocr?.text.trim()) return;
+    void send({ type: 'image', text: ocr.text.trim(), fileHash: ocr.hash, fileName: ocr.file?.name.slice(0, 200) });
+    setOcr(null);
+  };
+  // 기기 OCR 을 못 쓸 때만, 사용자가 고르면 기존 서버 AI 읽기(이미지 전송)
+  const sendToServer = async () => {
+    if (!ocr?.file) return;
+    const img = await shrinkImage(ocr.file);
+    void send({ type: 'image', imageBase64: img.base64, imageMime: img.mime, fileHash: ocr.hash, fileName: ocr.file.name.slice(0, 200) });
+    setOcr(null);
+  };
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -173,8 +229,8 @@ function InboxTab({ fail, setNote }: TabProps) {
       const buf = await f.arrayBuffer();
       const fileHash = await sha256(buf);
       if (/^image\/(jpeg|png|webp)$/.test(f.type)) {
-        const img = await shrinkImage(f);
-        return void send({ type: 'image', imageBase64: img.base64, imageMime: img.mime, fileHash, fileName: f.name.slice(0, 200) });
+        // R45-01: 기기 안에서 글자를 읽고 → 사용자가 확인·수정 → 글자만 보낸다(사진은 올리지 않음)
+        return void runOcr(f, fileHash);
       }
       if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return fail(new Error(L.pdfUnsupported));
       if (/\.eml$/i.test(f.name) || f.type === 'message/rfc822') {
@@ -212,6 +268,53 @@ function InboxTab({ fail, setNote }: TabProps) {
           <input id="lf" className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,.eml,message/rfc822,.txt,text/plain,.pdf,application/pdf" onChange={(e) => void onFile(e)} />
         </div>
         <p className="note">{L.addFileHint}</p>
+        {ocr && (
+          <div className="card" role="group" aria-label={L.ocrTitle} aria-busy={ocr.state === 'running'}>
+            {ocr.state === 'running' && (
+              <div className="actions">
+                <span className="mono" role="status">
+                  {L.ocrRunning(Math.round(ocr.progress * 100))}
+                </span>
+                <button className="btn btn-sm" type="button" onClick={() => ocrAbort.current?.abort()}>
+                  {L.ocrCancel}
+                </button>
+              </div>
+            )}
+            {ocr.state === 'review' && (
+              <>
+                <div className="field">
+                  <label className="mono label" htmlFor="ocr-text">
+                    {L.ocrReview(ocr.confidence ?? 0)}
+                  </label>
+                  <textarea id="ocr-text" rows={6} value={ocr.text} onChange={(e) => setOcr({ ...ocr, text: e.target.value })} maxLength={50_000} />
+                </div>
+                <div className="actions">
+                  <button className="btn btn-primary" type="button" onClick={sendOcr} disabled={busy || !ocr.text.trim()}>
+                    {L.ocrSave}
+                  </button>
+                  <button className="btn" type="button" onClick={() => setOcr(null)}>
+                    {L.no}
+                  </button>
+                </div>
+              </>
+            )}
+            {ocr.state === 'failed' && (
+              <>
+                <p className="note" role="alert">
+                  {ocr.message}
+                </p>
+                <div className="actions">
+                  <button className="btn" type="button" onClick={() => void sendToServer()}>
+                    {L.ocrServer}
+                  </button>
+                  <button className="btn" type="button" onClick={() => setOcr(null)}>
+                    {L.no}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </form>
       <ul className="lines">
         {items && items.length === 0 && <li className="empty">{L.inboxEmpty}</li>}
@@ -237,15 +340,38 @@ function InboxTab({ fail, setNote }: TabProps) {
 function InboxEditor({ item, fail, done }: { item: InboxItemDto; fail: (e: unknown) => void; done: (msg: string) => void }) {
   const [kind, setKind] = useState<InboxKind>(item.kind);
   const [fields, setFields] = useState<ExtractedField[]>(item.fields);
-  const [target, setTarget] = useState<Target>(targetsFor(item.kind)[0]!);
-  const [lifeKind, setLifeKind] = useState<LifeKind>('subscription');
+  const [picked, setPicked] = useState<Target[]>([targetsFor(item.kind)[0]!]);
+  const [plan, setPlan] = useState<MultiPlanItem[] | null>(null);
+  const [lifeKind, setLifeKind] = useState<LifeKind>(INBOX_TO_LIFE[item.kind] ?? 'subscription');
   const [relationship, setRelationship] = useState<RelationshipType>('friend');
   const [confirming, setConfirming] = useState(false);
   const setVal = (i: number, v: string) => setFields((fs) => fs.map((f, j) => (j === i ? { ...f, value: f.key === 'amount' || f.key === 'targetPrice' ? (v === '' ? null : Number(v.replace(/[^\d]/g, '')) || null) : v || null, source: 'user', confidence: 'verified' } : f)));
+  // R45-01: 여러 목적지를 고르고 → 미리보기(선택별 결과·필요한 승인) → 저장. 다중 등록이 꺼져 있으면(404) 하나만 기존 방식으로
+  const selections = () => picked.map((t) => ({ target: t, fields, ...(t === 'life' ? { lifeKind } : {}), ...(t === 'date' ? { relationship } : {}) }));
+  const toggle = (t: Target) => {
+    setPlan(null);
+    setPicked((ps) => (ps.includes(t) ? ps.filter((x) => x !== t) : [...ps, t]));
+  };
+  const preview = async () => {
+    try {
+      setPlan(await api<MultiPlanItem[]>(`/api/inbox/${item.id}/multi/preview`, { method: 'POST', body: { selections: selections() } }));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404 && picked.length === 1) return void convertOne(picked[0]!);
+      fail(e);
+    }
+  };
+  const convertOne = async (target: Target) => {
+    try {
+      const r = await api<{ message: string }>(`/api/inbox/${item.id}/convert`, { method: 'POST', body: selections().find((x) => x.target === target) });
+      done(r.message);
+    } catch (e) {
+      fail(e);
+    }
+  };
   const convert = async () => {
     try {
-      const r = await api<{ message: string }>(`/api/inbox/${item.id}/convert`, { method: 'POST', body: { target, fields, ...(target === 'life' ? { lifeKind } : {}), ...(target === 'date' ? { relationship } : {}) } });
-      done(r.message);
+      const r = await api<{ items: { target: Target; status: string; message: string }[] }>(`/api/inbox/${item.id}/multi`, { method: 'POST', body: { selections: selections() } });
+      done(r.items.map((x) => `${L.targets[x.target]}: ${x.message}`).join(' · '));
     } catch (e) {
       fail(e);
     }
@@ -271,7 +397,8 @@ function InboxEditor({ item, fail, done }: { item: InboxItemDto; fail: (e: unkno
           onChange={(e) => {
             const k = e.target.value as InboxKind;
             setKind(k);
-            setTarget(targetsFor(k)[0]!);
+            setPicked([targetsFor(k)[0]!]);
+            setPlan(null);
           }}
         >
           {INBOX_KINDS.map((k) => (
@@ -301,19 +428,17 @@ function InboxEditor({ item, fail, done }: { item: InboxItemDto; fail: (e: unkno
         ))}
       </ul>
       <div className="add-row">
-        <div className="field field-kind">
-          <label className="mono label" htmlFor={`t-${item.id}`}>
-            {L.saveTo}
-          </label>
-          <select id={`t-${item.id}`} value={target} onChange={(e) => setTarget(e.target.value as Target)}>
-            {(Object.keys(L.targets) as Target[]).map((t) => (
-              <option key={t} value={t}>
-                {L.targets[t]}
-              </option>
-            ))}
-          </select>
-        </div>
-        {target === 'life' && (
+        <fieldset className="field field-kind">
+          <legend className="mono label">{L.saveTo}</legend>
+          {(Object.keys(L.targets) as Target[]).map((t) => (
+            <label key={t} className="check">
+              <input type="checkbox" checked={picked.includes(t)} onChange={() => toggle(t)} />
+              <span className="box" aria-hidden="true" />
+              {L.targets[t]}
+            </label>
+          ))}
+        </fieldset>
+        {picked.includes('life') && (
           <div className="field field-kind">
             <label className="mono label" htmlFor={`lk-${item.id}`}>
               {L.kind}
@@ -327,7 +452,7 @@ function InboxEditor({ item, fail, done }: { item: InboxItemDto; fail: (e: unkno
             </select>
           </div>
         )}
-        {target === 'date' && (
+        {picked.includes('date') && (
           <div className="field field-kind">
             <label className="mono label" htmlFor={`r-${item.id}`}>
               {L.relation}
@@ -342,6 +467,21 @@ function InboxEditor({ item, fail, done }: { item: InboxItemDto; fail: (e: unkno
           </div>
         )}
       </div>
+      {plan && (
+        <ul className="lines" aria-label={L.multiPreview}>
+          {plan.map((p) => (
+            <li key={p.linkKey} className="line line-flat">
+              <div className="line-main">
+                <span>{L.targets[p.target as Target]}</span>
+                <span className="line-meta mono" data-state={p.problem ? 'failed' : p.needsApproval ? 'waiting' : 'ok'}>
+                  {p.problem ?? (p.existing === 'done' || p.existing === 'awaiting_approval' ? L.multiAlready : p.effect)}
+                </span>
+                {p.needsApproval && !p.problem && <span className="note">{L.multiApproval}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       {confirming ? (
         <div className="actions confirm" role="group" aria-label={L.confirmRemove}>
           <span className="mono">{L.confirmRemove}</span>
@@ -354,9 +494,15 @@ function InboxEditor({ item, fail, done }: { item: InboxItemDto; fail: (e: unkno
         </div>
       ) : (
         <div className="actions">
-          <button className="btn btn-primary" type="button" onClick={() => void convert()} disabled={item.status === 'failed' && !fields.length}>
-            {L.convert}
-          </button>
+          {plan ? (
+            <button className="btn btn-primary" type="button" onClick={() => void convert()} disabled={!plan.some((p) => p.willRun)}>
+              {L.convert}
+            </button>
+          ) : (
+            <button className="btn btn-primary" type="button" onClick={() => void preview()} disabled={!picked.length || (item.status === 'failed' && !fields.length)}>
+              {L.multiPreview}
+            </button>
+          )}
           <button className="btn" type="button" onClick={() => void act(`/api/inbox/${item.id}/archive`, 'POST')}>
             {L.archive}
           </button>
@@ -399,15 +545,49 @@ function UpcomingTab({ fail }: TabProps) {
 function RecordsTab({ fail }: TabProps) {
   const [items, setItems] = useState<LifeRecordDto[] | null>(null);
   const [kind, setKind] = useState<'' | LifeKind>('');
+  const [ended, setEnded] = useState(false);
   const load = useCallback(() => {
-    api<LifeRecordDto[]>(`/api/life/records${kind ? `?kind=${kind}` : ''}`)
+    api<LifeRecordDto[]>(`/api/life/records?all=${ended ? 1 : 0}${kind ? `&kind=${kind}` : ''}`)
       .then(setItems)
       .catch(fail);
-  }, [kind, fail]);
+  }, [kind, ended, fail]);
   useEffect(load, [load]);
   const end = async (r: LifeRecordDto) => {
     try {
       await api(`/api/life/records/${r.id}`, { method: 'PATCH', body: { status: 'ended' } });
+      load();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const setState = async (r: LifeRecordDto, recordState: RecordState) => {
+    try {
+      await api(`/api/life/records/${r.id}`, { method: 'PATCH', body: { recordState } });
+      load();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  // R45-01 반품 처리: 이 원본에서 만든 알림만 정리. 보증·가격 감시는 물어본다
+  const [ret, setRet] = useState<{ id: string; reminders: number; warranty: boolean; price: boolean } | null>(null);
+  const [keepW, setKeepW] = useState(true);
+  const [keepP, setKeepP] = useState(false);
+  const [retMsg, setRetMsg] = useState<string | null>(null);
+  const askReturn = async (r: LifeRecordDto) => {
+    try {
+      const p = await api<{ reminders: unknown[]; ask: { warranty: boolean; priceWatchId: string | null } }>(`/api/life/records/${r.id}/return`);
+      setRet({ id: r.id, reminders: p.reminders.length, warranty: p.ask.warranty, price: !!p.ask.priceWatchId });
+      setRetMsg(null);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const doReturn = async () => {
+    if (!ret) return;
+    try {
+      const r = await api<{ remindersCancelled: number }>(`/api/life/records/${ret.id}/return`, { method: 'POST', body: { keepWarranty: ret.warranty && keepW, keepPriceWatch: ret.price && keepP } });
+      setRetMsg(L.returned(r.remindersCancelled));
+      setRet(null);
       load();
     } catch (e) {
       fail(e);
@@ -430,6 +610,11 @@ function RecordsTab({ fail }: TabProps) {
           </select>
         </div>
       </div>
+      <label className="check">
+        <input type="checkbox" checked={ended} onChange={(e) => setEnded(e.target.checked)} />
+        <span className="box" aria-hidden="true" />
+        {L.showEnded}
+      </label>
       <ul className="lines">
         {items && items.length === 0 && <li className="empty">{L.recordsEmpty}</li>}
         {items?.map((r) => (
@@ -446,13 +631,60 @@ function RecordsTab({ fail }: TabProps) {
               </span>
             </div>
             <div className="line-actions">
+              {(r.kind === 'purchase' || r.kind === 'subscription') && (
+                <select className="select-sm" aria-label={L.recordState(r.name)} value={r.recordState} onChange={(e) => void setState(r, e.target.value as RecordState)}>
+                  {RECORD_STATES.map((s) => (
+                    <option key={s} value={s}>
+                      {RECORD_STATE_LABEL[s]}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {r.dates.returnDeadline && (
+                <button className="btn btn-sm" type="button" onClick={() => void askReturn(r)}>
+                  {L.returnDone}
+                </button>
+              )}
               <button className="btn btn-sm" type="button" onClick={() => void end(r)}>
                 {L.end}
               </button>
             </div>
+            <Rel type="life" id={r.id} name={r.name} />
+            {ret?.id === r.id && (
+              <div className="card" role="group" aria-label={L.returnDone}>
+                <p className="note">{L.returnPlan(ret.reminders)}</p>
+                {ret.warranty && (
+                  <label className="check">
+                    <input type="checkbox" checked={keepW} onChange={(e) => setKeepW(e.target.checked)} />
+                    <span className="box" aria-hidden="true" />
+                    {L.keepWarranty}
+                  </label>
+                )}
+                {ret.price && (
+                  <label className="check">
+                    <input type="checkbox" checked={keepP} onChange={(e) => setKeepP(e.target.checked)} />
+                    <span className="box" aria-hidden="true" />
+                    {L.keepPrice}
+                  </label>
+                )}
+                <div className="actions">
+                  <button className="btn btn-primary" type="button" onClick={() => void doReturn()}>
+                    {L.returnDone}
+                  </button>
+                  <button className="btn" type="button" onClick={() => setRet(null)}>
+                    {L.no}
+                  </button>
+                </div>
+              </div>
+            )}
           </li>
         ))}
       </ul>
+      {retMsg && (
+        <p className="note" role="status">
+          {retMsg}
+        </p>
+      )}
     </>
   );
 }
@@ -591,6 +823,7 @@ function PeopleTab({ fail }: TabProps) {
                 {L.addDate}
               </button>
             </div>
+            <Rel type="person" id={p.id} name={p.displayName} />
           </li>
         ))}
       </ul>
@@ -667,7 +900,9 @@ function PriceTab({ fail, setNote }: TabProps) {
                 {p.domain} · {p.lastPriceMinor == null ? L.notChecked : `${won(p.lastPriceMinor, p.currency)}${p.lastOkAt ? ` (${md(p.lastOkAt.slice(0, 10))})` : ''}`}
                 {p.stale ? ` · ${L.stale}` : ''}
                 {p.targetMinor != null ? ` · ${L.priceTarget} ${won(p.targetMinor, p.currency)}` : ''}
-                {p.targetReached && !p.stale ? ` · ${L.reached}` : ''}
+                {p.targetReached && !p.stale ? ` · ${L.reached}` : p.lastBelowTarget ? ` · ${L.reachedStale}` : ''}
+                {p.totalMinor != null ? ` · ${L.total} ${won(p.totalMinor, p.currency)}` : p.lastPriceMinor != null ? ` · ${L.shipUnknown}` : ''}
+                {p.estimatedCheckDay ? ` · ${L.nextCheck(md(p.estimatedCheckDay))}` : ''}
                 {p.lastResult && !['ok', 'not_modified', 'manual'].includes(p.lastResult) ? ` · ${L.blocked}` : ''}
                 {p.status === 'paused' ? ` · ${L.pause}` : ''}
               </span>
@@ -695,6 +930,7 @@ function PriceTab({ fail, setNote }: TabProps) {
                 {L.remove}
               </button>
             </div>
+            <Rel type="price" id={p.id} name={p.name} />
           </li>
         ))}
       </ul>

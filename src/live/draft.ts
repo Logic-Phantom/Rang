@@ -249,3 +249,17 @@ function setBox(rect: SVGRectElement, b: Box) {
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export const draft = new DraftLayer();
+
+/**
+ * R50-06: 화면 위 표시(src/live)에는 공개해도 되는 작업명만. 도구 라벨은 서버의 고정 문자열이지만,
+ * 혹시 사용자 글·주소·숫자 식별자가 섞여 들어와도 지우고 짧게 자른다(확인된 건수·승인 상태는 호출하는 쪽이 붙인다).
+ */
+export function publicLabel(label: string): string {
+  const clean = label
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '')
+    .replace(/\d{4,}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (clean || '작업').slice(0, 24);
+}

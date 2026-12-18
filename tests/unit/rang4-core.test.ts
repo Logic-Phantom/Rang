@@ -1,6 +1,7 @@
 // 랭 4.0 순수 함수: 민감 번호 거르기 · 날짜 · 금액 · 분류/추출 · 가격 파싱 · .eml · 알림 시점. 모든 값은 가짜다.
 import { describe, expect, it } from 'vitest';
 import { parseEml, decodeWords } from '../../shared/eml';
+import { topicJosa } from '../../shared/life';
 import { addMonths, findDates, nextAnnual, nextCycleDate } from '../../worker/src/life/dates';
 import { dueCandidates } from '../../worker/src/life/due';
 import { classify, extractLife } from '../../worker/src/life/extract';
@@ -149,6 +150,15 @@ describe('알림 시점', () => {
     ];
     const c = dueCandidates('2026-12-15', life, dates);
     expect(c.map((x) => x.fingerprint)).toEqual(['life:l1:payment:2026-12-16:1', 'date:d1:2026-12-22:7']);
+  });
+});
+
+describe('조사', () => {
+  it('받침에 따라 은/는', () => {
+    expect(topicJosa('카드 번호')).toBe('는');
+    expect(topicJosa('주민등록번호·계좌')).toBe('는');
+    expect(topicJosa('여권 번호·면허증')).toBe('은');
+    expect(topicJosa('OTP')).toBe('은(는)');
   });
 });
 

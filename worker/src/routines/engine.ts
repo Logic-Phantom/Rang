@@ -7,7 +7,7 @@ import type { AppDeps, Env } from '../env';
 import { all, first, run, type Db } from '../lib/db';
 import { newId } from '../lib/time';
 import { DEFAULT_TZ } from '../lib/zone';
-import { notifyMe } from '../notify/notify';
+import { deliverExplicit } from '../alerts/deliver';
 import { nextRun, scheduleText } from './schedule';
 
 export const CATCH_UP_GRACE_MS = 6 * 3600_000;
@@ -169,9 +169,11 @@ export async function runDueRoutines(env: Env, deps: AppDeps, exec: RoutineExecu
     }
     try {
       const out = await exec(env, deps, toDto({ ...r, next_run_at: next?.toISOString() ?? null }));
-      const sent = await notifyMe(env, deps, `${r.title}: ${out.text}`.slice(0, 600), out.path ?? '/');
+      // R45-04: 공통 알림 정책(종류를 껐으면 보내지 않음). 사용자가 정한 시각이라 조용한 시간에도 그대로
+      const body = `${r.title}: ${out.text}`.slice(0, 600);
+      const sent = await deliverExplicit(env, deps, { kind: 'routine', causeKey: `routine:${r.id}:${deps.now().toISOString()}`, title: r.title, detail: out.text.slice(0, 200) }, body, out.path ?? '/');
       const delivered = sent.pushed > 0 || sent.kakao;
-      await finish(out.ok ? 'done' : 'failed', `${out.text}${delivered ? '' : '\n(보낼 곳 없음: 웹 푸시·카카오 미연결)'}`);
+      await finish(out.ok ? 'done' : 'failed', `${out.text}${sent.muted ? '\n(알림 종류 꺼 둠: 보내지 않음)' : delivered ? '' : '\n(보낼 곳 없음: 웹 푸시·카카오 미연결)'}`);
       if (out.ok) rep.ran++;
       else rep.failed++;
     } catch (err) {

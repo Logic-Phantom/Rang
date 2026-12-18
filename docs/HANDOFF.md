@@ -1,7 +1,9 @@
 # 랭(Rang) 인수인계 문서
 
 > 이 문서 하나만 읽고도 다른 사람(또는 다른 세션의 Claude)이 이어서 작업할 수 있게 쓴다.
-> 마지막 갱신: 2026-12-15. 비밀값은 **이름만** 적는다. 값은 Cloudflare·GitHub에만 있다.
+> **랭 6.0 작업(2026-12-18, 브랜치 `feat/rang-6.0`, 운영 배포 `77c22deb`)은 [RANG6_PROGRESS](RANG6_PROGRESS.md) 를 먼저 읽는다.** 구조는 [ARCHITECTURE](ARCHITECTURE.md) “Rang 4.1~6.0 흐름”, 운영 반영은 [RANG6_OPS_CHECK](RANG6_OPS_CHECK.md). 아래 본문은 4.0 까지의 기준이다.
+> 로컬 확인: `npm run dev:demo` → 비밀번호 demo. 검사: `npm test`, `npm run check:layout`, `npm run check:screens`(데모가 떠 있어야 함).
+> 마지막 갱신: 2026-12-18. 비밀값은 **이름만** 적는다. 값은 Cloudflare·GitHub에만 있다.
 
 ---
 

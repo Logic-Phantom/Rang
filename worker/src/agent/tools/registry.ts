@@ -1,4 +1,5 @@
 // 도구 레지스트리. 모든 도구는 zod 입력 스키마와 위험 등급을 가진다. 정책은 policy.ts 가 판단한다.
+import { first } from '../../lib/db';
 import { z } from 'zod';
 import type { SourceChip } from '../../../../shared/types';
 import { hqLink, loadHq } from '../../connectors/hq';
@@ -15,6 +16,16 @@ import { AGENT3_TOOLS } from './agent3';
 import { CLAUDE_TOOLS } from './claude';
 import { RANG2_TOOLS } from './rang2';
 import { LIFE_TOOLS } from './life';
+import { HISTORY_TOOLS } from './history';
+import { INSIGHT_TOOLS } from './insight';
+import { REPLAN_TOOLS } from './replan';
+import { AUTOMATION_TOOLS } from './automation';
+import { PERSONAL_TOOLS } from './personal';
+import { PROJECT_TOOLS } from './projects';
+import { REPORT_TOOLS } from './report';
+import { GOALTRACK_TOOLS } from './goaltrack';
+import { RELATION_TOOLS } from './relations';
+import { RETURN_TOOLS } from './returns';
 import { listHoldings } from '../holdings';
 import { addUsage, checkMemory, recallMemories } from '../repo';
 import { parseWhen } from '../timeparse';
@@ -93,6 +104,9 @@ const weather: ToolDef = {
     const late = serviceLate(ctx, brief, 'jarvis', '오늘 날씨');
     if (late) return late;
     const d = brief.services.jarvis!.digest!;
+    // 랭 5.0: 브리핑에는 오늘 예보만 있다 → 내일·모레를 물으면 오늘 값으로 답하지 않고 그렇게 말한다
+    const ahead = /(내일|모레|글피|주말|다음\s*주)/.exec(ctx.userText);
+    if (ahead) return { facts: { available: false, asked: ahead[1]! }, sensitive: [], text: say(ctx, `${ahead[1]} 예보는 아직 받아 오지 않아요. 아침 브리핑에는 오늘 날씨만 있어요(오늘: ${d.headline}).`, `${ahead[1]} 예보는 없어. 브리핑엔 오늘 날씨만 있어(오늘: ${d.headline}).`), sources: [briefChip('날씨', d.report_url)] };
     const lo = metric(d, '최저');
     const hi = metric(d, '최고');
     const rain = metric(d, '강수확률');
@@ -258,6 +272,7 @@ export function stripWhen(text: string): string {
   m = m.replace(/\d{1,2}\s*월\s*\d{1,2}\s*일(에|에는)?/g, ' ');
   m = m.replace(/(새벽|아침|오전|오후|저녁|밤)?\s*(\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(\s*(반|\d{1,2}\s*분))?(에|에는|쯤|쯤에)?/g, ' ');
   m = m.replace(/(오늘|내일|낼|모레|글피)(에|에는)?/g, ' ');
+  m = m.replace(/(자정|정오)(에|에는|쯤)?/g, ' ');
   return m.replace(/\s+/g, ' ').trim();
 }
 
@@ -285,6 +300,16 @@ const reminder: ToolDef<z.infer<typeof reminderArgs>> = {
   async run(ctx, args): Promise<ToolOutput> {
     const parsed = parseWhen(args.when, ctx.deps.now());
     if (!parsed) return { facts: { scheduled: false }, sensitive: [], text: say(ctx, '언제 알려 드릴지 정확히 알려 주세요. 예: 내일 7시, 30분 뒤', '언제 알려 줄지 정확히 말해 줘. 예: 내일 7시, 30분 뒤'), sources: [] };
+    // 랭 4.1: 같은 시각·같은 내용의 예약 알림이 이미 있으면 하나만(두 번 말해도·재전송돼도 중복 알림 0)
+    const dup = await first<{ id: string }>(ctx.env.DB, `SELECT id FROM tasks WHERE tool = 'reminder' AND status = 'planned' AND due_at = ? AND json_extract(plan_json, '$.message') = ?`, parsed.at.toISOString(), args.message);
+    if (dup) {
+      return {
+        facts: { scheduled: false, duplicate: true, at: parsed.at.toISOString(), message: args.message },
+        sensitive: [],
+        text: say(ctx, `${fmtKst(parsed.at)}에 “${args.message}” 알림이 이미 있어요. 하나만 둘게요.`, `${fmtKst(parsed.at)}에 “${args.message}” 알림은 이미 있어. 하나만 둘게.`),
+        sources: [{ label: '작업함·예약 알림', href: '/tasks' }],
+      };
+    }
     // 실제 예약은 loop 가 tasks 에 넣고 Agenda 알람을 건다(이 도구는 계획만 만든다)
     return {
       facts: { scheduled: true, at: parsed.at.toISOString(), atText: fmtKst(parsed.at), message: args.message },
@@ -512,7 +537,7 @@ const help: ToolDef = {
 };
 
 export const TOOLS: Record<string, ToolDef<never>> = Object.fromEntries(
-  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS, ...LIFE_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
+  [briefingToday, weather, fixedCost, market, cheongyak, holdings, hqStatus, reminder, memoryPropose, memoryRecall, workflowRerun, calendarCreate, calendarList, calendarFree, calendarUpdate, calendarDelete, handoff, callScript, research, help, aboutMe, ...RANG2_TOOLS, ...CLAUDE_TOOLS, ...AGENT3_TOOLS, ...LIFE_TOOLS, ...HISTORY_TOOLS, ...INSIGHT_TOOLS, ...REPLAN_TOOLS, ...AUTOMATION_TOOLS, ...PERSONAL_TOOLS, ...PROJECT_TOOLS, ...REPORT_TOOLS, ...GOALTRACK_TOOLS, ...RELATION_TOOLS, ...RETURN_TOOLS].map((t) => [t.name, t as unknown as ToolDef<never>]),
 );
 
 export function getTool(name: string): ToolDef<Record<string, unknown>> | null {

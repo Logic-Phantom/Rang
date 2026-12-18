@@ -93,7 +93,9 @@ describe('대화(데모 데이터)', () => {
     expect((await h.request('POST', `/api/tasks/${first.task.id}/approve`)).status).toBe(200);
     const second = (await h.chat('칩플리 다시 돌려줘')).find((e) => e.type === 'approval') as unknown as { task: { id: string } };
     h.clock.now = new Date(h.clock.now.getTime() + 30_000);
-    const ok = (await (await h.request('POST', `/api/tasks/${second.task.id}/approve`, { via: 'voice' })).json()) as { data: { events: { text: string }[] } };
+    // 랭 4.1: A2 는 대상 이름 없이 "승인"만으로는 안 된다
+    expect((await h.request('POST', `/api/tasks/${second.task.id}/approve`, { via: 'voice', transcript: '승인' })).status).toBe(409);
+    const ok = (await (await h.request('POST', `/api/tasks/${second.task.id}/approve`, { via: 'voice', transcript: '칩플리 승인' })).json()) as { data: { events: { text: string }[] } };
     expect(ok.data.events.map((e) => e.text)).toContain('승인함(음성)');
     expect(h.db.count('audit_log', "action = 'task.approve.voice'")).toBe(1);
   });

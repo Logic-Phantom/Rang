@@ -8,15 +8,17 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "dev": "node scripts/dev.mjs live",
-    "dev:demo": "node scripts/dev.mjs demo",
+    "dev": "node scripts/copy-ocr.mjs && node scripts/dev.mjs live",
+    "dev:demo": "node scripts/copy-ocr.mjs && node scripts/dev.mjs demo",
     "dev:web": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/copy-ocr.mjs && tsc -b && vite build",
+    "ocr:copy": "node scripts/copy-ocr.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "test": "vitest run",
     "shots": "node scripts/shots-face.mjs && node scripts/shots-layout.mjs after && node scripts/icons.mjs && node scripts/favicon.mjs",
     "check:layout": "node scripts/check-layout.mjs",
+    "check:screens": "node scripts/check-screens.mjs",
     "db:migrate:local": "wrangler d1 migrations apply rang --local",
     "db:migrate:remote": "wrangler d1 migrations apply rang --remote",
     "secret:password": "node scripts/hash-password.mjs",
@@ -27,10 +29,12 @@
     "runner": "node scripts/claude-runner.mjs"
   },
   "dependencies": {
+    "@tesseract.js-data/kor": "^1.0.0",
     "hono": "^4.13.18",
     "qrcode-generator": "^1.5.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0",
     "three": "^0.187.0",
     "zod": "^4.6.7"
   },

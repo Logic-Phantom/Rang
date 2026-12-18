@@ -2,7 +2,7 @@
 // 입력 글은 이미 민감 번호가 지워진 상태여야 한다(scrubSensitive). 원문에 없는 값은 만들지 않는다(null).
 import type { ExtractedField, FieldConfidence, FieldSource, InboxKind } from '../../../shared/life';
 import { INBOX_KIND_LABEL } from '../../../shared/life';
-import { dateRole, findDates } from './dates';
+import { nearestRole, findDates } from './dates';
 import { findAmounts } from './money';
 import { maskReference } from './sensitive';
 
@@ -33,7 +33,7 @@ const KIND_RULES: { kind: InboxKind; re: RegExp; weight: number }[] = [
   { kind: 'reservation', re: /(예약[이가]?\s*(확정|완료|번호|안내|되었|됐)|예약되었|예약하신|체크인|check-in|booking|reservation)/i, weight: 3 },
   { kind: 'travel', re: /(항공|비행기|탑승|여행|호텔|숙소|에어비앤비|airbnb|flight|itinerary|여권)/i, weight: 2 },
   { kind: 'receipt', re: /(영수증|결제\s*완료|승인\s*번호|합계|부가세|카드\s*승인|receipt|paid)/i, weight: 3 },
-  { kind: 'purchase', re: /(주문\s*(완료|번호|내역)|구매\s*(완료|내역)|order\s*(confirmed|number))/i, weight: 3 },
+  { kind: 'purchase', re: /(주문\s*(완료|번호|내역)|주문하신|구매\s*(완료|내역)|반품|교환\s*(가능|기한)|환불|order\s*(confirmed|number))/i, weight: 3 },
   { kind: 'document', re: /(여권|운전\s*면허|면허\s*갱신|증명서|신분증|회원권|자격증|공문|고지서|통지서)/, weight: 2 },
   { kind: 'appointment', re: /(약속|진료|병원\s*예약|면접|미팅|모임|만나기로)/, weight: 2 },
   { kind: 'restaurant', re: /(맛집|식당|카페|레스토랑|메뉴|가\s*보고\s*싶|가\s*볼래|다음에\s*가)/, weight: 2 },
@@ -136,21 +136,34 @@ export function extractLife(input: ExtractInput): ExtractResult {
   const fields: ExtractedField[] = [];
 
   const vendor = findVendor(text, input.url);
-  // 제목: 받은 제목 → "[업체] 긴 문장"이면 "업체 종류" → 첫 줄
+  // 제목: 받은 제목 → "상품: …"처럼 이름표가 붙은 물건 이름 → "[업체] 긴 문장"이면 "업체 종류" → 첫 줄
   const line = firstLine(text);
   const short = vendor?.exact && line.length > 30 && kind !== 'unknown' && kind !== 'reference' ? `${vendor.value} ${INBOX_KIND_LABEL[kind]}` : null;
-  const title = (input.title?.trim() || short || line || input.url || '새 정보').slice(0, 80);
-  fields.push(field('title', title, input.title ? 'verified' : 'needs_confirmation', src, input.title ? null : around(text, (short ? vendor!.evidence : title).slice(0, 20))));
+  const item = /^[ \t]*(?:주문\s*|구매\s*)?(?:상품|제품|품)명?\s*[:：][ \t]*(\S.{0,78})$/m.exec(text)?.[1]?.trim() ?? null;
+  const title = (input.title?.trim() || item || short || line || input.url || '새 정보').slice(0, 80);
+  fields.push(field('title', title, input.title ? 'verified' : 'needs_confirmation', src, input.title ? null : around(text, (!item && short ? vendor!.evidence : title).slice(0, 20))));
 
   if (vendor) fields.push(field('vendor', vendor.value, vendor.exact ? 'verified' : 'needs_confirmation', src, vendor.evidence));
 
   // 날짜: 문맥으로 역할을 붙인다. 연도가 원문에 있으면 verified, 아니면 확인 필요
   const dates = findDates(text, input.now);
   const usedRoles = new Set<string>();
-  for (const d of dates.slice(0, 6)) {
-    const i = text.indexOf(d.phrase);
-    const ctx = text.slice(Math.max(0, i - 24), i + d.phrase.length + 16);
-    let role = dateRole(ctx) ?? (kind === 'anniversary' || kind === 'appointment' || kind === 'reservation' ? 'date' : kind === 'delivery' ? 'deliveryDate' : kind === 'reminder' ? 'dueDate' : 'date');
+  // 날짜 위치(같은 표현이 두 번 나오면 차례로)
+  let cursor = 0;
+  const located = dates.slice(0, 6).map((d) => {
+    const i = text.indexOf(d.phrase, cursor);
+    const at = i >= 0 ? i : text.indexOf(d.phrase);
+    cursor = at >= 0 ? at + d.phrase.length : cursor;
+    return { d, at };
+  });
+  const sorted = [...located].sort((a, b) => a.at - b.at);
+  for (const { d, at: i } of located) {
+    const prevEnd = sorted.filter((x) => x.at < i).reduce((m, x) => Math.max(m, x.at + x.d.phrase.length), 0);
+    const lineEnd = text.indexOf('\n', i) < 0 ? text.length : text.indexOf('\n', i);
+    const before = text.slice(Math.max(prevEnd, i - 24), i);
+    const nextStart = sorted.find((x) => x.at > i)?.at ?? text.length;
+    const after = text.slice(i + d.phrase.length, Math.min(lineEnd, nextStart, i + d.phrase.length + 16));
+    let role = nearestRole(before, after) ?? (kind === 'anniversary' || kind === 'appointment' || kind === 'reservation' ? 'date' : kind === 'delivery' ? 'deliveryDate' : kind === 'reminder' ? 'dueDate' : 'date');
     if (usedRoles.has(role)) role = role === 'date' ? 'dueDate' : `${role}`;
     if (usedRoles.has(role)) continue;
     usedRoles.add(role);

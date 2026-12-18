@@ -1,6 +1,7 @@
 // Task Engine 실행기(랭 3.0 §2-5). 기존 최대 4스텝 원칙을 지킨다: 한 번 실행에서 최대 4단계만 하고,
 // 단계마다 D1 에 결과·체크포인트를 남긴 뒤, 남은 단계는 queued + next_run_at 으로 Agenda 알람이 이어서 돌린다.
 // 무제한 루프를 만들지 않으며, 끝난 단계는 다시 실행하지 않는다. 단계 실행에는 AI 를 부르지 않는다(도구 호출뿐).
+import { logSafe } from '../privacy/policy';
 import { DEFAULT_SETTINGS, DEFAULT_TASK_NOTIFY_PREFS, type SettingsDto, type SourceChip, type TaskNotifyPrefsDto } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
@@ -14,9 +15,13 @@ import type { ApprovalPlan, ToolContext, ToolOutput } from '../agent/tools/types
 import { consumeOnce, hubPolicy, noteConnectorResult } from '../hub/registry';
 import { recordActivity } from '../activity/log';
 import { getNotifyPrefs, isQuietHour, notifyMe } from '../notify/notify';
+import { sendAlert } from '../alerts/deliver';
 import { SETTINGS_KEY } from '../routes/auth';
 import { pokeAgenda } from '../agenda/Agenda';
-import { argsHash, getSteps, getTaskRow, saveCheckpoint, setStep, transition, type StepRow, type TaskRow } from './store';
+import { argsHash, getSteps, getTaskRow, runStepOf, saveCheckpoint, setStep, setVerify, transition, type StepRow, type TaskRow } from './store';
+import { BLOCKED_MARK, computeOutcome, OUTCOME_LABEL, readiness, stopsTask } from '../verify/graph';
+import { verifyAfterRun } from '../verify/check';
+import { featureOn } from '../lib/features';
 import { buildReport } from './report';
 import { onTaskCompleted } from '../proactive/goals';
 
@@ -158,7 +163,34 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
     // 멈춤·취소는 단계 사이에서 바로 반영된다
     if (!task || task.status !== 'running') return { ran, status: task?.status ?? 'not_claimed' };
     const steps = await getSteps(env.DB, taskId);
-    const next = steps.find((s) => s.status === 'pending');
+    const graphMode = steps.some((s) => s.depends_on != null);
+    let next = steps.find((s) => s.status === 'pending');
+    if (graphMode) {
+      // 랭 4.1: 의존성 방식 — 작업을 멈춰야 하는 실패·거절이 있으면 남은 단계를 모두 막는다
+      const rs = steps.map(runStepOf);
+      const stopper = rs.find(stopsTask);
+      if (stopper) {
+        for (const p of steps.filter((x) => x.status === 'pending')) {
+          await setStep(env.DB, p.id, { status: 'skipped', error: `${BLOCKED_MARK} ${stopper.seq}의 실패·거절로 작업을 멈춰 실행하지 않음`, finished_at: deps.now().toISOString() }, ['pending']);
+          await setVerify(env, p.id, 'blocked', `선행 ${stopper.seq} 중단`);
+        }
+        next = undefined;
+      } else {
+        // 선행이 끝난(성공 또는 막힘) 첫 단계. 선행을 기다리는 단계는 건너뛰고 독립 단계를 먼저
+        next = steps.find((x) => x.status === 'pending' && readiness(runStepOf(x), rs).state !== 'wait');
+        if (next) {
+          const r = readiness(runStepOf(next), rs);
+          if (r.state === 'blocked') {
+            await setStep(env.DB, next.id, { status: 'skipped', error: r.reason, finished_at: deps.now().toISOString() }, ['pending']);
+            await setVerify(env, next.id, 'blocked', r.reason);
+            await recordActivity(env.DB, deps.now(), { kind: 'step_blocked', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `“${next.title}” ${r.reason}` });
+            await saveCheckpoint(env.DB, deps.now(), taskId);
+            ran++;
+            continue;
+          }
+        }
+      }
+    }
     if (!next) {
       const waitingApproval = steps.some((s) => s.status === 'waiting_approval');
       const waitingUser = steps.some((s) => s.status === 'waiting_user');
@@ -171,7 +203,7 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
       return { ran, status: (await getTaskRow(env.DB, taskId))?.status ?? 'completed' };
     }
     const prev = steps.filter((s) => s.seq < next.seq).at(-1);
-    if (!conditionMet(next, prev)) {
+    if (!graphMode && !conditionMet(next, prev)) {
       await setStep(env.DB, next.id, { status: 'skipped', error: '앞 단계 결과로 조건이 맞지 않아 건너뜀', finished_at: deps.now().toISOString() }, ['pending']);
       await recordActivity(env.DB, deps.now(), { kind: 'step_skipped', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `“${next.title}” 건너뜀(조건 안 맞음)` });
       await saveCheckpoint(env.DB, deps.now(), taskId);
@@ -181,16 +213,21 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
     // 단계 차지: 이미 다른 실행이 가져갔으면 넘어간다(같은 단계 중복 실행 방지)
     const got = await run(env.DB, `UPDATE agent_task_steps SET status = 'running', started_at = ?, attempts = attempts + 1 WHERE id = ? AND status = 'pending'`, deps.now().toISOString(), next.id);
     if (got.meta.changes === 0) continue;
+    const cur = next;
     await recordActivity(env.DB, deps.now(), { kind: 'step_started', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `${next.seq}단계 “${next.title}” 시작` });
     const out = await executeStep(env, deps, settings, task, { ...next, status: 'running', attempts: next.attempts + 1 });
     ran++;
     const t2 = deps.now();
     switch (out.kind) {
-      case 'done':
+      case 'done': {
         await setStep(env.DB, next.id, { status: 'done', output_text: redact(out.output.text, 1500), output_json: JSON.stringify(slimOutput(out.output)), error: null, finished_at: t2.toISOString() }, ['running']);
+        // 랭 4.1: 내부·외부 쓰기는 다시 읽어 확인(읽기 단계는 not_needed)
+        const v = await verifyAfterRun(env, deps, cur.tool, JSON.parse(cur.args_json) as Record<string, unknown>, out.output).catch((e) => ({ status: 'unknown' as const, detail: (e as Error).message }));
+        await setVerify(env, cur.id, v.status, v.detail);
         await saveCheckpoint(env.DB, t2, taskId);
         await recordActivity(env.DB, t2, { kind: 'step_done', actor: 'rang', taskId, stepId: next.id, tool: next.tool, summary: `${next.seq}단계 “${next.title}” 완료` });
         break;
+      }
       case 'blocked':
         await setStep(env.DB, next.id, { status: 'skipped', error: out.reason, finished_at: t2.toISOString() }, ['running']);
         await saveCheckpoint(env.DB, t2, taskId);
@@ -221,6 +258,11 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
         }
         await setStep(env.DB, next.id, { status: 'failed', error: out.error, finished_at: t2.toISOString() }, ['running']);
         await saveCheckpoint(env.DB, t2, taskId);
+        if (graphMode && cur.on_failure !== 'stop') {
+          // 랭 4.1: 이 단계에 기대는 단계만 막고 독립 단계는 계속(다음 반복에서 막힘 처리)
+          await recordActivity(env.DB, t2, { kind: 'step_failed', actor: 'system', taskId, stepId: next.id, tool: next.tool, summary: `“${next.title}” 실패(의존 단계만 막음): ${out.error}` });
+          break;
+        }
         await transition(env.DB, t2, taskId, ['running'], 'failed', { error_message: `${next.seq}단계 “${next.title}” 실패: ${out.error}`, lease_until: null });
         await recordActivity(env.DB, t2, { kind: 'task_failed', actor: 'system', taskId, stepId: next.id, tool: next.tool, summary: `“${task.title}” 실패: ${next.title} — ${out.error}` });
         await notifyTask(env, deps, taskId, 'failed', opts.interactive);
@@ -255,11 +297,20 @@ export async function runTaskSlice(env: Env, deps: AppDeps, taskId: string, opts
 async function finish(env: Env, deps: AppDeps, task: TaskRow, steps: StepRow[], interactive?: boolean) {
   const now = deps.now();
   const summary = buildReport(task, steps);
-  const ok = await transition(env.DB, now, task.id, ['running'], 'completed', { execution_summary: summary, completed_at: now.toISOString(), lease_until: null, waiting_reason: null, error_message: null });
+  // 랭 4.1: 최종 결과(부분 완료·거절·확인 불가는 성공이 아님). 의존성 방식에서 필수 단계가 하나도 성공 못 했으면 실패
+  const graphMode = steps.some((s) => s.depends_on != null);
+  const { outcome } = computeOutcome(steps.map(runStepOf));
+  const to = graphMode && outcome === 'failed' ? 'failed' : 'completed';
+  const ok = await transition(env.DB, now, task.id, ['running'], to, { execution_summary: `${summary}\n결과: ${OUTCOME_LABEL[outcome]}`, completed_at: now.toISOString(), lease_until: null, waiting_reason: null, error_message: to === 'failed' ? '필수 단계가 하나도 성공하지 못했어요.' : null });
   if (!ok) return;
+  if (await featureOn(env.DB, 'verify')) await run(env.DB, `UPDATE agent_tasks SET outcome = ? WHERE id = ?`, outcome, task.id);
+  if (to === 'failed') {
+    await notifyTask(env, deps, task.id, 'failed', interactive);
+    return;
+  }
   await saveCheckpoint(env.DB, now, task.id);
   await recordActivity(env.DB, now, { kind: 'task_completed', actor: 'rang', taskId: task.id, goalId: task.goal_id, summary: `“${task.title}” 완료(${steps.filter((s) => s.status === 'done').length}/${steps.length}단계)` });
-  await onTaskCompleted(env, now, task.id).catch((err) => console.error('goal_link_failed', (err as Error).message));
+  await onTaskCompleted(env, now, task.id).catch((err) => console.error('goal_link_failed', logSafe((err as Error)?.message ?? String(err))));
   await notifyTask(env, deps, task.id, 'completed', interactive);
 }
 
@@ -268,12 +319,15 @@ export async function notifyTask(env: Env, deps: AppDeps, taskId: string, kind: 
   if (interactive) return false;
   const prefs = { ...DEFAULT_TASK_NOTIFY_PREFS, ...(await getSetting<Partial<TaskNotifyPrefsDto>>(env.DB, TASK_NOTIFY_KEY, {})) };
   if (!prefs[kind]) return false;
-  if (isQuietHour(deps.now(), await getNotifyPrefs(env))) return false;
   const t = await getTaskRow(env.DB, taskId);
   if (!t) return false;
   const body = kind === 'waiting' ? `작업 “${t.title}”: 확인이 필요해요.` : kind === 'failed' ? `작업 “${t.title}”이(가) 실패했어요.` : `작업 “${t.title}”을(를) 끝냈어요.`;
-  await notifyMe(env, deps, body, '/tasks');
-  return true;
+  // R45-04: 공통 정책(조용한 시간엔 버리지 않고 기다렸다가). 기능이 꺼져 있으면 예전처럼 조용한 시간엔 보내지 않음
+  const r = await sendAlert(env, deps, { kind: kind === 'waiting' ? 'task_waiting' : kind === 'failed' ? 'task_failed' : 'task_done', causeKey: `task:${taskId}:${kind}`, title: body }, async () => {
+    if (isQuietHour(deps.now(), await getNotifyPrefs(env))) return false;
+    await notifyMe(env, deps, body, '/tasks');
+  });
+  return r !== 'legacy' || !isQuietHour(deps.now(), await getNotifyPrefs(env));
 }
 
 // ---------------- Agenda 연결(작업마다 DO 를 만들지 않는다) ----------------
@@ -301,7 +355,7 @@ export async function runDueAgentTasks(env: Env, deps: AppDeps, limit = 3): Prom
       const r = await runTaskSlice(env, deps, d.id);
       out.push({ id: d.id, status: r.status, ran: r.ran });
     } catch (err) {
-      console.error('agent_task_slice_failed', (err as Error).message);
+      console.error('agent_task_slice_failed', logSafe((err as Error)?.message ?? String(err)));
       // 잠금은 LEASE_MS 뒤 풀린다 → 다음 알람에서 마지막 체크포인트부터 복구
       out.push({ id: d.id, status: 'error', ran: 0 });
     }

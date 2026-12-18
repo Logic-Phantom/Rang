@@ -1,11 +1,13 @@
 // 로그인 뒤 API: 대화(SSE)·판독값·작업·기억·설정·보유 종목·푸시·음성·카카오 연결
+import { voiceApprovalCheck, VOICE_REFUSAL_TEXT, VOICE_WINDOW_MS } from '../../../shared/voice';
+import { logSafe } from '../privacy/policy';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { chatInput, memoryInput, notifyPrefsInput, routineInput, routinePatchInput, settingsInput } from '../../../shared/schemas';
 import { MEMORY_CATEGORIES, MEMORY_IMPORTANCE } from '../../../shared/types';
 import { DEFAULT_SETTINGS, type Readout, type SettingsDto } from '../../../shared/types';
-import { ensureAgenda, pokeAgenda } from '../agenda/Agenda';
+import { ensureAgenda, pokeAgenda, watchAgenda } from '../agenda/Agenda';
 import { addHolding, deleteHolding, holdingInput, listHoldings } from '../agent/holdings';
 import { executeApproved, runAgent } from '../agent/loop';
 import { addTaskEvent, addUsage, checkMemory, createMemory, createTask, deleteMemory, getMemory, getTask, getTaskRow, listMemories, listTasks, memoryRejectReason, searchMemories, setTaskStatus, updateMemory } from '../agent/repo';
@@ -24,11 +26,9 @@ import { all, first, run } from '../lib/db';
 import { badRequest, conflict, notFound } from '../lib/http';
 import { audit, getSetting, putSetting } from '../lib/kv';
 import { redact } from '../security/redact';
-import { requireSession, type AppContext, type AppVars } from '../security/session';
+import { requireSession, sessionKeyOf, type AppContext, type AppVars } from '../security/session';
 
 /** 음성 승인 한계: 위험도 A1~A3, 카드를 만든 지 2분 이내(src/voice/spoken.ts 와 같은 값) */
-const VOICE_APPROVAL_RISKS = new Set(['A1', 'A2', 'A3']);
-const VOICE_APPROVAL_MS = 120_000;
 /** 러너가 돌려주는 결과(길이는 finishJob 이 다시 자른다) */
 const knowledgeSources = z.object({ portfolio: z.array(z.string().max(500)).max(5), blog: z.array(z.string().max(500)).max(5), github: z.array(z.string().max(200)).max(3) });
 const runnerResult = z.object({
@@ -38,24 +38,41 @@ const runnerResult = z.object({
   error: z.string().max(1000).optional(),
 });
 async function viaVoice(req: Request): Promise<boolean> {
+  return (await voiceBody(req)).voice;
+}
+async function voiceBody(req: Request): Promise<{ voice: boolean; transcript: string }> {
   try {
-    const body = (await req.clone().json()) as { via?: unknown };
-    return body?.via === 'voice';
+    const body = (await req.clone().json()) as { via?: unknown; transcript?: unknown };
+    return { voice: body?.via === 'voice', transcript: typeof body?.transcript === 'string' ? body.transcript.slice(0, 200) : '' };
   } catch {
-    return false;
+    return { voice: false, transcript: '' };
   }
+}
+/** 로그인 세션 쿠키의 해시(원문은 저장하지 않는다) */
+async function sessionKey(c: AppContext): Promise<string | null> {
+  return sessionKeyOf(c);
 }
 import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
 import { agent3Routes } from './agent3';
 import { lifeRoutes } from './life';
+import { FRESH_POLICY, freshnessOf, type Freshness } from '../../../shared/freshness';
+import { rang41PublicRoutes, rang41Routes, WATCH_EXTERNAL_PATH } from './rang41';
+import { rang45Routes } from './rang45';
+import { rang60GoalRoutes, rang60RelationRoutes, rang60ReportRoutes } from './rang60';
+import { rang50AutomationRoutes, rang50PersonalRoutes, rang50ProjectRoutes, rang50Routes } from './rang50';
 import { pairSessionRoutes } from './pair';
 import { guardApproval, onApprovalResolved } from '../taskengine/control';
+import { checkCard, recordCardVerification, reissueCalendarCard } from '../verify/card';
+import { VERIFY_LABEL, verifyAfterRun } from '../verify/check';
 
 async function settingsOf(env: Env): Promise<SettingsDto> {
   return { ...DEFAULT_SETTINGS, ...(await getSetting<Partial<SettingsDto>>(env.DB, SETTINGS_KEY, {})) };
 }
+
+/** isolate 마다 첫 판독값 요청에서 한 번 감시(배포 직후 점검) */
+const bootWatched = new WeakSet<object>();
 
 export function apiRoutes(deps: AppDeps) {
   const app = new Hono<{ Bindings: Env; Variables: AppVars }>();
@@ -69,20 +86,30 @@ export function apiRoutes(deps: AppDeps) {
     if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback' || p === '/api/calendar/callback') return next();
     // PC 러너: 로그인 세션 대신 RANG_RUNNER_TOKEN 으로만 들어온다(아래 각 경로에서 검사)
     if (p.startsWith('/api/claude/runner/')) return next();
+    // 랭 4.1 외부 감시: RANG_WATCH_SECRET 으로만(routes/rang41.ts)
+    if (p === WATCH_EXTERNAL_PATH) return next();
     return requireSession(deps.now)(c, next);
   });
+  rang41PublicRoutes(app, deps);
 
   // ---------------- 대화 ----------------
   app.post('/api/chat', async (c) => {
     const input = chatInput.parse(await c.req.json());
     const settings = await settingsOf(c.env);
+    const chatStarted = deps.now().toISOString();
+    const origin = await sessionKey(c as unknown as AppContext);
     return streamSSE(c, async (stream) => {
+      // 랭 4.1: 이 대화에서 만든 승인 카드에 만든 세션을 적는다(다른 기기·세션의 음성 승인 차단)
+      const stamp = () =>
+        origin ? run(c.env.DB, `UPDATE tasks SET origin_session = ? WHERE origin_session IS NULL AND status = 'awaiting_approval' AND created_at >= ?`, origin, chatStarted).catch(() => undefined) : undefined;
       try {
-        for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings })) {
+        for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings, session: origin })) {
+          if (ev.type === 'approval') await stamp();
           await stream.writeSSE({ data: JSON.stringify(ev) });
         }
+        await stamp();
       } catch (err) {
-        console.error('chat_failed', redact((err as Error).message));
+        console.error('chat_failed', logSafe((err as Error).message));
         await stream.writeSSE({ data: JSON.stringify({ type: 'state', state: 'alert' }) });
         await stream.writeSSE({ data: JSON.stringify({ type: 'delta', text: '처리 중 오류가 났어요. 잠시 후 다시 물어봐 주세요.' }) });
         await stream.writeSSE({ data: JSON.stringify({ type: 'done', provider: 'error' }) });
@@ -94,19 +121,32 @@ export function apiRoutes(deps: AppDeps) {
   app.get('/api/readouts', async (c) => {
     // 알람이 비어 있으면 건다(변화 감지·실행 추적·정리가 배포 뒤에도 스스로 돌기 시작하도록)
     await ensureAgenda(c.env).catch(() => undefined);
+    // 랭 4.1: isolate 첫 요청(배포 직후 포함)에 한 번 감시 — 늦은 알람·만료된 잠금 복구
+    if (!bootWatched.has(c.env.DB)) {
+      bootWatched.add(c.env.DB);
+      await watchAgenda(c.env, deps, 'boot').catch((err) => console.error('boot_watch_failed', logSafe((err as Error)?.message ?? String(err))));
+    }
     const [brief, hq] = await Promise.all([loadBrief(c.env, deps), loadHq(c.env, deps)]);
     const s = brief.services;
     const out: Readout[] = [];
+    const nowR = deps.now();
+    // 랭 4.1: 판독값마다 출처·관측 시각·최신성. 최신이 아니면 값은 보이되 state 를 stale 로(현재 상태의 근거로 쓰지 않음)
+    const fr = (key: 'jarvis' | 'fixedcost' | 'chiply' | 'cheongyak', policy: keyof typeof FRESH_POLICY) => freshnessOf(`MorningBrief · ${s[key]?.name ?? key}`, s[key]?.fetchedAt ?? brief.generatedAt, nowR, FRESH_POLICY[policy]!, { fetchedAt: brief.generatedAt, error: brief.available ? null : brief.reason });
+    const st = (has: boolean, f: Freshness): Readout['state'] => (!has ? 'missing' : f.state === 'fresh' ? 'ok' : 'stale');
     const jd = s.jarvis?.digest;
     const lo = metric(jd, '최저');
     const hi = metric(jd, '최고');
-    out.push({ key: 'weather', label: '날씨', value: jd && lo !== null && hi !== null ? `${lo}°/${hi}°${/우산/.test(jd.headline) ? ' 우산' : ''}` : '확인 필요', state: jd ? 'ok' : 'missing', href: jd?.report_url ?? null });
+    const fW = fr('jarvis', 'brief');
+    out.push({ key: 'weather', label: '날씨', value: jd && lo !== null && hi !== null ? `${lo}°/${hi}°${/우산/.test(jd.headline) ? ' 우산' : ''}` : '확인 필요', state: st(!!jd && lo !== null, fW), href: jd?.report_url ?? null, freshness: fW });
     const fm = metric(s.fixedcost?.digest, '이번 달 예상');
-    out.push({ key: 'fixedcost', label: '고정비', value: fm !== null ? won(fm) : '확인 필요', state: fm !== null ? 'ok' : 'missing', href: s.fixedcost?.digest?.report_url ?? null });
+    const fF = fr('fixedcost', 'fixedcost');
+    out.push({ key: 'fixedcost', label: '고정비', value: fm !== null ? won(fm) : '확인 필요', state: st(fm !== null, fF), href: s.fixedcost?.digest?.report_url ?? null, freshness: fF });
     const sox = metric(s.chiply?.digest, 'SOX');
-    out.push({ key: 'sox', label: 'SOX', value: sox !== null ? `${sox < 0 ? '▼' : '▲'}${Math.abs(sox).toFixed(2)}%` : '확인 필요', state: sox !== null ? 'ok' : 'missing', href: s.chiply?.digest?.report_url ?? null });
+    const fS = fr('chiply', 'quote');
+    out.push({ key: 'sox', label: 'SOX', value: sox !== null ? `${sox < 0 ? '▼' : '▲'}${Math.abs(sox).toFixed(2)}%` : '확인 필요', state: st(sox !== null, fS), href: s.chiply?.digest?.report_url ?? null, freshness: fS });
     const cy = s.cheongyak?.digest;
-    out.push({ key: 'cheongyak', label: '청약', value: cy ? cy.headline.replace('청약 ', '') : '확인 필요', state: cy ? 'ok' : 'missing', href: cy?.report_url ?? null });
+    const fC = fr('cheongyak', 'cheongyak');
+    out.push({ key: 'cheongyak', label: '청약', value: cy ? cy.headline.replace('청약 ', '') : '확인 필요', state: st(!!cy, fC), href: cy?.report_url ?? null, freshness: fC });
     // 오늘 확인할 것: 확인 안 한 중요 변화 + 승인 대기 + 진행 중 실행(계산은 DB 만, 외부 호출 없음)
     const since = new Date(deps.now().getTime() - 48 * 3600_000).toISOString();
     const [crit, waiting, running] = await Promise.all([
@@ -116,7 +156,10 @@ export function apiRoutes(deps: AppDeps) {
     ]);
     const todo = crit.length + (waiting?.n ?? 0);
     out.push({ key: 'today', label: '확인', value: todo ? `${todo}건${running?.n ? ` · 실행 ${running.n}` : ''}` : running?.n ? `실행 ${running.n}` : '없음', state: crit.length ? 'missing' : 'ok', href: '/tasks' });
-    out.push({ key: 'hq', label: 'HQ', value: hq.available ? (hq.openIncidents.length ? `장애 ${hq.openIncidents.length}` : '정상') : '확인 필요', state: hq.available ? 'ok' : 'missing', href: hq.available ? hqLink('/') : null });
+    const fH = freshnessOf('AutoMateHQ', hq.available ? hq.generatedAt : null, nowR, FRESH_POLICY.hq!, { fetchedAt: hq.available ? hq.generatedAt : null, error: hq.available ? null : hq.reason });
+    // 오래된 스냅샷으로 "정상"이라고 하지 않는다(장애는 지연돼도 보여 줌)
+    const hqValue = !hq.available ? '확인 필요' : hq.openIncidents.length ? `장애 ${hq.openIncidents.length}${fH.state === 'fresh' ? '' : '(지연)'}` : fH.state === 'fresh' ? '정상' : '확인 필요';
+    out.push({ key: 'hq', label: 'HQ', value: hqValue, state: !hq.available ? 'missing' : fH.state === 'fresh' ? 'ok' : 'stale', href: hq.available ? hqLink('/') : null, freshness: fH });
     return c.json({ ok: true, data: out });
   });
 
@@ -127,23 +170,54 @@ export function apiRoutes(deps: AppDeps) {
     const now = deps.now();
     const row = await getTaskRow(c.env.DB, c.req.param('id'));
     if (!row) throw notFound();
-    const voice = await viaVoice(c.req.raw);
-    // 음성 승인은 A1~A3, 카드를 만든 지 2분 안에만(오인식·오래된 카드가 실행되지 않게). 화면 버튼 승인은 그대로
-    if (voice && (!VOICE_APPROVAL_RISKS.has(row.risk) || now.getTime() - new Date(row.created_at).getTime() > VOICE_APPROVAL_MS)) {
-      throw conflict('음성으로는 승인할 수 없는 작업입니다. 화면에서 승인해 주세요.');
+    const { voice, transcript } = await voiceBody(c.req.raw);
+    // 랭 4.1 음성 승인: A1·A2 만, 2분 안, 부정 없음, 대기 카드 하나, 같은 로그인 세션, A2 는 대상 이름까지. 화면 버튼 승인은 그대로
+    if (voice) {
+      const since = new Date(now.getTime() - VOICE_WINDOW_MS).toISOString();
+      const pending = (await first<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM tasks WHERE status = 'awaiting_approval' AND created_at >= ?`, since))?.n ?? 0;
+      const origin = (await first<{ origin_session: string | null }>(c.env.DB, `SELECT origin_session FROM tasks WHERE id = ?`, row.id).catch(() => null))?.origin_session ?? null;
+      const mine = await sessionKey(c as unknown as AppContext);
+      const refusal = voiceApprovalCheck({
+        transcript: transcript || '승인',
+        card: { risk: row.risk, createdAt: row.created_at, title: row.title, what: row.what },
+        now: now.getTime(),
+        pendingCards: Math.max(1, pending),
+        sameSession: !origin || !mine || origin === mine,
+      });
+      if (refusal) {
+        await audit(c.env.DB, now, 'task.voice_refused', row.id, refusal);
+        throw conflict(VOICE_REFUSAL_TEXT[refusal], { code: `voice_${refusal}` });
+      }
     }
     // 랭 3.0: 작업 단계 카드면 작업이 멈춤·취소·만료됐는지, 카드 내용이 실행할 내용과 같은지 먼저 본다
     const refused = await guardApproval(c.env, now, row);
     if (refused) throw conflict(refused);
+    // 랭 4.1: 만료·내용 변조·대상 변경을 캐시 없이 다시 확인한다. 대상이 바뀌었으면 새 카드로 다시 보여 준다
+    const card = await checkCard(c.env, deps, row.id);
+    if (!card.ok) {
+      const newCardId = card.reissue ? await reissueCalendarCard(c.env, deps, row.id).catch(() => null) : null;
+      await audit(c.env.DB, now, 'task.approve.refused', row.id, card.code);
+      throw conflict(card.reason, { code: card.code, newCardId });
+    }
     // 원자적으로 차지한다: 승인 버튼을 두 번 눌러도(두 탭·재전송) 실행은 한 번만
     const claimed = (await run(c.env.DB, `UPDATE tasks SET status = 'running', updated_at = ? WHERE id = ? AND status = 'awaiting_approval'`, now.toISOString(), row.id)).meta.changes > 0;
     if (!claimed) throw conflict('이미 처리된 작업입니다.');
     await addTaskEvent(c.env.DB, now, row.id, 'approved', voice ? '승인함(음성)' : '승인함');
     await audit(c.env.DB, now, voice ? 'task.approve.voice' : 'task.approve', row.id, row.tool);
+    let verified: string | null = null; // 화면의 성공 연출은 이 값이 verified 일 때만
     try {
-      const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, JSON.parse(row.plan_json), row.id);
+      const args = JSON.parse(row.plan_json) as Record<string, unknown>;
+      const out = await executeApproved(c.env, deps, await settingsOf(c.env), row.tool, args, row.id);
       const f = out.facts as { ok?: boolean; pending?: boolean };
-      const ok = f.ok !== false;
+      // 랭 4.1: 실행 결과를 캐시 없이 다시 읽어 확인한다(성공이라 말하기 전에)
+      const verify = await verifyAfterRun(c.env, deps, row.tool, args, out);
+      await recordCardVerification(c.env, row.id, verify.status, verify.detail);
+      verified = verify.status;
+      if (verify.status === 'mismatch' || verify.status === 'unknown') {
+        out.text = `${out.text}\n확인 결과: ${VERIFY_LABEL[verify.status]} — ${verify.detail}`.trim();
+        out.alert = true;
+      }
+      const ok = f.ok !== false && verify.status !== 'mismatch';
       if (ok && f.pending) {
         // 외부 실행이 접수만 됐다: 작업은 running 으로 두고 실행 추적기가 끝날 때 done/failed 로 닫는다
         await setTaskStatus(c.env.DB, deps.now(), row.id, 'running', out.facts);
@@ -153,13 +227,13 @@ export function apiRoutes(deps: AppDeps) {
         await setTaskStatus(c.env.DB, deps.now(), row.id, ok ? 'done' : 'failed', out.facts);
       }
       // 랭 3.0: 작업 단계 카드였다면 단계 결과를 남기고 작업을 이어 간다(아니면 아무 일도 하지 않음)
-      await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok, pending: ok && !!f.pending, text: out.text, voice }).catch(() => undefined);
+      await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok, pending: ok && !!f.pending, text: out.text, voice, verify }).catch(() => undefined);
     } catch (err) {
       await addTaskEvent(c.env.DB, deps.now(), row.id, 'failed', `실행 실패: ${redact((err as Error).message, 120)}`);
       await setTaskStatus(c.env.DB, deps.now(), row.id, 'failed');
       await onApprovalResolved(c.env, deps, row.id, { decision: 'approved', ok: false, text: `실행 실패: ${redact((err as Error).message, 120)}`, voice }).catch(() => undefined);
     }
-    return c.json({ ok: true, data: await getTask(c.env.DB, row.id) });
+    return c.json({ ok: true, data: { ...(await getTask(c.env.DB, row.id)), verify: verified } });
   });
 
   app.post('/api/tasks/:id/reject', async (c) => {
@@ -441,7 +515,7 @@ export function apiRoutes(deps: AppDeps) {
       await audit(c.env.DB, deps.now(), 'calendar.connect', null);
       return c.redirect('/settings?calendar=connected');
     } catch (err) {
-      console.error('calendar_callback_failed', redact((err as Error).message, 120));
+      console.error('calendar_callback_failed', logSafe((err as Error).message, 120));
       return c.redirect('/settings?calendar=error');
     }
   });
@@ -466,6 +540,15 @@ export function apiRoutes(deps: AppDeps) {
   // ---------------- 랭 3.0 ----------------
   agent3Routes(app, deps);
   lifeRoutes(app, deps);
+  rang41Routes(app, deps);
+  rang45Routes(app, deps);
+  rang50Routes(app, deps);
+  rang50AutomationRoutes(app, deps);
+  rang50PersonalRoutes(app, deps);
+  rang50ProjectRoutes(app, deps);
+  rang60ReportRoutes(app, deps);
+  rang60GoalRoutes(app, deps);
+  rang60RelationRoutes(app, deps);
 
   // ---------------- 기기 연결(QR) ----------------
   pairSessionRoutes(app, deps);

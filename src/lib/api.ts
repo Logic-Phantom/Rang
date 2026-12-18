@@ -12,20 +12,22 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    /** 서버가 함께 보낸 정보(예: 대상이 바뀌어 새로 만든 승인 카드 id) */
+    public readonly details?: unknown,
   ) {
     super(message);
   }
 }
 
 async function parse<T>(res: Response): Promise<T> {
-  let body: { ok: boolean; data?: T; error?: { code: string; message: string } } | null = null;
+  let body: { ok: boolean; data?: T; error?: { code: string; message: string; details?: unknown } } | null = null;
   try {
     body = await res.json();
   } catch {
     /* 비어 있거나 JSON이 아님 */
   }
   if (!res.ok || !body?.ok) {
-    throw new ApiError(res.status, body?.error?.code ?? 'NETWORK', body?.error?.message ?? '서버에 연결하지 못했습니다.');
+    throw new ApiError(res.status, body?.error?.code ?? 'NETWORK', body?.error?.message ?? '서버에 연결하지 못했습니다.', body?.error?.details);
   }
   return body.data as T;
 }

@@ -1,5 +1,9 @@
 // 에이전트 루프: ① 규칙 파서 → ② (안 잡히면) LLM 계획(함수 호출, 최대 4단계) → ③ 정책 → ④ 금고 치환 → ⑤ 근거 검증 → ⑥ 스트리밍.
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
+import { modePolicy } from '../personal/modes';
+import { observeTurn } from '../personal/observe';
+import { handleFollowUp, rememberList } from '../dialog/engine';
+import { logSafe } from '../privacy/policy';
 import type { ChatEvent, SettingsDto, SourceChip } from '../../../shared/types';
 import { pokeAgenda } from '../agenda/Agenda';
 import type { AppDeps, Env } from '../env';
@@ -20,7 +24,7 @@ function topic(word: string): string {
   if (c < 0xac00 || c > 0xd7a3) return '은(는)';
   return (c - 0xac00) % 28 ? '은' : '는';
 }
-import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline } from '../claude/jobs';
+import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline, RunnerPrivacyBlocked } from '../claude/jobs';
 import { askLinkEvent, claudePrompt } from './tools/claude';
 import { aboutMeMatch } from '../knowledge/knowledge';
 import { leaksRaw, Vault, type Json } from './vault';
@@ -30,7 +34,13 @@ export interface AgentInput {
   text: string;
   voice: boolean;
   settings: SettingsDto;
+  /** R45-03: 로그인 세션 해시(이어 말하기 상태 키) */
+  session?: string | null;
 }
+
+/** R50-06: 찾기 도구는 SEARCHING(좌우 시선), 그 밖의 실행은 WORKING */
+const SEARCH_TOOLS = /^(web_search|research|research_compare|memory_recall|history_search|about_me|knowledge_search|timeline_search|inbox_search|situation_check)$/;
+export const faceFor = (tool: string): 'searching' | 'working' => (SEARCH_TOOLS.test(tool) ? 'searching' : 'working');
 
 export const AUTO_ALLOWED_KEY = 'agent.autoAllowed';
 
@@ -72,7 +82,7 @@ function* chunks(text: string): Generator<string> {
 
 export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): AsyncGenerator<ChatEvent> {
   const now = deps.now();
-  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text, voice: input.voice };
+  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text, voice: input.voice, session: input.session ?? null };
   const budget = await budgetState(env, now);
   await addUsage(env.DB, now, { chats: 1 });
   if (budget.saving) yield { type: 'budget', saving: true };
@@ -80,6 +90,8 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
 
   const parsed = parseIntent(input.text, now);
   await logTurn(env.DB, now, 'user', input.text, parsed.kind === 'none' ? null : parsed.intent);
+  // 랭 5.0(R50-04): 행동 관찰(기본 꺼짐, 켜면 요청 종류·시간대만 센다)
+  if (parsed.kind === 'tool') await observeTurn(env, now, parsed.intent).catch(() => undefined);
 
   // ---- A4 차단 ----
   if (parsed.kind === 'blocked') {
@@ -88,6 +100,43 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     for (const c of chunks(text)) yield { type: 'delta', text: c };
     await logTurn(env.DB, now, 'rang', text, 'blocked');
     yield { type: 'done', provider: 'rules' };
+    return;
+  }
+
+  // ---- 랭 4.5(R45-03): 앞 목록·초안을 가리키는 이어 말하기 ----
+  const fu = await handleFollowUp(ctx, input.text, async (args, tool) => {
+    const r = await step(ctx, tool, args);
+    const card = r.events.find((e) => e.type === 'approval');
+    return { taskId: card && card.type === 'approval' ? card.task.id : null, text: r.output?.text ?? r.message ?? '', events: r.events };
+  });
+  if (fu) {
+    if (fu.alert) yield { type: 'state', state: 'alert' };
+    yield { type: 'state', state: 'speaking' };
+    for (const c of chunks(fu.text)) yield { type: 'delta', text: c };
+    if (fu.sources.length) yield { type: 'sources', sources: fu.sources };
+    for (const e of fu.events) yield e;
+    yield { type: 'dialog', state: fu.state };
+    await logTurn(env.DB, now, 'rang', fu.text, 'dialog');
+    yield { type: 'done', provider: 'rules' };
+    return;
+  }
+
+  // ---- 랭 4.1: 모호하면 되묻기(지어내지 않음) ----
+  if (parsed.kind === 'clarify') {
+    yield { type: 'state', state: 'speaking' };
+    yield { type: 'delta', text: parsed.question };
+    await logTurn(env.DB, now, 'rang', parsed.question, 'clarify');
+    yield { type: 'done', provider: 'rules' };
+    return;
+  }
+
+  // ---- 랭 4.1: 복합 요청 → 해석된 순서대로 하나씩(쓰기는 각자 승인 카드) ----
+  if (parsed.kind === 'multi') {
+    for (const [i, part] of parsed.parts.entries()) {
+      const last = i === parsed.parts.length - 1;
+      yield* executeAndAnswer(ctx, part.tool, part.args, 'rules', last);
+      if (!last) yield { type: 'delta', text: '\n\n' };
+    }
     return;
   }
 
@@ -127,8 +176,10 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // ---- ② LLM 계획(Workers AI) ----
-  if (budget.saving || !env.AI) {
-    yield* fallback(ctx, budget.saving ? 'saving' : 'no_ai');
+  // 랭 5.0(R50-04): 절약 모드면 사용량과 상관없이 AI 를 부르지 않는다
+  const modeNoAi = !(await modePolicy(env, now)).ai;
+  if (budget.saving || modeNoAi || !env.AI) {
+    yield* fallback(ctx, budget.saving || modeNoAi ? 'saving' : 'no_ai');
     return;
   }
   yield* llmLoop(ctx);
@@ -140,7 +191,16 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
  */
 async function* askClaude(ctx: ToolContext, prompt: string): AsyncGenerator<ChatEvent> {
   const { env, deps } = ctx;
-  const jobId = await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
+  let jobId: string;
+  try {
+    jobId = await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
+  } catch (err) {
+    if (!(err instanceof RunnerPrivacyBlocked)) throw err;
+    yield { type: 'state', state: 'speaking' };
+    yield { type: 'delta', text: `${err.message} 개인 자료는 랭 안에서만 처리해요.` };
+    yield { type: 'done', provider: 'rules' };
+    return;
+  }
   const waitMs = Math.max(0, Number(env.CLAUDE_WAIT_MS ?? INLINE_WAIT_MS));
   const every = Math.min(4000, Math.max(50, waitMs / 4));
   const started = Date.now();
@@ -222,17 +282,30 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
   return { kind: 'output', output, events: output.events ?? [] };
 }
 
-/** 예약 알림: 작업함에 넣고 알람을 건다(대화와 Task Engine 이 같이 쓴다) */
-export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: string, output: ToolOutput): Promise<void> {
-  if (toolName !== 'reminder' || !(output.facts as { scheduled?: boolean }).scheduled) return;
-  const f = output.facts as { at: string; message: string };
-  await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${f.message}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: f.message }, what: `${fmtKst(new Date(f.at))}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: f.at });
-  await pokeAgenda(ctx.env).catch(() => undefined);
+/** 대화 밖(저녁 정리 등)에서 같은 정책 경로로 승인 카드를 만든다. 카드 id(만들지 못하면 null) */
+export async function proposeApproval(env: Env, deps: AppDeps, settings: SettingsDto, toolName: string, args: Record<string, unknown>): Promise<string | null> {
+  return (await proposeApprovalOrText(env, deps, settings, toolName, args)).taskId;
+}
+/** 카드를 못 만들면(대상 없음·근거 바뀜 등) 그 이유 문장을 함께 돌려준다 */
+export async function proposeApprovalOrText(env: Env, deps: AppDeps, settings: SettingsDto, toolName: string, args: Record<string, unknown>): Promise<{ taskId: string | null; text: string | null }> {
+  const r = await step({ env, deps, settings, userText: '' }, toolName, args);
+  const card = r.events.find((e) => e.type === 'approval');
+  if (card && card.type === 'approval') return { taskId: card.task.id, text: null };
+  return { taskId: null, text: r.message ?? r.output?.text ?? null };
 }
 
-async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Record<string, unknown>, provider: string): AsyncGenerator<ChatEvent> {
+/** 예약 알림: 작업함에 넣고 알람을 건다(대화와 Task Engine 이 같이 쓴다) */
+export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: string, output: ToolOutput): Promise<string | null> {
+  if (toolName !== 'reminder' || !(output.facts as { scheduled?: boolean }).scheduled) return null;
+  const f = output.facts as { at: string; message: string };
+  const id = await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${f.message}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: f.message }, what: `${fmtKst(new Date(f.at))}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: f.at });
+  await pokeAgenda(ctx.env).catch(() => undefined);
+  return id;
+}
+
+async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Record<string, unknown>, provider: string, final = true): AsyncGenerator<ChatEvent> {
   const tool = getTool(toolName);
-  yield { type: 'state', state: 'working', tool: tool?.label ?? toolName };
+  yield { type: 'state', state: faceFor(toolName), tool: tool?.label ?? toolName };
   const r = await step(ctx, toolName, args);
   let text: string;
   let sources: SourceChip[] = [];
@@ -250,8 +323,13 @@ async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Recor
   for (const c of chunks(text)) yield { type: 'delta', text: c };
   if (sources.length) yield { type: 'sources', sources };
   for (const e of r.events) yield e;
+  // R45-03: 보여 준 목록을 기억(“두 번째 거”)
+  if (r.output?.list?.length) {
+    const st = await rememberList(ctx, r.output.list);
+    if (st) yield { type: 'dialog', state: st };
+  }
   await logTurn(ctx.env.DB, ctx.deps.now(), 'rang', text, toolName);
-  yield { type: 'done', provider };
+  if (final) yield { type: 'done', provider };
 }
 
 async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
@@ -293,7 +371,7 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
       }
       for (const call of res.toolCalls.slice(0, 2)) {
         const tool = getTool(call.name);
-        yield { type: 'state', state: 'working', tool: tool?.label ?? call.name };
+        yield { type: 'state', state: faceFor(call.name), tool: tool?.label ?? call.name };
         const r = await step(ctx, call.name, call.arguments);
         if (r.kind === 'approval' || r.kind === 'blocked') {
           // 승인·차단은 LLM 문장 없이 바로 카드로 끝낸다
@@ -319,7 +397,7 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
     }
     yield* fallback(ctx, 'error');
   } catch (err) {
-    console.error('agent_llm_failed', (err as Error).message);
+    console.error('agent_llm_failed', logSafe((err as Error)?.message ?? String(err)));
     yield* fallback(ctx, 'error');
   }
 }
@@ -339,6 +417,17 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(로그인|결제|예약|구매|가입)/, tools: ['web_handoff'] },
   // 랭 4.0: 생활 정보
   { re: /(저장|보관|링크|문자|메일|영수증|쿠폰|구독|보험|계약|보증|반품|배송|택배|차량|검사|여권|면허|만료|갱신|고정\s*결제|기념일|생일|선물|약속|사고\s*싶|가격|최저가|이하)/, tools: ['inbox_add', 'life_query', 'people_dates', 'price_watch_list', 'price_watch_add', 'mail_status'] },
+  // 랭 4.5: 내 기록 찾기
+  { re: /(찾아|검색|기록|작년|지난\s*달|샀던|산\s*거|예전에)/, tools: ['history_search'] },
+  { re: /(챙겨|챙길|놓친|겹치|상황|제안|추천|근거|주의)/, tools: ['situation_check', 'insight_why'] },
+  { re: /(시간|후보|범위|나눠|잡아)/, tools: ['schedule_block', 'schedule_apply'] },
+  { re: /(모드|집중|회의|미팅|수면|외출|절약|프라이버시)/, tools: ['mode_set'] },
+  { re: /(보고서|리포트|결산|월간|연간)/, tools: ['report_get'] },
+  { re: /(목표|밀린|병목|자꾸|반복|계속\s*실패)/, tools: ['goal_review', 'pattern_review'] },
+  { re: /(반품|환불)/, tools: ['return_time', 'return_done'] },
+  { re: /(인수인계|넘길|넘기|연결된|관계)/, tools: ['project_handoff', 'relation_view'] },
+  { re: /(프로젝트|어디까지|배포|운영|다음\s*작업)/, tools: ['project_status', 'project_unverified', 'project_next'] },
+  { re: /(자동화|하면|오면|늘면|이하면|실패하면|저장)/, tools: ['automation_propose', 'automation_save', 'automation_list'] },
 ];
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);
@@ -364,3 +453,16 @@ export async function executeApproved(env: Env, deps: AppDeps, settings: Setting
 }
 
 export type { Json };
+
+/**
+ * R41-05 모델 경로 평가용: 규칙을 거치지 않고 실제 대화와 같은 시스템 문장·도구 목록으로 모델이 처음 고르는 도구만 본다.
+ * 실행·저장·승인은 하지 않는다(평가 스크립트에서 명시적으로만 부른다)
+ */
+export async function modelFirstChoice(env: Env, settings: SettingsDto, text: string): Promise<{ tools: string[]; text: string; model: string }> {
+  const tools: LlmTool[] = toolsFor(text).map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
+  const res = await workersAiChat(env, [
+    { role: 'system', content: SYSTEM(settings) },
+    { role: 'user', content: text },
+  ], tools);
+  return { tools: res.toolCalls.map((c) => c.name), text: res.text ?? '', model: res.model };
+}

@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import type { FaceState } from '@shared/types';
 import type { FaceEngine, RenderMode } from './FaceEngine';
 import type { GlyphSet } from './glyphAtlas';
+import { outcomeFace } from './states';
 
 interface Snapshot {
   state: FaceState;
@@ -31,6 +32,8 @@ const qrListeners = new Set<() => void>();
 const emitQr = () => qrListeners.forEach((l) => l());
 /** 다른 상태가 없을 때 돌아갈 기본 상태(승인 대기·장애가 있으면 alert) */
 let restState: FaceState = 'idle';
+let successTimer = 0;
+let offline = false;
 
 function emit() {
   listeners.forEach((l) => l());
@@ -48,12 +51,41 @@ export const face = {
     if (engine === e) engine = null;
   },
   set(state: FaceState, tool: string | null = null) {
+    clearTimeout(successTimer);
+    // 오프라인 중에는 오프라인 표시를 유지한다(다시 연결되면 online() 이 푼다)
+    if (offline && state !== 'offline') state = 'offline';
     snap = { state, tool };
     engine?.setState(state);
     emit();
   },
   current(): FaceState {
     return snap.state;
+  },
+  /**
+   * R50-06 성공: 결과가 검증된 뒤에만 부른다(검증 전 성공 연출 금지). 짧게 정돈한 뒤 기본 상태로
+   */
+  success() {
+    face.set('success');
+    successTimer = window.setTimeout(() => face.current() === 'success' && face.rest(), 900);
+  },
+  /** 승인 결과를 표정으로(검증된 때만 성공). 작업 중·경보는 잠깐 보인 뒤 기본 상태로 */
+  outcome(t: { status: string; verify?: string | null }) {
+    const o = outcomeFace(t);
+    if (o === 'success') return face.success();
+    if (o === 'rest') return face.rest();
+    face.set(o);
+    successTimer = window.setTimeout(() => face.current() === o && face.rest(), 2500);
+  },
+  /** R50-06 오프라인: 저비용 정지 표현. 다시 연결되면 기본 상태로 */
+  setOffline(on: boolean) {
+    if (offline === on) return;
+    offline = on;
+    if (on) face.set('offline');
+    else face.rest();
+  },
+  /** R50-06 정면 복귀 */
+  front() {
+    engine?.front();
   },
   /** 대화가 끝나면 기본 상태로 돌아간다 */
   rest() {

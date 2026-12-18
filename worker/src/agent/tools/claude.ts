@@ -2,9 +2,10 @@
 // - claude_ask(A2): 웹 검색·읽기만. claude_browse(A3): 실제 크롬(로그인된 상태)으로 읽기·찾기.
 // - PC 러너가 켜져 있으면 승인 카드 + "claude.ai 에서 바로 묻기" 링크, 꺼져 있으면 링크만.
 // - claude_result(A0): 맡긴 일의 결과를 보여 준다.
+import { egress } from '../../privacy/policy';
 import { z } from 'zod';
 import type { ChatEvent, SourceChip } from '../../../../shared/types';
-import { claudeAskUrl, enqueueJob, listJobs, runnerOnline, wantsChrome, type ClaudeMode } from '../../claude/jobs';
+import { claudeAskUrl, enqueueJob, listJobs, runnerOnline, RunnerPrivacyBlocked, wantsChrome, type ClaudeMode } from '../../claude/jobs';
 import type { Json } from '../vault';
 import { say, type ApprovalPlan, type ToolContext, type ToolDef, type ToolOutput } from './types';
 
@@ -65,10 +66,18 @@ function makeTool(name: 'claude_ask' | 'claude_browse', mode: ClaudeMode): ToolD
         reversible: '찾기만 해서 바꾸는 것 없음. 작업함에서 취소 가능',
         resolvedArgs: { prompt },
         events: [link],
+        // 랭 4.1: 개인 자료가 섞인 요청은 카드조차 만들지 않는다(승인해도 보낼 수 없음)
+        ...(egress('pc_runner_approved', prompt).allowed ? {} : { refuse: `${egress('pc_runner_approved', prompt).reason} 개인 자료는 랭 안에서만 처리해요.` }),
       };
     },
     async run(ctx: ToolContext, a: Args): Promise<ToolOutput> {
-      const jobId = await enqueueJob(ctx.env, ctx.deps.now(), { taskId: ctx.taskId ?? null, mode, prompt: a.prompt });
+      let jobId: string;
+      try {
+        jobId = await enqueueJob(ctx.env, ctx.deps.now(), { taskId: ctx.taskId ?? null, mode, prompt: a.prompt });
+      } catch (err) {
+        if (err instanceof RunnerPrivacyBlocked) return { facts: { ok: false, refused: true }, sensitive: [], text: `${err.message} 개인 자료는 랭 안에서만 처리해요.`, sources: [], alert: true };
+        throw err;
+      }
       return {
         facts: { ok: true, pending: true, jobId },
         sensitive: [],

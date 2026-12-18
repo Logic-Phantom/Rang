@@ -44,8 +44,8 @@ export function fakeAi(responses: unknown[]) {
 
 let cachedHash: string | null = null;
 
-export async function createHarness(opts: { now?: Date; fetch?: FetchFn; env?: Partial<Env> } = {}) {
-  const db = new TestD1();
+export async function createHarness(opts: { now?: Date; fetch?: FetchFn; env?: Partial<Env>; /** 이 번호까지만 마이그레이션(업그레이드 시험) */ upTo?: number } = {}) {
+  const db = new TestD1(opts.upTo);
   const key = new Uint8Array(32);
   crypto.getRandomValues(key);
   cachedHash ??= await hashPassword(TEST_PASSWORD);

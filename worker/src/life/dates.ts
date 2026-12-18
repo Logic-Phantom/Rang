@@ -126,6 +126,52 @@ export function findDates(text: string, now: Date): ParsedDate[] {
   return out;
 }
 
+const ROLE_PATTERNS: [string, RegExp][] = [
+  ['returnDeadline', /(반품|환불)\s*(가능)?\s*(기한|기간|마감|까지)?/g],
+  ['trialEndDate', /(무료\s*체험|체험\s*기간|트라이얼|trial)/gi],
+  ['renewalDate', /(갱신|재계약|renew)/gi],
+  ['warrantyEndDate', /(보증|워런티|warranty|A\/?S\s*기간)/gi],
+  ['expiryDate', /(만료|유효\s*기간|사용\s*기한|유효기간|expire|expiry)/gi],
+  ['nextPaymentDate', /(다음\s*결제|결제\s*(예정|일)|청구|자동\s*결제|billing)/gi],
+  ['deliveryDate', /(도착|배송\s*(예정|일)|출고)/g],
+  ['inspectionDate', /(정기\s*검사|점검|정비|검사\s*(기간|일))/g],
+  ['endDate', /(종료|끝나|만기)/g],
+  ['startDate', /(시작|개시|가입일|계약일)/g],
+  ['date', /(구매|주문|결제\s*완료|결제일)/g],
+];
+
+/**
+ * 랭 4.5: 날짜에 가장 가까운 이름표로 역할을 붙인다.
+ * before = 앞 날짜와 이 날짜 사이 글(가장 뒤쪽 이름표), after = 이 날짜 뒤 같은 줄(가장 앞쪽 이름표).
+ * "주문일 2026-12-10 반품 기한 2026-12-24" 에서 첫 날짜가 뒤의 "반품"을 가져가지 않게
+ */
+export function nearestRole(before: string, after: string): string | null {
+  // "12월 22일까지 반품 가능", "1월 5일 이내 환불" — 날짜 바로 뒤 '까지/이내' + 이름표가 가장 강하다
+  const tight = /^\s*(?:까지|이내|전까지|안에)\s*/.exec(after);
+  if (tight) {
+    const tail = after.slice(tight[0].length, tight[0].length + 10);
+    for (const [role, re] of ROLE_PATTERNS) {
+      re.lastIndex = 0;
+      const m = re.exec(tail);
+      if (m && m.index <= 2) return role;
+    }
+  }
+  let best: { role: string; at: number } | null = null;
+  for (const [role, re] of ROLE_PATTERNS) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(before))) if (!best || m.index + m[0].length > best.at) best = { role, at: m.index + m[0].length };
+  }
+  if (best) return best.role;
+  let near: { role: string; at: number } | null = null;
+  for (const [role, re] of ROLE_PATTERNS) {
+    re.lastIndex = 0;
+    const m = re.exec(after);
+    if (m && (!near || m.index < near.at)) near = { role, at: m.index };
+  }
+  return near?.role ?? null;
+}
+
 /** 날짜 앞뒤 문맥으로 의미를 붙인다(갱신·만료·결제·반품 등) */
 export function dateRole(context: string): string | null {
   const c = context;

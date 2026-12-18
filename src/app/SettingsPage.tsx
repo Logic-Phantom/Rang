@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { CHANGE_CATEGORIES, CHANGE_CATEGORY_LABEL, type CalendarStatusDto, type ClaudeRunnerStatusDto, type KnowledgeStatusDto, type NotifyPrefsDto, type RoutineDto, type SettingsDto } from '@shared/types';
 import { COPY } from '@/copy';
 import { face } from '@/face/controller';
@@ -9,6 +9,9 @@ import { PageHead } from './PageHead';
 import { Section, Segmented } from './controls';
 import { ConnectorHubSection, GoalsSection, ProactiveSection, SystemSection, TaskNotifySection } from './Agent3Settings';
 import { patchSettings, refreshSession, type SessionDto } from './session';
+const AutomationSection = lazy(() => import('./AutomationSection').then((m) => ({ default: m.AutomationSection })));
+const PersonalSection = lazy(() => import('./PersonalSection').then((m) => ({ default: m.PersonalSection })));
+const BackupSection = lazy(() => import('./BackupSection').then((m) => ({ default: m.BackupSection })));
 
 interface Holding {
   id: string;
@@ -151,12 +154,21 @@ export function SettingsPage({ session }: { session: SessionDto }) {
         <ClaudeSection />
         <KnowledgeSection onMsg={setMsg} />
         <RoutineSection onMsg={setMsg} />
+        <Suspense fallback={null}>
+          <PersonalSection onMsg={setMsg} />
+        </Suspense>
+        <Suspense fallback={null}>
+          <AutomationSection onMsg={setMsg} />
+        </Suspense>
         <NotifySection onMsg={setMsg} />
         <TaskNotifySection onMsg={setMsg} />
         <ConnectorHubSection onMsg={setMsg} />
         <GoalsSection onMsg={setMsg} />
         <ProactiveSection onMsg={setMsg} />
         <SystemSection />
+        <Suspense fallback={null}>
+          <BackupSection />
+        </Suspense>
 
         <Section title={T.sections.holdings}>
           <p className="note">{T.holdingsLead}</p>

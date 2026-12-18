@@ -3,13 +3,15 @@
 import { z } from 'zod';
 import type { SourceChip } from '../../../../shared/types';
 import { pokeAgenda } from '../../agenda/Agenda';
-import { CalendarNotConnected, calendarStatus, createEvent, deleteEvent, listEvents, notConnectedText, overlaps, updateEvent, type CalEvent } from '../../connectors/gcal';
-import { run } from '../../lib/db';
+import { CalendarNotConnected, calendarStatus, createEvent, deleteEvent, findByRangKey, getEvent, listEvents, notConnectedText, overlaps, updateEvent, type CalEvent } from '../../connectors/gcal';
+import { first, run } from '../../lib/db';
 import { fmtKst, fromKst, kstParts } from '../../lib/time';
 import { similarity } from '../../memory/memory2';
 import { createTask } from '../repo';
 import { parseWhen } from '../timeparse';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
+import { withEffect } from '../../verify/effects';
+import { linkEventReminder } from './eventReminder';
 
 const CAL_CHIP: SourceChip = { label: 'Google 캘린더', href: 'https://calendar.google.com/' };
 const hm = (iso: string) => {
@@ -67,7 +69,15 @@ async function findEvent(ctx: ToolContext, query: string): Promise<{ hit: CalEve
   const now = ctx.deps.now();
   const p = kstParts(now);
   const events = await listEvents(ctx.env, ctx.deps, fromKst(p.y, p.m, p.d), new Date(now.getTime() + 30 * 86400_000));
-  const q = query.replace(/(일정|약속|회의|미팅|을|를|은|는|좀|해\s*줘|해줘|취소|삭제|지워|옮겨|바꿔|변경|미뤄|당겨|으로|로)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // \b 는 한글 뒤에서 맞지 않는다 → 공백·끝 앞에서만 떼고, 날짜·시각 표현도 이름 비교에서 뺀다
+  const q =
+    query
+      .replace(/(오늘|내일|모레|이번\s*주|다음\s*주|\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일|오전|오후|저녁|아침|\d{1,2}\s*시(\s*\d{1,2}\s*분|\s*반)?)(으로|로|에)?/g, ' ')
+      .replace(/\s*(취소|삭제|지워|옮겨|바꿔|변경|미뤄|당겨|빼)[가-힣\s]*$/, ' ')
+      .replace(/(일정|약속|회의|미팅|좀)(을|를|은|는|으로|로)?(?=\s|$)/g, ' ')
+      .replace(/(을|를|은|는|으로|로)(?=\s|$)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || query.trim();
   const day = /(오늘|내일|모레|\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일)/.test(query) ? rangeOf(query, now) : null;
   const pool = day ? events.filter((e) => new Date(e.start) < day.to && new Date(e.end) > day.from) : events;
   const scored = pool.map((e) => ({ e, s: e.title.includes(q) || (q && q.includes(e.title)) ? 1 : similarity(e.title, q) })).filter((x) => x.s >= 0.4);
@@ -97,6 +107,8 @@ export const calendarList: ToolDef<z.infer<typeof listArgs>> = {
       const clashes = evs.filter((e, i) => !e.allDay && evs.some((o, j) => j !== i && !o.allDay && new Date(o.start) < new Date(e.end) && new Date(o.end) > new Date(e.start)));
       return {
         facts: { count: evs.length, range: r.label, events: evs.map((e) => ({ title: e.title, start: e.start, end: e.end, allDay: e.allDay })) },
+        // R45-03: 보여 준 순서 그대로(“두 번째 거”), 원본 id 로
+        list: evs.slice(0, 10).map((e) => ({ ref: `cal:${e.id}`, kind: 'event' as const, id: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay, etag: e.etag ?? null })),
         sensitive: ['events[].title'],
         text: [say(ctx, `${r.label} 일정 ${evs.length}개예요.`, `${r.label} 일정 ${evs.length}개야.`), ...evs.slice(0, 10).map((e) => `— ${eventLine(e)}`), clashes.length ? say(ctx, `겹치는 일정이 있어요: ${clashes.map((e) => e.title).join(', ')}`, `겹치는 일정 있어: ${clashes.map((e) => e.title).join(', ')}`) : ''].filter(Boolean).join('\n'),
         sources: [CAL_CHIP],
@@ -145,6 +157,8 @@ const createArgs = z.object({
   durationMin: z.number().int().min(10).max(1440).optional(),
   /** 일정 N분 전 나에게 알림(선택) */
   remindBeforeMin: z.number().int().min(0).max(1440).optional(),
+  /** 생활 장부에서 시작한 일정이면 그 기록 id(반품을 끝내면 딸린 알림도 정리) */
+  lifeId: z.string().max(80).optional(),
   // plan 이 확정한 값(승인 카드와 같은 값으로 실행)
   start: z.string().datetime().optional(),
   end: z.string().datetime().optional(),
@@ -185,12 +199,24 @@ export const calendarCreate: ToolDef<z.infer<typeof createArgs>> = {
     const w = args.start && args.end ? { start: args.start, end: args.end, allDay: !!args.allDay } : resolveWhen(args.when, ctx.deps.now(), args.durationMin ?? 60);
     if (!w) return { facts: { ok: false }, sensitive: [], text: say(ctx, '일정 시각을 이해하지 못해 만들지 않았어요.', '시각을 못 알아들어서 안 만들었어.'), sources: [] };
     try {
-      const e = await createEvent(ctx.env, ctx.deps, { title: args.title, start: w.start, end: w.end, allDay: w.allDay });
+      // 승인 카드 id 를 멱등 키로: 응답이 끊겨 다시 승인·재시도해도 일정은 하나만(R41-01)
+      const rangKey = ctx.taskId ? `rk_${ctx.taskId}` : undefined;
+      let e: Awaited<ReturnType<typeof createEvent>>;
+      if (rangKey) {
+        const r = await withEffect(ctx.env, ctx.deps.now, { key: `gcal:create:${rangKey}`, tool: 'calendar_create', cardId: ctx.taskId, targetRef: 'gcal:new' }, () => createEvent(ctx.env, ctx.deps, { title: args.title, start: w.start, end: w.end, allDay: w.allDay, rangKey }), () => findByRangKey(ctx.env, ctx.deps, rangKey));
+        if (r.kind === 'unknown') return { facts: { ok: false, unknown: true }, sensitive: [], text: r.detail, sources: [CAL_CHIP], alert: true };
+        if (r.kind === 'already') {
+          const got = await getEvent(ctx.env, ctx.deps, r.externalId);
+          if (!got) return { facts: { ok: false, unknown: true }, sensitive: [], text: say(ctx, '앞선 요청으로 만든 일정을 다시 확인하지 못했어요. 캘린더에서 직접 확인해 주세요.', '앞서 만든 일정을 다시 확인 못 했어. 캘린더에서 봐 줘.'), sources: [CAL_CHIP], alert: true };
+          e = got;
+        } else e = r.value;
+      } else e = await createEvent(ctx.env, ctx.deps, { title: args.title, start: w.start, end: w.end, allDay: w.allDay });
       let reminder = '';
       if (args.remindBeforeMin !== undefined && !w.allDay) {
         const at = new Date(new Date(w.start).getTime() - args.remindBeforeMin * 60_000);
-        if (at > ctx.deps.now()) {
-          await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${args.title}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: `${args.title} ${args.remindBeforeMin}분 전`, eventId: e.id }, what: `${fmtKst(at)}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: at.toISOString() });
+        const dupReminder = await first<{ id: string }>(ctx.env.DB, `SELECT id FROM tasks WHERE tool = 'reminder' AND status = 'planned' AND plan_json LIKE ?`, `%"eventId":${JSON.stringify(e.id)}%`);
+        if (at > ctx.deps.now() && !dupReminder) {
+          await createTask(ctx.env.DB, ctx.deps.now(), { title: `알림: ${args.title}`, status: 'planned', risk: 'A1', tool: 'reminder', args: { message: `${args.title} ${args.remindBeforeMin}분 전`, eventId: e.id, ...(args.lifeId ? { lifeId: args.lifeId } : {}) }, what: `${fmtKst(at)}에 알림`, where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능', dueAt: at.toISOString() });
           await pokeAgenda(ctx.env).catch(() => undefined);
           reminder = ` ${args.remindBeforeMin}분 전에 알려 드릴게요.`;
         }
@@ -213,6 +239,8 @@ const updateArgs = z.object({
   start: z.string().datetime().optional(),
   end: z.string().datetime().optional(),
   allDay: z.boolean().optional(),
+  /** R45-03: 바꾼 시각 기준 N분 전 알림 */
+  remindBeforeMin: z.number().int().min(0).max(10080).optional(),
 });
 export const calendarUpdate: ToolDef<z.infer<typeof updateArgs>> = {
   name: 'calendar_update',
@@ -226,21 +254,22 @@ export const calendarUpdate: ToolDef<z.infer<typeof updateArgs>> = {
     const nr = await notReady(ctx);
     if (nr) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: nr };
     try {
-      const { hit, many } = await findEvent(ctx, args.query);
+      // R45-03: 이어 말하기 초안은 대상(id)과 시각을 정해서 넘긴다 → 이름으로 다시 찾지 않는다
+      const { hit, many } = args.eventId ? { hit: await getEvent(ctx.env, ctx.deps, args.eventId), many: [] as CalEvent[] } : await findEvent(ctx, args.query);
       if (!hit) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: many.length ? say(ctx, `어떤 일정인지 하나로 정해 주세요.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`, `어떤 일정인지 하나로 정해 줘.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`) : say(ctx, '바꿀 일정을 찾지 못했어요(앞으로 30일).', '바꿀 일정을 못 찾았어(앞으로 30일).') };
       if (hit.recurring) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, '반복 일정은 랭이 바꾸지 않아요. 캘린더에서 직접 바꿔 주세요.', '반복 일정은 내가 안 바꿔. 캘린더에서 직접 바꿔 줘.') };
       const dur = new Date(hit.end).getTime() - new Date(hit.start).getTime();
-      const w = args.when ? resolveWhen(args.when, ctx.deps.now(), Math.round(dur / 60_000) || 60) : null;
+      const w = args.when ? resolveWhen(args.when, ctx.deps.now(), Math.round(dur / 60_000) || 60) : args.start && args.end ? { start: args.start, end: args.end, allDay: !!args.allDay } : null;
       if (args.when && !w) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, '새 시각을 이해하지 못했어요.', '새 시각을 못 알아들었어.') };
       if (!w && !args.title) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, '무엇으로 바꿀지(시각이나 제목) 알려 주세요.', '뭘로 바꿀지(시각이나 제목) 말해 줘.') };
       const after = w ? (w.allDay ? `${dayLabel(w.start)} 종일` : `${fmtKst(new Date(w.start))}~${hm(w.end)}`) : null;
       return {
         title: '일정 변경',
-        what: `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')} → ${[after, args.title ? `제목 “${args.title}”` : null].filter(Boolean).join(', ')}`,
+        what: `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')} → ${[after, args.title ? `제목 “${args.title}”` : null, args.remindBeforeMin !== undefined ? `${args.remindBeforeMin >= 60 && args.remindBeforeMin % 60 === 0 ? `${args.remindBeforeMin / 60}시간` : `${args.remindBeforeMin}분`} 전 알림` : null].filter(Boolean).join(', ')}`,
         where: 'Google 캘린더',
         reversible: '다시 바꿔 달라고 하면 되돌릴 수 있음(승인 사이에 일정이 바뀌면 덮어쓰지 않음)',
         dueAt: w?.start ?? hit.start,
-        resolvedArgs: { query: args.query, title: args.title, eventId: hit.id, etag: hit.etag, ...(w ? { start: w.start, end: w.end, allDay: w.allDay } : {}) },
+        resolvedArgs: { query: args.query, title: args.title, eventId: hit.id, etag: hit.etag, ...(w ? { start: w.start, end: w.end, allDay: w.allDay } : {}), ...(args.remindBeforeMin !== undefined ? { remindBeforeMin: args.remindBeforeMin } : {}) },
       };
     } catch (err) {
       return { title: '일정 변경', what: '', where: '', reversible: '', refuse: err instanceof CalendarNotConnected ? notConnectedText(err.reason) : say(ctx, '캘린더를 읽지 못했어요.', '캘린더를 못 읽었어.') };
@@ -252,7 +281,13 @@ export const calendarUpdate: ToolDef<z.infer<typeof updateArgs>> = {
       const r = await updateEvent(ctx.env, ctx.deps, args.eventId, args.etag ?? null, { ...(args.title ? { title: args.title } : {}), ...(args.start && args.end ? { start: args.start, end: args.end, allDay: !!args.allDay } : {}) });
       if (r === 'conflict') return { facts: { ok: false, conflict: true }, sensitive: [], text: say(ctx, '승인하는 사이에 일정이 바뀌어서 덮어쓰지 않았어요. 다시 요청해 주세요.', '그사이 일정이 바뀌어서 안 덮어썼어. 다시 말해 줘.'), sources: [CAL_CHIP], alert: true };
       if (!r) return { facts: { ok: false }, sensitive: [], text: say(ctx, '그 일정이 이미 없어요.', '그 일정 이미 없어.'), sources: [CAL_CHIP] };
-      return { facts: { ok: true, eventId: r.id }, sensitive: [], text: say(ctx, `“${r.title}” 일정을 바꿨어요: ${eventLine(r)}`, `“${r.title}” 바꿨어: ${eventLine(r)}`), sources: r.href ? [{ label: 'Google 캘린더·일정', href: r.href }] : [CAL_CHIP] };
+      // R45-03: 후속 알림은 승인된 최종 시각에 맞춰 건다
+      let rem = '';
+      if (args.remindBeforeMin !== undefined && !r.allDay) {
+        const at = await linkEventReminder(ctx, r, args.remindBeforeMin);
+        rem = at ? say(ctx, ` ${fmtKst(at)}에 알려 드릴게요.`, ` ${fmtKst(at)}에 알려 줄게.`) : say(ctx, ' 알림 시각이 이미 지나 알림은 걸지 않았어요.', ' 알림 시각이 지나서 알림은 안 걸었어.');
+      }
+      return { facts: { ok: true, eventId: r.id, start: r.start }, sensitive: [], text: say(ctx, `“${r.title}” 일정을 바꿨어요: ${eventLine(r)}${rem}`, `“${r.title}” 바꿨어: ${eventLine(r)}${rem}`), sources: r.href ? [{ label: 'Google 캘린더·일정', href: r.href }] : [CAL_CHIP] };
     } catch (err) {
       if (err instanceof CalendarNotConnected) return failText(ctx, err);
       throw err;
@@ -287,6 +322,7 @@ export const calendarDelete: ToolDef<z.infer<typeof deleteArgs>> = {
     try {
       const r = await deleteEvent(ctx.env, ctx.deps, args.eventId, args.etag ?? null);
       if (r === 'conflict') return { facts: { ok: false, conflict: true }, sensitive: [], text: say(ctx, '승인하는 사이에 일정이 바뀌어서 지우지 않았어요.', '그사이 일정이 바뀌어서 안 지웠어.'), sources: [CAL_CHIP], alert: true };
+      if (r === 'forbidden') return { facts: { ok: false, forbidden: true }, sensitive: [], text: say(ctx, '이 일정을 지울 권한이 없어 지우지 않았어요(공유받은 일정이나 읽기 전용 캘린더). 일정은 그대로 있어요.', '지울 권한이 없어서 안 지웠어. 일정은 그대로야.'), sources: [CAL_CHIP], alert: true };
       // 연결된 예약 알림도 정리
       await run(ctx.env.DB, `UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE tool = 'reminder' AND status = 'planned' AND plan_json LIKE ?`, ctx.deps.now().toISOString(), `%"eventId":${JSON.stringify(args.eventId)}%`);
       return { facts: { ok: true, deleted: r === 'deleted' }, sensitive: [], text: r === 'deleted' ? say(ctx, `“${args.title ?? '일정'}”을 지웠어요.`, `“${args.title ?? '일정'}” 지웠어.`) : say(ctx, '그 일정은 이미 없어요.', '그 일정 이미 없어.'), sources: [CAL_CHIP] };

@@ -11,7 +11,7 @@ const WIDTHS = [
 ];
 // 화면마다 얼굴과 겹치면 안 되는 요소
 const UI = {
-  login: ['.login-top', '.login-title', '.login-form', '.login-foot'],
+  login: ['.login-top', '.login-form', '.login-foot'],
   console: ['.topbar', '.greet .g1', '.greet .g2', '.readouts', '.panel'],
 };
 // 기대하는 탭 순서(앞부분): 접근 가능한 이름이나 id
@@ -19,7 +19,7 @@ const UI = {
 const TAB_ORDER = {
   login: () => ['pw', 'checkbox', 'submit'],
   // 두상 아래 "탭하면 QR"(휴대폰으로 이어서)은 키보드로도 누를 수 있어야 해서 두상 자리(판독값 앞)에 온다
-  console: (w) => (w >= 1024 ? ['랭 콘솔로', '콘솔', '작업함', '기억', '생활', '설정', '탭하면 QR', '날씨'] : ['랭 콘솔로', '메뉴 열기', '탭하면 QR', '날씨']),
+  console: (w) => (w >= 1024 ? ['랭 콘솔로', '콘솔', '오늘', '작업함', '생활', '기억', '기록', '설정', '말하기', '작업 요약', '브리핑', '정면', 'QR 이어받기', '날씨'] : ['랭 콘솔로', '메뉴 열기', '말하기', '작업 요약', '브리핑', '정면', 'QR 이어받기', '날씨']),
 };
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -61,7 +61,7 @@ async function check(page, screen, w) {
   if (screen === 'login') await page.fill('#pw', 'x');
   await page.evaluate(() => document.activeElement?.blur());
   const order = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 16; i++) {
     await page.keyboard.press('Tab');
     order.push(
       await page.evaluate(() => {

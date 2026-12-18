@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
+import { logSafe } from './privacy/policy';
 import { ZodError } from 'zod';
 import { defaultDeps, type AppDeps, type Env } from './env';
 import { AppError, errorBody } from './lib/http';
 import { CryptoConfigError } from './security/crypto';
-import { redact } from './security/redact';
 import { allowedOrigins, type AppVars } from './security/session';
 import { apiRoutes } from './routes/api';
 import { authRoutes } from './routes/auth';
@@ -53,10 +53,10 @@ export function createApp(deps: AppDeps = defaultDeps) {
       return c.json(errorBody(new AppError(400, 'BAD_REQUEST', '입력값이 올바르지 않습니다.', err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })))), 400);
     }
     if (err instanceof CryptoConfigError) {
-      console.error('crypto_config_error', redact(err.message));
+      console.error('crypto_config_error', logSafe(err.message));
       return c.json(errorBody(new AppError(503, 'CRYPTO_CONFIG', err.message)), 503);
     }
-    console.error('unhandled_error', redact(err?.message ?? String(err)));
+    console.error('unhandled_error', logSafe(err?.message ?? String(err)));
     return c.json(errorBody(new AppError(500, 'INTERNAL', '서버 오류가 발생했습니다.')), 500);
   });
 

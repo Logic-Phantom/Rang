@@ -188,6 +188,8 @@ interface GEvent {
   recurringEventId?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
+  /** 랭이 만든 일정의 멱등 키(응답이 끊겼을 때 다시 만들지 않고 조회로 대조) */
+  extendedProperties?: { private?: Record<string, string> };
 }
 
 /** 하루 종일 일정의 date(YYYY-MM-DD)는 KST 자정으로 바꾼다 */
@@ -251,11 +253,12 @@ async function saveDemo(env: Env, deps: AppDeps, events: GEvent[]) {
 }
 
 /** 기간 일정(반복 일정은 회차로 펼친다). 2분 캐시로 같은 질문의 반복 호출을 줄인다. */
-export async function listEvents(env: Env, deps: AppDeps, from: Date, to: Date): Promise<CalEvent[]> {
+/** opts.fresh: 캐시를 쓰지 않고 다시 읽는다(승인 직전 재조회, R50-02) */
+export async function listEvents(env: Env, deps: AppDeps, from: Date, to: Date, opts: { fresh?: boolean } = {}): Promise<CalEvent[]> {
   const key = `${from.toISOString()}|${to.toISOString()}`;
   const cache = cacheOf(env);
   const hit = cache.get(key);
-  if (hit && deps.now().getTime() - hit.at < 2 * 60_000) return hit.value;
+  if (!opts.fresh && hit && deps.now().getTime() - hit.at < 2 * 60_000) return hit.value;
   let items: GEvent[];
   if (env.APP_MODE === 'demo') {
     items = (await demoEvents(env, deps)).filter((e) => {
@@ -264,9 +267,15 @@ export async function listEvents(env: Env, deps: AppDeps, from: Date, to: Date):
     });
   } else {
     const q = new URLSearchParams({ singleEvents: 'true', orderBy: 'startTime', timeMin: from.toISOString(), timeMax: to.toISOString(), maxResults: '100', timeZone: TZ });
-    const res = await gfetch(env, deps, `/calendars/${calId(env)}/events?${q}`);
-    if (!res.ok) throw new Error(`캘린더 조회 실패(HTTP ${res.status})`);
-    items = ((await res.json()) as { items?: GEvent[] }).items ?? [];
+    items = [];
+    for (let page = 0; page < 5; page++) {
+      const res = await gfetch(env, deps, `/calendars/${calId(env)}/events?${q}`);
+      if (!res.ok) throw new Error(`캘린더 조회 실패(HTTP ${res.status})`);
+      const b = (await res.json()) as { items?: GEvent[]; nextPageToken?: string };
+      items.push(...(b.items ?? []));
+      if (!b.nextPageToken) break;
+      q.set('pageToken', b.nextPageToken);
+    }
   }
   const value = items.filter((e) => e.status !== 'cancelled').map(toDto).sort((a, b) => a.start.localeCompare(b.start));
   cache.set(key, { at: deps.now().getTime(), value });
@@ -296,17 +305,35 @@ function toGoogle(i: EventInput): Partial<GEvent> & { summary: string } {
   return { summary: i.title, start: { dateTime: i.start, timeZone: TZ } as GEvent['start'], end: { dateTime: i.end, timeZone: TZ } as GEvent['end'] };
 }
 
-export async function createEvent(env: Env, deps: AppDeps, i: EventInput): Promise<CalEvent> {
+export async function createEvent(env: Env, deps: AppDeps, i: EventInput & { rangKey?: string }): Promise<CalEvent> {
   cacheOf(env).clear();
+  const body: Partial<GEvent> = { ...toGoogle(i), ...(i.rangKey ? { extendedProperties: { private: { rangKey: i.rangKey } } } : {}) };
   if (env.APP_MODE === 'demo') {
     const list = await demoEvents(env, deps);
-    const e: GEvent = { id: `demo${Date.now().toString(36)}`, etag: '"1"', ...toGoogle(i) };
+    // 같은 키로 이미 만들었으면 새로 만들지 않는다(데모도 운영과 같은 멱등 규칙)
+    const dup = i.rangKey ? list.find((x) => x.extendedProperties?.private?.rangKey === i.rangKey) : undefined;
+    if (dup) return toDto(dup);
+    const e: GEvent = { id: `demo${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, etag: '"1"', ...body };
     await saveDemo(env, deps, [...list, e]);
     return toDto(e);
   }
-  const res = await gfetch(env, deps, `/calendars/${calId(env)}/events`, { method: 'POST', body: JSON.stringify(toGoogle(i)) });
+  const res = await gfetch(env, deps, `/calendars/${calId(env)}/events`, { method: 'POST', body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`일정 등록 실패(HTTP ${res.status})`);
   return toDto((await res.json()) as GEvent);
+}
+
+/** 랭 멱등 키로 만든 일정 찾기(캐시 없이). 응답이 끊긴 뒤 다시 만들기 전에 먼저 부른다 */
+export async function findByRangKey(env: Env, deps: AppDeps, rangKey: string): Promise<CalEvent | null> {
+  if (env.APP_MODE === 'demo') {
+    const e = (await demoEvents(env, deps)).find((x) => x.extendedProperties?.private?.rangKey === rangKey);
+    return e ? toDto(e) : null;
+  }
+  const q = new URLSearchParams({ privateExtendedProperty: `rangKey=${rangKey}`, maxResults: '5', showDeleted: 'false' });
+  const res = await gfetch(env, deps, `/calendars/${calId(env)}/events?${q}`);
+  if (!res.ok) throw new Error(`일정 대조 실패(HTTP ${res.status})`);
+  const items = ((await res.json()) as { items?: GEvent[] }).items ?? [];
+  const hit = items.find((x) => x.status !== 'cancelled');
+  return hit ? toDto(hit) : null;
 }
 
 /** etag 가 다르면(승인 사이에 일정이 바뀌면) 412 → 덮어쓰지 않는다 */
@@ -333,7 +360,7 @@ export async function updateEvent(env: Env, deps: AppDeps, id: string, etag: str
   return toDto((await res.json()) as GEvent);
 }
 
-export async function deleteEvent(env: Env, deps: AppDeps, id: string, etag: string | null): Promise<'deleted' | 'conflict' | 'missing'> {
+export async function deleteEvent(env: Env, deps: AppDeps, id: string, etag: string | null): Promise<'deleted' | 'conflict' | 'missing' | 'forbidden'> {
   cacheOf(env).clear();
   if (env.APP_MODE === 'demo') {
     const list = await demoEvents(env, deps);
@@ -346,6 +373,8 @@ export async function deleteEvent(env: Env, deps: AppDeps, id: string, etag: str
   const res = await gfetch(env, deps, `/calendars/${calId(env)}/events/${encodeURIComponent(id)}`, { method: 'DELETE', etag });
   if (res.status === 412) return 'conflict';
   if (res.status === 404 || res.status === 410) return 'missing';
+  // 권한 오류는 "지워짐"과 다르다(읽기 전용 캘린더·공유 일정). 삭제했다고 말하지 않는다
+  if (res.status === 403) return 'forbidden';
   if (!res.ok) throw new Error(`일정 삭제 실패(HTTP ${res.status})`);
   return 'deleted';
 }

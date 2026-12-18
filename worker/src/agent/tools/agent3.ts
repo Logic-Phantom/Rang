@@ -1,5 +1,6 @@
 // 랭 3.0 도구: Task Engine(작업 등록·상태·제어) · 목표 · 선제적 제안 · 활동 기록 · 자기 진단 · 사용자에게 넘기는 웹 작업.
 // 기존 도구는 그대로 두고 레지스트리에 "추가"만 한다. 위험 등급은 기존 A0~A4 정의를 따른다.
+import { egress } from '../../privacy/policy';
 import { z } from 'zod';
 import type { AgentTaskDto, AgentTaskStatus, ChatEvent, SourceChip } from '../../../../shared/types';
 import { fromKst, kstDay, kstParts } from '../../lib/time';
@@ -396,7 +397,8 @@ export const webHandoff: ToolDef<z.infer<typeof handoffArgs>> = {
       }
     }
     if (args.mode === 'search' && args.purpose) {
-      links.push({ label: '웹에서 검색', href: `https://www.google.com/search?q=${encodeURIComponent(args.purpose.slice(0, 120))}` });
+      // 랭 4.1: 개인 내용이 섞인 검색어는 URL 에 넣지 않는다
+      if (egress('url_query', args.purpose).allowed) links.push({ label: '웹에서 검색', href: `https://www.google.com/search?q=${encodeURIComponent(args.purpose.slice(0, 120))}` });
       links.push({ label: 'claude.ai 에서 묻기', href: claudeAskUrl(args.purpose.slice(0, 300)) });
     }
     const checklist =

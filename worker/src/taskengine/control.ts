@@ -7,7 +7,7 @@ import { recordActivity } from '../activity/log';
 import { memoryRejectReason } from '../agent/repo';
 import { redact } from '../security/redact';
 import { cancelJobForTask } from '../claude/jobs';
-import { argsHash, createAgentTask, getAgentTask, getStep, getSteps, getTaskRow, saveCheckpoint, setStep, stepByApproval, transition, type PlanInput, type StepRow } from './store';
+import { argsHash, createAgentTask, getAgentTask, getStep, getSteps, getTaskRow, saveCheckpoint, setStep, setVerify, stepByApproval, transition, type PlanInput, type StepRow } from './store';
 import { closeLinkedApprovals, runTaskSlice } from './runner';
 import { CONTROL_FROM, OPEN_STATUSES } from './states';
 
@@ -167,25 +167,37 @@ export async function guardApproval(env: Env, now: Date, card: { id: string; pla
 }
 
 /** 승인·거절 뒤: 단계 결과를 남기고 작업을 이어 간다(승인과 실행의 연결 보존) */
-export async function onApprovalResolved(env: Env, deps: AppDeps, cardId: string, outcome: { decision: 'approved' | 'rejected'; ok?: boolean; pending?: boolean; text?: string; voice?: boolean }): Promise<AgentTaskDto | null> {
+export async function onApprovalResolved(env: Env, deps: AppDeps, cardId: string, outcome: { decision: 'approved' | 'rejected'; ok?: boolean; pending?: boolean; text?: string; voice?: boolean; verify?: { status: string; detail: string } }): Promise<AgentTaskDto | null> {
   const step = await stepByApproval(env.DB, cardId);
-  if (!step || step.status !== 'waiting_approval') return null;
+  if (!step) return null;
   const now = deps.now();
+  if (step.status !== 'waiting_approval') {
+    // 랭 4.1: 작업이 취소된 뒤 늦게 도착한 결과 → 실제로 일어난 효과만 기록하고, 후속 단계는 돌리지 않는다
+    if (outcome.decision === 'approved' && ['cancelled', 'failed'].includes(step.status)) {
+      await recordActivity(env.DB, now, { kind: 'late_result', actor: 'system', taskId: step.task_id, stepId: step.id, tool: step.tool, summary: `취소 뒤 도착한 결과 기록: “${step.title}” ${outcome.ok === false ? '실패' : '실행됨'}${outcome.verify ? `(${outcome.verify.status})` : ''} · 후속 단계 실행 안 함` });
+      await run(env.DB, `UPDATE agent_task_steps SET output_text = ?, verify_status = ?, verify_detail = ? WHERE id = ?`, redact(`[취소 뒤 도착] ${outcome.text ?? ''}`, 1500), outcome.verify?.status ?? null, outcome.verify?.detail ?? null, step.id).catch(() => undefined);
+    }
+    return null;
+  }
   const s: StepRow = step;
   if (outcome.decision === 'rejected') {
     await setStep(env.DB, s.id, { status: 'skipped', error: '사용자가 거절함', finished_at: now.toISOString() }, ['waiting_approval']);
+    await setVerify(env, s.id, 'not_needed', '거절됨(실행 안 함)');
     await recordActivity(env.DB, now, { kind: 'rejected', actor: 'user', taskId: s.task_id, stepId: s.id, tool: s.tool, summary: `“${s.title}” 거절${outcome.voice ? '(음성)' : ''}` });
   } else {
     const ok = outcome.ok !== false;
     const text = outcome.pending ? `${outcome.text ?? ''}\n외부 실행 요청이 접수됐어요. 최종 결과는 작업함에서 추적해요.`.trim() : (outcome.text ?? '');
     await setStep(env.DB, s.id, { status: ok ? 'done' : 'failed', output_text: redact(text, 1500), output_json: JSON.stringify({ facts: { ok, pending: !!outcome.pending }, alert: !ok }), error: ok ? null : redact(text, 160), finished_at: now.toISOString() }, ['waiting_approval']);
+    if (outcome.verify) await setVerify(env, s.id, outcome.verify.status, outcome.verify.detail);
     await recordActivity(env.DB, now, { kind: 'approved', actor: 'user', taskId: s.task_id, stepId: s.id, tool: s.tool, summary: `“${s.title}” 승인${outcome.voice ? '(음성)' : ''} → ${ok ? (outcome.pending ? '요청 접수' : '실행 완료') : '실행 실패'}` });
   }
   await saveCheckpoint(env.DB, now, s.task_id);
   await run(env.DB, `UPDATE agent_tasks SET approval_state = ? WHERE id = ?`, outcome.decision, s.task_id);
   const steps = await getSteps(env.DB, s.task_id);
   const failedStep = steps.find((x) => x.id === s.id && x.status === 'failed');
-  if (failedStep) {
+  // 랭 4.1: 의존성을 쓰는 작업에서 on_failure=block 이면 이 단계에 기대는 단계만 막고 나머지는 이어 간다
+  const graphMode = steps.some((x) => x.depends_on != null);
+  if (failedStep && !(graphMode && failedStep.on_failure !== 'stop')) {
     await transition(env.DB, now, s.task_id, ['pending_approval', 'paused'], 'failed', { error_message: `${s.seq}단계 “${s.title}” 실행 실패`, lease_until: null });
     return getAgentTask(env.DB, s.task_id);
   }

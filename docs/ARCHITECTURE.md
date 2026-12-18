@@ -55,6 +55,25 @@
 7. **SSE 이벤트**: `state`(얼굴 상태) · `delta` · `sources` · `approval` · `memory_confirm` · `handoff` · `budget` · `done` · (3.0) `agent_task`.
 8. (3.0) 규칙 파서 앞부분 `intents3.ts` 가 작업 제어·상태·목표·제안·기록·진단·복합 요청을 먼저 본다. 루틴·일정·HQ 같은 기존 기능 단어가 섞이면 건너뛴다. `step()` 의 정책은 `hubPolicy`(커넥터 권한)와 합쳐진다.
 
+## Rang 4.1~6.0 흐름
+
+```
+말·화면 ─► parser(규칙) ─► dialog/engine(이어 말하기: 목록·선택·초안, 10분) ─► tools ─► policy(A0~A4)
+                                                                        └ A2·A3 → 승인 카드(인자 해시·대상 버전·24시간)
+                                                                              └ 승인 직전 재조회 → 실행(멱등 키) → verify/check 재조회 → 확인됨/일부/확인 불가
+Agenda(DO 알람 1개) ─► schedule/jobs(일마다 잠금·백오프·격리): 리마인더 · 생활 마감 · 자동화 · 저녁 정리 · 알림 · 상황 판단 · 보고서 집계 · 정리
+                        └ 감시: 알람 · 접속 시 ensure · (선택) 외부 스케줄러
+```
+
+| 영역 | 위치 | 표 |
+|---|---|---|
+| 검증·멱등·감시·백업·평가 (4.1) | `verify/` `schedule/` `privacy/` `backup/` `eval/` | `external_effects` `agenda_jobs` `agenda_watch` `backup_log` `eval_runs` |
+| 다중 등록·기록·이어 말하기·알림 (4.5) | `life/multi.ts` `search/` `dialog/` `alerts/` `evening/` | `inbox_links` `dialog_drafts` `alert_items` `alert_prefs` `evening_reviews` |
+| 상황 판단·재계획·자동화·모드·프로젝트 (5.0) | `insight/` `replan/` `plan/slots.ts` `automation/` `personal/` `projects/engine.ts` | `insights` `insight_dismissals` `automations` `automation_runs` `observations` `projects` `project_events` |
+| 보고서·목표 추적·관계·인수인계 (6.0) | `report/` `goaltrack/` `relations/graph.ts` `projects/handoff.ts` `agent/tools/returns.ts` | `monthly_rollups` `goal_step_meta` `relations` |
+
+화면은 `/today`·`/history` 가 새로 생겼고, 작업함·생활·설정의 새 구역은 모두 열 때 불러온다. 기능마다 `lib/features.ts` 의 플래그와 자기 표가 있어야 켜진다(표가 없으면 그 기능만 이유와 함께 꺼짐).
+
 ## Rang 4.0 생활 정보 흐름
 
 ```

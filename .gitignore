@@ -15,3 +15,6 @@ test-results/
 *.log
 .DS_Store
 Thumbs.db
+
+# R45-01 기기 OCR 파일(scripts/copy-ocr.mjs 가 node_modules 에서 복사)
+public/ocr/

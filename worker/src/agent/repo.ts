@@ -1,8 +1,10 @@
 // D1 저장소: 기억·작업·예산·대화 기록
+import { logSafe } from '../privacy/policy';
 import type { MemoryCategory, MemoryCheckDto, MemoryDto, MemoryDto2, MemoryImportance, MemoryKind, Risk, TaskDto, TaskStatus } from '../../../shared/types';
 import { DUPLICATE_THRESHOLD, EXPIRY_GRACE_MS, isConflict, queryTerms, scoreMemory, similarity, suggestCategory, suggestExpiry, suggestImportance } from '../memory/memory2';
 import { all, first, run, type Db } from '../lib/db';
 import { kstDay, newId } from '../lib/time';
+import { bindCard } from '../verify/card';
 
 // ---------------- 기억 ----------------
 interface MemoryRow {
@@ -196,6 +198,8 @@ export async function createTask(
     t.dueAt ?? null,
   );
   await addTaskEvent(db, now, id, 'created', t.status === 'awaiting_approval' ? '승인 요청' : t.dueAt ? '예약함' : '만듦');
+  // R41-01: 승인 카드는 보인 인자 해시·대상·버전·만료로 묶는다(승인 직전 다시 확인)
+  if (t.status === 'awaiting_approval') await bindCard(db, now, id, t.tool, (t.args ?? {}) as Record<string, unknown>).catch((err) => console.error('card_bind_failed', logSafe((err as Error)?.message ?? String(err))));
   return id;
 }
 

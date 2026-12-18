@@ -258,6 +258,7 @@ p {
   color: var(--mute);
 }
 .check {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -287,6 +288,15 @@ p {
 .check input:focus-visible + .box {
   outline: 2px solid var(--white);
   outline-offset: 2px;
+}
+fieldset.field {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+fieldset.field legend {
+  padding: 0;
 }
 .check small {
   display: block;
@@ -752,26 +762,6 @@ p {
   position: absolute;
   inset: 0;
 }
-.login-title {
-  grid-column: 1 / span 4;
-  grid-row: 2;
-  align-self: center;
-  position: relative;
-  z-index: 3;
-  font-weight: 300;
-}
-.t-name {
-  display: block;
-  font-size: 120px;
-  line-height: 1;
-  letter-spacing: -0.04em;
-}
-.t-tag {
-  display: block;
-  margin-top: 16px;
-  font-size: 20px;
-  color: var(--ink-2);
-}
 .login-form {
   grid-column: 9 / span 4;
   grid-row: 2;
@@ -805,27 +795,13 @@ p {
   .login[data-keyboard='true'] .login-face {
     height: 35dvh;
   }
-  .login-title,
   .login-form {
     align-self: stretch;
-  }
-  .login-title {
-    margin-top: 8px;
-  }
-  .t-name {
-    font-size: 72px;
-  }
-  .t-tag {
-    margin-top: 8px;
-    font-size: 15px;
   }
   .login-form {
     margin-top: 20px;
     max-width: 480px;
     gap: 12px;
-  }
-  .t-name {
-    font-size: 72px;
   }
   .login-foot {
     margin-top: 24px;
@@ -1056,6 +1032,29 @@ a.readout:hover .r-value {
   padding-left: 20px;
 }
 
+.dialog-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+  color: var(--ink-2);
+  min-width: 0;
+}
+.dialog-bar .dialog-tag {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  flex: none;
+}
+.dialog-bar .dialog-line {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dialog-bar .btn {
+  flex: none;
+}
 .composer {
   display: flex;
   align-items: center;
@@ -1819,4 +1818,241 @@ html.face-debug .stage {
 .line-link:hover,
 .line-link[aria-expanded='true'] {
   text-decoration: underline;
+}
+
+/* R41-04 백업 파일 고르기: 기본 파일 버튼을 .btn 과 같은 모양으로 */
+.set-body input[type='file'] {
+  color: var(--ink-2, var(--ink));
+  font-size: 13px;
+}
+.set-body input[type='file']::file-selector-button {
+  height: 40px;
+  margin-right: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--rule-2);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* 줄 안에서 펼치는 확인 카드(반품 처리 등)는 줄 아래 전체 폭 */
+.line:has(> .card) {
+  flex-wrap: wrap;
+}
+.line > .card {
+  flex: 1 0 100%;
+  margin-top: 12px;
+}
+
+/* R45-02 기록: 검색 한 줄(입력 넓게, 버튼은 글자 폭), 타임라인 필터 4칸 */
+.search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--gutter);
+  align-items: end;
+  margin-top: 24px;
+}
+.filter-row.filter-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.line[data-phase='planned'] .line-meta {
+  color: var(--ink);
+}
+.line[data-phase='failed'] .line-meta {
+  color: var(--white);
+}
+@media (max-width: 720px) {
+  .filter-row.filter-4 {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* R45-04: 묶인 사건 설명(원본마다 한 줄) */
+.note.pre {
+  white-space: pre-line;
+}
+.alert-line.pre {
+  white-space: pre-line;
+}
+
+/* R50-03: 자동화 미리보기 상자 */
+.card-lite {
+  border: 1px solid var(--rule);
+  padding: 12px 14px;
+  margin: 12px 0;
+}
+
+/* R50-04: 상단 모드 표시 */
+.mode-tag {
+  text-decoration: none;
+}
+
+/* R50-05: 프로젝트 펼침 본문 */
+.line-body {
+  padding: 8px 0 12px;
+}
+
+/* R50-06: 두상 조작의 버튼 대안 — 두상 아래 한 줄(두상 위에 글자를 겹치지 않는다), 작은 화면에서는 줄바꿈 */
+.face-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+  margin: 4px 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.face-actions button {
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--mute);
+  cursor: pointer;
+  min-height: 32px;
+}
+.face-actions button:hover,
+.face-actions button:focus-visible,
+.face-actions button[aria-pressed='true'] {
+  color: var(--ink);
+}
+.state[data-state='searching'] .dot,
+.state[data-state='verifying'] .dot,
+.state[data-state='waiting'] .dot {
+  animation: none;
+  opacity: 0.8;
+}
+.state[data-state='offline'] {
+  color: var(--mute);
+}
+
+/* R50-06: 콘솔 펼침 영역의 오늘 계획. 작은 화면에서는 시트를 펼쳤을 때만 */
+.today-peek {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.today-peek summary {
+  min-height: 32px;
+  cursor: pointer;
+}
+.today-peek ul {
+  margin: 8px 0;
+  padding-left: 16px;
+}
+@media (max-width: 1023px) {
+  .console[data-expanded='false'] .today-peek {
+    display: none;
+  }
+  .console[data-expanded='true'] .today-peek {
+    margin-right: 80px;
+  }
+}
+
+/* ---------------- Rang 6.0: 보고서·목표 추적·관계 ---------------- */
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.report-table th,
+.report-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 16px 8px 0;
+  border-bottom: 1px solid var(--rule);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.report-table thead th {
+  color: var(--mute);
+  font-size: 11px;
+}
+.report-table tbody th {
+  width: 34%;
+}
+.report-table td:nth-child(n + 3) {
+  color: var(--ink-2);
+}
+.line-body > .note {
+  margin-top: 8px;
+}
+.line-body > .label,
+#goaltrack > div > .label {
+  margin-top: 24px;
+}
+#goaltrack .card,
+#patterns .card {
+  padding-top: 16px;
+  margin: 12px 0;
+}
+@media (max-width: 767px) {
+  .report-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .report-table tr {
+    display: block;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .report-table tbody th,
+  .report-table td {
+    display: block;
+    width: auto;
+    padding: 2px 0;
+    border: 0;
+  }
+  .report-table tbody th {
+    color: var(--mute);
+    font-size: 11px;
+  }
+  .report-table td[data-label]::before {
+    content: attr(data-label) ' ';
+    color: var(--mute);
+    font-size: 11px;
+  }
+  .report-sec summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+
+/* R60-03 관계·인수인계 */
+.rel-panel {
+  margin: 12px 0;
+}
+.rel-panel > form {
+  margin-top: 12px;
+}
+.rel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.handoff-md {
+  max-height: 420px;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rel-slot {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.line-flat:has(> .rel-slot) {
+  flex-wrap: wrap;
 }

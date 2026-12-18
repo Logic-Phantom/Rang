@@ -2,6 +2,7 @@
 // 1) 바로: claude.ai 를 질문이 채워진 채 여는 링크(사용자의 Claude 구독, 추가 비용 0, 결과는 랭으로 안 돌아옴)
 // 2) 맡기기: 승인 카드 → 줄(claude_jobs) → 사용자 PC 의 러너(scripts/claude-runner.mjs)가 가져가 Claude Code 로 처리 → 결과를 랭에 돌려줌
 //    러너는 RANG_RUNNER_TOKEN 으로만 들어온다. PC 가 꺼져 있으면(90초 넘게 소식 없음) 맡기기 대신 1)만 안내한다.
+import { egress } from '../privacy/policy';
 import type { ClaudeJobDto, ClaudeJobStatus, ClaudeMode, SourceChip } from '../../../shared/types';
 import { addTaskEvent, setTaskStatus } from '../agent/repo';
 import type { AppDeps, Env } from '../env';
@@ -9,6 +10,7 @@ import { all, first, run } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
 import { newId } from '../lib/time';
 import { notifyMe } from '../notify/notify';
+import { sendAlert } from '../alerts/deliver';
 import { timingSafeEqual } from '../security/crypto';
 
 export type { ClaudeJobDto, ClaudeJobStatus, ClaudeMode };
@@ -58,7 +60,9 @@ function safeSources(json: string): SourceChip[] {
 
 /** 바로 묻기 링크: claude.ai 새 대화에 질문을 채운다(보내지는 않는다). 사용자가 한 말만 넣는다 */
 export function claudeAskUrl(prompt: string): string {
-  return `https://claude.ai/new?q=${encodeURIComponent(prompt.trim().slice(0, 1500))}`;
+  // 랭 4.1: URL(브라우저 기록·Referer 에 남음)에는 개인 내용을 넣지 않는다 → 그런 요청이면 빈 새 대화만 연다
+  const e = egress('url_query', prompt);
+  return e.allowed ? `https://claude.ai/new?q=${encodeURIComponent(prompt.trim().slice(0, 1500))}` : 'https://claude.ai/new';
 }
 
 /** 크롬을 써야 하는 말인가: 실제 브라우저·로그인된 계정·특정 사이트 화면을 보라는 요청 */
@@ -80,7 +84,14 @@ export async function runnerOnline(env: Env, now: Date): Promise<{ online: boole
   return { online, seenAt, enabled };
 }
 
+/** 랭 4.1: PC 러너로 보내면 안 되는 내용(생활 자료·기억·금액·식별 번호) */
+export class RunnerPrivacyBlocked extends Error {}
+
 export async function enqueueJob(env: Env, now: Date, input: { taskId: string | null; mode: ClaudeMode; prompt: string }): Promise<string> {
+  // 승인 카드를 거친 요청(taskId 있음)과 자동 질문을 다른 정책으로 본다
+  const e = egress(input.taskId ? 'pc_runner_approved' : 'pc_runner', input.prompt);
+  if (!e.allowed) throw new RunnerPrivacyBlocked(e.reason ?? '개인 자료가 있어 PC 러너로 보내지 않았어요.');
+  input = { ...input, prompt: e.text };
   const id = newId('cj');
   await run(env.DB, `INSERT INTO claude_jobs (id, task_id, mode, prompt, status, created_at) VALUES (?,?,?,?, 'queued', ?)`, id, input.taskId, input.mode, input.prompt.slice(0, 1500), now.toISOString());
   return id;
@@ -182,7 +193,10 @@ export async function finishJob(
   }
   // 대화에서 바로 물은 것(task 없음)이 기다리는 시간 안에 끝났으면 대화에 이미 답했다
   const inlineAnswered = !row.task_id && now.getTime() - Date.parse(row.created_at) <= INLINE_WAIT_MS;
-  if (!inlineAnswered) await notifyMe(env, deps, ok ? `Claude 가 찾았어요: ${head}` : `Claude 작업 실패: ${error}`, '/tasks');
+  if (!inlineAnswered) {
+    const body = ok ? `Claude 가 찾았어요: ${head}` : `Claude 작업 실패: ${error}`;
+    await sendAlert(env, deps, { kind: 'claude', causeKey: `claude:${id}`, title: body.slice(0, 160) }, () => notifyMe(env, deps, body, '/tasks'));
+  }
   return 'ok';
 }
 
@@ -211,7 +225,8 @@ export async function expireJobs(env: Env, deps: AppDeps): Promise<number> {
     if (!changed || !j.task_id) continue;
     await setTaskStatus(env.DB, now, j.task_id, 'failed', { jobId: j.id });
     await addTaskEvent(env.DB, now, j.task_id, 'failed', why);
-    await notifyMe(env, deps, `Claude 작업을 못 했어요: ${why}. 작업함에서 claude.ai 로 바로 물어볼 수 있어요.`, '/tasks');
+    const body = `Claude 작업을 못 했어요: ${why}. 작업함에서 claude.ai 로 바로 물어볼 수 있어요.`;
+    await sendAlert(env, deps, { kind: 'claude', causeKey: `claude:${j.id}`, title: body.slice(0, 160) }, () => notifyMe(env, deps, body, '/tasks'));
   }
   return stale.length;
 }

@@ -1,3 +1,4 @@
+import type { Freshness } from './freshness';
 // 랭 4.0 생활 정보 공용 타입·분류 체계(프론트·워커 같이 쓴다).
 // 분류는 하나다: Inbox 분류 → (확인 후) 생활 장부 종류·사람 날짜·가격 감시·기억·참고 보관. 메일 분류는 Inbox 분류에 대응시킨다.
 
@@ -107,6 +108,13 @@ export const FIELD_SOURCE_LABEL: Record<FieldSource, string> = {
 };
 
 /** 추출한 값 하나. 날짜는 YYYY-MM-DD, 금액은 정수 최소 단위 */
+/** 받침에 따라 은/는 (한글이 아니면 "은(는)") */
+export function topicJosa(word: string): string {
+  const c = word.trim().slice(-1).charCodeAt(0);
+  if (c < 0xac00 || c > 0xd7a3) return '은(는)';
+  return (c - 0xac00) % 28 ? '은' : '는';
+}
+
 export interface ExtractedField {
   key: string;
   value: string | number | null;
@@ -166,7 +174,13 @@ export interface InboxItemDto {
   duplicateOf: string | null;
 }
 
+/** 구매·구독 기록의 결과. 합계에는 normal 만 넣는다 */
+export const RECORD_STATES = ['normal', 'returned', 'refunded', 'cancelled', 'duplicate'] as const;
+export type RecordState = (typeof RECORD_STATES)[number];
+export const RECORD_STATE_LABEL: Record<RecordState, string> = { normal: '정상', returned: '반품(환불 확인 전)', refunded: '환불 완료', cancelled: '취소', duplicate: '중복 기록' };
+
 export interface LifeRecordDto {
+  recordState: RecordState;
   id: string;
   kind: LifeKind;
   status: 'active' | 'ended' | 'archived';
@@ -240,9 +254,19 @@ export interface PriceWatchDto {
   lastResult: string | null;
   /** 마지막 성공 확인이 7일 넘게 지났거나 없음 */
   stale: boolean;
+  /** 최신 가격으로 목표 이하(오래된 가격은 false) */
   targetReached: boolean;
+  /** 마지막 가격이 목표 이하였음(최신 여부 무관, 표시용) */
+  lastBelowTarget?: boolean;
   checkHours: number;
   history: { at: string; priceMinor: number; method: string }[];
+  /** 랭 4.1 */
+  nextCheckAt?: string | null;
+  /** 하루 상한·순환을 반영한 다음 확인 예정일(KST) */
+  estimatedCheckDay?: string | null;
+  freshness?: Freshness;
+  /** 가격 + 배송비. 배송비를 모르면 null(추측하지 않음) */
+  totalMinor?: number | null;
 }
 
 /** 다가오는 일 한 줄(생활 장부·사람 날짜·가격 감시 공통) */

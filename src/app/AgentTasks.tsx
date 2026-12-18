@@ -1,7 +1,7 @@
 // 랭 3.0 작업함: 여러 단계 작업(필터·상세·제어), 선제적 제안, 활동 기록.
 // 기존 작업함 줄 모양(details.line · line-main · line-meta mono · line-time)을 그대로 쓴다. 새 색·장식 없음.
 import { useCallback, useEffect, useState } from 'react';
-import { AGENT_STEP_STATUS_LABEL, AGENT_TASK_STATUS_LABEL, AGENT_TASK_TERMINAL, type ActivityDto, type AgentTaskDto, type SuggestionDto } from '@shared/types';
+import { AGENT_STEP_STATUS_LABEL, AGENT_TASK_STATUS_LABEL, AGENT_TASK_TERMINAL, STEP_VERIFY_LABEL, TASK_OUTCOME_LABEL, type ActivityDto, type StepVerifyStatus, type AgentTaskDto, type SuggestionDto } from '@shared/types';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
@@ -104,6 +104,7 @@ function AgentTaskLine({ task: t, onChange, onError }: { task: AgentTaskDto; onC
         <span className="line-main">{t.title}</span>
         <span className="line-meta mono" data-state={t.status}>
           {AGENT_TASK_STATUS_LABEL[t.status]} · {A.steps(doneCount(t), t.totalSteps)}
+          {t.outcome && t.outcome !== 'succeeded' ? ` · ${A.outcome(TASK_OUTCOME_LABEL[t.outcome])}` : ''}
         </span>
         <span className="line-time mono">{fmt(t.lastActivityAt)}</span>
       </summary>
@@ -123,6 +124,9 @@ function AgentTaskLine({ task: t, onChange, onError }: { task: AgentTaskDto; onC
             <li key={s.id}>
               {s.seq}. {s.title} · {s.toolLabel} · {AGENT_STEP_STATUS_LABEL[s.status]}
               {s.requiresApproval ? ` · ${A.needsApproval}` : ''}
+              {s.dependsOn?.length ? ` · ${A.dependsOn(s.dependsOn)}` : ''}
+              {s.required === false ? ` · ${A.optional}` : ''}
+              {s.verifyStatus && STEP_VERIFY_LABEL[s.verifyStatus as StepVerifyStatus] ? ` · ${STEP_VERIFY_LABEL[s.verifyStatus as StepVerifyStatus]}` : ''}
               {s.attempts > 1 ? ` · ${A.attempts(s.attempts)}` : ''}
               {s.output && <span className="note pre"> {s.output}</span>}
               {s.error && <span className="note"> {s.error}</span>}
@@ -314,12 +318,14 @@ export function AgentTaskCard({ task: t }: { task: AgentTaskDto }) {
     <div className="card" role="group" aria-label={t.title}>
       <div className="band mono">
         {A.cardBand} · {AGENT_TASK_STATUS_LABEL[t.status]} · {A.steps(doneCount(t), t.totalSteps)}
+        {t.outcome && t.outcome !== 'succeeded' ? ` · ${A.outcome(TASK_OUTCOME_LABEL[t.outcome])}` : ''}
       </div>
       <p>{t.title}</p>
       <ol className="timeline mono" aria-label={A.plan}>
         {t.steps.map((s) => (
           <li key={s.id}>
             {s.seq}. {s.title} · {AGENT_STEP_STATUS_LABEL[s.status]}
+            {s.verifyStatus && STEP_VERIFY_LABEL[s.verifyStatus as StepVerifyStatus] ? ` · ${STEP_VERIFY_LABEL[s.verifyStatus as StepVerifyStatus]}` : ''}
           </li>
         ))}
       </ol>

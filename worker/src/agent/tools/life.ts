@@ -1,7 +1,7 @@
 // 랭 4.0 대화 도구: 생활 정보 수집(Inbox 로만 — 확인 후 저장), 생활 장부·기념일·가격 감시 조회, 가격 감시 등록.
 // 날짜·금액은 저장값과 출처로만 답한다. 금액은 sensitive 로 표시해 LLM 경로에서는 자리표시자로 바뀐다.
 import { z } from 'zod';
-import { DUE_LABEL, INBOX_KIND_LABEL, LIFE_KIND_LABEL, type LifeKind } from '../../../../shared/life';
+import { DUE_LABEL, INBOX_KIND_LABEL, LIFE_KIND_LABEL, topicJosa, type LifeKind } from '../../../../shared/life';
 import { loadBrief } from '../../connectors/morningbrief';
 import { diffDays, todayKst } from '../../life/dates';
 import { upcoming } from '../../life/due';
@@ -26,7 +26,10 @@ export const inboxAdd: ToolDef<z.infer<typeof inboxArgs>> = {
   parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
   async run(ctx, args): Promise<ToolOutput> {
     const url = /https?:\/\/[^\s<>"')\]]+/.exec(args.text)?.[0]?.replace(/[.,;:!?)>\]]+$/, '');
-    const cleaned = args.text.replace(/(이\s*(링크|내용|문자|거)\s*)?(저장|보관|기억|등록|넣어|담아)\s*(해\s*줘|해줘|해\s*둬|해\s*주세요|줘)?\.?\s*$/, '').trim();
+    const cleaned = args.text
+      // 앞쪽 명령("이 문자 내용 저장해 줘:")과 뒤쪽 명령("… 저장해 줘")을 걷어 낸다
+      .replace(/^\s*(?:랭아?,?\s*)?(?:이\s*)?(?:문자|링크|메일|내용|거|영수증|예약|정보)?\s*(?:내용\s*)?(?:좀\s*)?(?:저장|보관|기억|등록|넣어|담아)\s*(?:해\s*줘|해줘|해\s*둬|해\s*주세요|줘)\s*[:：]\s*/, '')
+      .replace(/(이\s*(링크|내용|문자|거)\s*)?(저장|보관|기억|등록|넣어|담아)\s*(해\s*줘|해줘|해\s*둬|해\s*주세요|줘)?\.?\s*$/, '').trim();
     const onlyUrl = url && cleaned.replace(url, '').replace(/[^\p{L}\p{N}]/gu, '').length < 4;
     try {
       const r = await ingest(ctx.env, ctx.deps, onlyUrl ? { type: 'url', url } : { type: 'text', text: cleaned || args.text, ...(url ? { url } : {}) });
@@ -34,7 +37,8 @@ export const inboxAdd: ToolDef<z.infer<typeof inboxArgs>> = {
       if (r.duplicateOf) return { facts: { added: false, duplicate: true }, sensitive: [], text: say(ctx, `이미 받아 둔 정보예요(“${it.title}”). 생활 화면 Inbox 에서 볼 수 있어요.`, `이미 받아 둔 거야(“${it.title}”). 생활 화면 Inbox 에서 볼 수 있어.`), sources: [LIFE_CHIP] };
       const kind = INBOX_KIND_LABEL[it.kind];
       const need = it.fields.filter((f) => f.confidence !== 'verified').length;
-      const warn = it.sensitiveFound.length ? say(ctx, ` ${it.sensitiveFound.join('·')}은(는) 저장하지 않았어요.`, ` ${it.sensitiveFound.join('·')}은(는) 저장 안 했어.`) : '';
+      const dropped = it.sensitiveFound.join('·');
+      const warn = it.sensitiveFound.length ? say(ctx, ` ${dropped}${topicJosa(dropped)} 저장하지 않았어요.`, ` ${dropped}${topicJosa(dropped)} 저장 안 했어.`) : '';
       const err = it.error ? ` ${it.error}` : '';
       const text =
         it.status === 'failed'

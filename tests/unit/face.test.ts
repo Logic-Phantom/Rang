@@ -1,11 +1,21 @@
 import { FACE_STATES } from '../../shared/types';
 import { sortByInk } from '../../src/face/glyphAtlas';
 import { applyLook, downgrade, initialTier, PROFILES, sceneScale } from '../../src/face/quality';
-import { STATE_PARAMS, approach } from '../../src/face/states';
+import { STATE_PARAMS, approach, outcomeFace } from '../../src/face/states';
 
 describe('얼굴 상태 머신', () => {
-  it('상태 6개 모두 파라미터가 있다', () => {
-    expect(FACE_STATES).toHaveLength(6);
+  it('검증 전 성공 연출 금지: 끝났어도 확인 불가·불일치·추적 중이면 성공이 아니다', () => {
+    expect(outcomeFace({ status: 'done', verify: 'verified' })).toBe('success');
+    expect(outcomeFace({ status: 'done', verify: 'unknown' })).toBe('alert');
+    expect(outcomeFace({ status: 'failed', verify: 'mismatch' })).toBe('alert');
+    expect(outcomeFace({ status: 'running', verify: 'pending' })).toBe('working');
+    expect(outcomeFace({ status: 'done', verify: 'not_needed' })).toBe('rest');
+    expect(outcomeFace({ status: 'done' })).toBe('rest');
+    expect(outcomeFace({ status: 'cancelled' })).toBe('rest');
+  });
+  it('기존 6상태(순서·debug 1~6 그대로) + R50-06 추가 5상태 모두 파라미터가 있다', () => {
+    expect(FACE_STATES.slice(0, 6)).toEqual(['idle', 'listening', 'thinking', 'working', 'speaking', 'alert']);
+    expect(FACE_STATES.slice(6)).toEqual(['searching', 'waiting', 'verifying', 'success', 'offline']);
     for (const s of FACE_STATES) expect(STATE_PARAMS[s]).toBeDefined();
   });
   it('전환은 0.4~0.8초 안에 목표의 95%에 닿는다(갑자기 바뀌지 않음)', () => {

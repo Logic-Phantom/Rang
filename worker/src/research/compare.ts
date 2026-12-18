@@ -2,6 +2,7 @@
 // 수집·중복 제거·비교는 일반 코드로 한다. Workers AI 는 "핵심 요약·적용 아이디어" 문장만, 예산이 남을 때 한 번 쓴다.
 // AI 가 실패하거나 예산이 없으면 추출 결과만으로 보고서를 만든다(절약 모드).
 // 검색 엔진은 없다. 사용자가 준 URL 만 읽는다(웹 전체 검색을 한다고 말하지 않는다).
+import { logSafe } from '../privacy/policy';
 import type { AppDeps, Env } from '../env';
 import { addUsage, usageToday } from '../agent/repo';
 import { ground } from '../agent/grounding';
@@ -238,7 +239,7 @@ export async function runResearch(env: Env, deps: AppDeps, input: { urls: string
         }
         if (ai.ideas.length) ideas = ai.ideas;
       } catch (err) {
-        console.error('research_ai_failed', (err as Error).message);
+        console.error('research_ai_failed', logSafe((err as Error)?.message ?? String(err)));
         saving = true;
       }
     }

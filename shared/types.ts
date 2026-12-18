@@ -1,8 +1,10 @@
+import type { Freshness } from './freshness';
 // 프런트·Worker 공용 정의(타입·상수만 — zod 스키마는 shared/schemas.ts, 프런트 번들에 넣지 않음).
 // 문자열 값은 D1에 그대로 저장되므로 바꾸지 않는다.
 
 // ---------------- 얼굴 상태 ----------------
-export const FACE_STATES = ['idle', 'listening', 'thinking', 'working', 'speaking', 'alert'] as const;
+// 랭 5.0(R50-06): 앞 6개(기존 상태·debug 1~6)는 그대로, 뒤에 찾기·승인 대기·검증·성공·오프라인을 더한다
+export const FACE_STATES = ['idle', 'listening', 'thinking', 'working', 'speaking', 'alert', 'searching', 'waiting', 'verifying', 'success', 'offline'] as const;
 export type FaceState = (typeof FACE_STATES)[number];
 export const FACE_STATE_LABEL: Record<FaceState, string> = {
   idle: '대기',
@@ -11,6 +13,11 @@ export const FACE_STATE_LABEL: Record<FaceState, string> = {
   working: '작업 중',
   speaking: '말하는 중',
   alert: '확인 필요',
+  searching: '찾는 중',
+  waiting: '승인 대기',
+  verifying: '확인 중',
+  success: '완료 확인',
+  offline: '오프라인',
 };
 
 // ---------------- 위험 등급 (AutoMateHQ policy.ts 와 같은 정의) ----------------
@@ -55,6 +62,8 @@ export interface TaskDto {
   dueAt: string | null;
   createdAt: string;
   events: TaskEventDto[];
+  /** 승인 응답에만: 실행 뒤 다시 읽어 확인한 결과(verified | mismatch | unknown | pending | not_needed) */
+  verify?: string | null;
 }
 
 // ---------------- 출처 칩 ----------------
@@ -93,7 +102,9 @@ export type ChatEvent =
   | { type: 'budget'; saving: boolean }
   | { type: 'done'; provider: string }
   // 랭 3.0: 장기 작업 카드(진행 단계·현재 상태). 기존 이벤트는 그대로
-  | { type: 'agent_task'; task: AgentTaskDto };
+  | { type: 'agent_task'; task: AgentTaskDto }
+  // 랭 4.5(R45-03): 이어 말하기 상태(목록·고른 대상·초안). null 이면 지움
+  | { type: 'dialog'; state: import('./dialog').DialogStateDto | null };
 
 
 // ---------------- 판독값(오늘 데이터) ----------------
@@ -104,6 +115,8 @@ export interface Readout {
   /** ok | stale(오늘 것 아님) | missing */
   state: 'ok' | 'stale' | 'missing';
   href: string | null;
+  /** 랭 4.1: 출처·관측 시각·최신/지연/만료/확인 불가 */
+  freshness?: Freshness;
 }
 
 // ---------------- 설정 ----------------
@@ -437,6 +450,11 @@ export interface AgentStepDto {
   finishedAt: string | null;
   /** 사용자에게 넘긴 단계(로그인·직접 확인)의 안내 */
   handoff?: { title: string; links: SourceChip[]; checklist: string[] } | null;
+  /** 랭 4.1: 선행 단계 번호(null = 이전 방식), 필수 여부, 실행 후 검증 상태 */
+  dependsOn?: number[] | null;
+  required?: boolean;
+  verifyStatus?: StepVerifyStatus | string | null;
+  verifyDetail?: string | null;
 }
 export interface AgentTaskDto {
   id: string;
@@ -461,6 +479,8 @@ export interface AgentTaskDto {
   approvalState: 'none' | 'waiting' | 'approved' | 'rejected';
   waitingReason: string | null;
   lastActivityAt: string;
+  /** 랭 4.1: 최종 결과(상태 11종과 별개). 부분 완료·거절·확인 불가는 성공이 아니다 */
+  outcome?: TaskOutcome | null;
   steps: AgentStepDto[];
 }
 
@@ -607,3 +627,23 @@ export interface AgentOverviewDto {
   suggestion: { id: string; title: string; reason: string } | null;
   system: { overall: HealthState; at: string | null; issues: string[] };
 }
+
+// ---------------- 랭 4.1 ----------------
+export type StepVerifyStatus = 'not_needed' | 'pending' | 'verified' | 'mismatch' | 'unknown' | 'blocked';
+export type TaskOutcome = 'succeeded' | 'partial' | 'rejected' | 'failed' | 'unknown' | 'cancelled';
+export const STEP_VERIFY_LABEL: Record<StepVerifyStatus, string> = {
+  not_needed: '',
+  pending: '추적 중',
+  verified: '확인됨',
+  mismatch: '결과 다름',
+  unknown: '확인 불가',
+  blocked: '선행 단계 때문에 막힘',
+};
+export const TASK_OUTCOME_LABEL: Record<TaskOutcome, string> = {
+  succeeded: '모두 확인됨',
+  partial: '부분 완료',
+  rejected: '거절됨',
+  failed: '실패',
+  unknown: '확인 불가',
+  cancelled: '취소됨',
+};
