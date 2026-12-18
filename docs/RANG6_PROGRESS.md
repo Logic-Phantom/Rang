@@ -38,7 +38,7 @@
 | R41-01 | ✅ | `verify/graph·effects·check·card.ts`, `taskengine/runner·store·control.ts`, `routes/api.ts`(approve), `connectors/gcal.ts`, `agent/tools/calendar.ts`, `src/app/AgentTasks.tsx`, `src/chat/Message.tsx` | `tests/unit/rang41-graph.test.ts`(8), `tests/integration/rang41-verify.test.ts`(10) 통과 | 알림 전달 기록(`push_accepted`·`kakao_accepted`·`error`)은 R41-02 커밋에서 `notifyMe` 에 연결 |
 | R41-02 | ✅ | `schedule/jobs·watch.ts`, `agenda/Agenda.ts`, `routes/rang41.ts`, `index.ts`(scheduled), `shared/freshness.ts`, `life/price·store·due.ts`, `src/app/Console.tsx`(신선도), `LifePage.tsx`(다음 확인일·총액), `Agent3Settings.tsx`(스케줄 감시) | `rang41-schedule`(7), `rang41-fresh`(5) | 데모 브라우저에서 판독값 title·설정 감시 섹션 확인 |
 | R41-03 | ✅ | `privacy/policy.ts`(분류×목적지), Gemini·PC 러너·URL·로그 적용, `shared/voice.ts`, `src/voice/wake·speech·spoken.ts`, `chat/useChat.ts`, approve 라우트, `tasks.origin_session` | `rang41-voice-privacy`(11), `rang41-privacy`(5) | 기존 시험 2개를 강화된 규칙에 맞춤(A3 음성 승인 → 불가, A2 는 대상 이름 필요) |
-| R41-04 | ⬜ | | | |
+| R41-04 | ✅ | `backup/backup.ts`, `shared/backupCrypto.ts`, `routes/rang41.ts`(/api/backup/*), `src/app/BackupSection.tsx`(지연 로드), PRIVACY 백업·한계 | `rang41-backup-crypto`(4), `rang41-backup`(5): 새 DB·다른 서버 키 복원, 변조·중간 실패 불변, 범위 삭제 | 데모에서 내보내기·미리보기·삭제 확인 문구 확인 |
 | R41-05 | ⬜ | | | |
 | R45-01 | ⬜ | | | |
 | R45-02 | ⬜ | | | |
@@ -88,7 +88,8 @@
 | R41-01 후 | `npx vitest run` / `tsc -b` / `eslint .` | 505/505 / 0 / 0 |
 | R41-02 후 | 같음 | 517/517 / 0 / 0 |
 | R41-03 후 | 같음 | 533/533 / 0 / 0 |
+| R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
 
 ## 6. 다음 작업
 
-1. R41-04 암호화 백업·복원 → R41-05 한국어 평가 세트 → 4.5.
+1. R41-05 한국어 평가 세트 → 4.5.

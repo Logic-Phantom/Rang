@@ -1786,3 +1786,22 @@ html.face-debug .stage {
 .line-link[aria-expanded='true'] {
   text-decoration: underline;
 }
+
+/* R41-04 백업 파일 고르기: 기본 파일 버튼을 .btn 과 같은 모양으로 */
+.set-body input[type='file'] {
+  color: var(--ink-2, var(--ink));
+  font-size: 13px;
+}
+.set-body input[type='file']::file-selector-button {
+  height: 40px;
+  margin-right: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--rule-2);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
