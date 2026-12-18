@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { ChatEvent, Risk, SettingsDto, SourceChip } from '../../../../shared/types';
 import type { AppDeps, Env } from '../../env';
 import type { Json } from '../vault';
+import type { DialogItem } from '../../../../shared/dialog';
 
 export interface ToolContext {
   env: Env;
@@ -12,6 +13,8 @@ export interface ToolContext {
   taskId?: string;
   /** 음성으로 들어온 요청인지(작업 출처 기록용) */
   voice?: boolean;
+  /** R45-03: 로그인 세션 해시(연속 대화 상태 키). 없으면 이어 말하기를 쓰지 않는다 */
+  session?: string | null;
 }
 
 export interface ToolOutput {
@@ -24,6 +27,8 @@ export interface ToolOutput {
   events?: ChatEvent[];
   /** 데이터가 오늘 것이 아니거나 장애가 있으면 true → 얼굴 alert */
   alert?: boolean;
+  /** R45-03: 사용자에게 보여 준 목록(안정 ID·순서). “두 번째 거”가 가리킨다 */
+  list?: DialogItem[];
 }
 
 export interface ApprovalPlan {

@@ -94,7 +94,9 @@ export type ChatEvent =
   | { type: 'budget'; saving: boolean }
   | { type: 'done'; provider: string }
   // 랭 3.0: 장기 작업 카드(진행 단계·현재 상태). 기존 이벤트는 그대로
-  | { type: 'agent_task'; task: AgentTaskDto };
+  | { type: 'agent_task'; task: AgentTaskDto }
+  // 랭 4.5(R45-03): 이어 말하기 상태(목록·고른 대상·초안). null 이면 지움
+  | { type: 'dialog'; state: import('./dialog').DialogStateDto | null };
 
 
 // ---------------- 판독값(오늘 데이터) ----------------

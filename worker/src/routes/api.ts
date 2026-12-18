@@ -1,6 +1,5 @@
 // 로그인 뒤 API: 대화(SSE)·판독값·작업·기억·설정·보유 종목·푸시·음성·카카오 연결
 import { voiceApprovalCheck, VOICE_REFUSAL_TEXT, VOICE_WINDOW_MS } from '../../../shared/voice';
-import { getCookie } from 'hono/cookie';
 import { logSafe } from '../privacy/policy';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -27,8 +26,7 @@ import { all, first, run } from '../lib/db';
 import { badRequest, conflict, notFound } from '../lib/http';
 import { audit, getSetting, putSetting } from '../lib/kv';
 import { redact } from '../security/redact';
-import { requireSession, SESSION_COOKIE, type AppContext, type AppVars } from '../security/session';
-import { sha256hex } from '../lib/hash';
+import { requireSession, sessionKeyOf, type AppContext, type AppVars } from '../security/session';
 
 /** 음성 승인 한계: 위험도 A1~A3, 카드를 만든 지 2분 이내(src/voice/spoken.ts 와 같은 값) */
 /** 러너가 돌려주는 결과(길이는 finishJob 이 다시 자른다) */
@@ -52,8 +50,7 @@ async function voiceBody(req: Request): Promise<{ voice: boolean; transcript: st
 }
 /** 로그인 세션 쿠키의 해시(원문은 저장하지 않는다) */
 async function sessionKey(c: AppContext): Promise<string | null> {
-  const t = getCookie(c, SESSION_COOKIE);
-  return t ? (await sha256hex(`sess:${t}`)).slice(0, 32) : null;
+  return sessionKeyOf(c);
 }
 import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
@@ -104,7 +101,7 @@ export function apiRoutes(deps: AppDeps) {
       const stamp = () =>
         origin ? run(c.env.DB, `UPDATE tasks SET origin_session = ? WHERE origin_session IS NULL AND status = 'awaiting_approval' AND created_at >= ?`, origin, chatStarted).catch(() => undefined) : undefined;
       try {
-        for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings })) {
+        for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings, session: origin })) {
           if (ev.type === 'approval') await stamp();
           await stream.writeSSE({ data: JSON.stringify(ev) });
         }

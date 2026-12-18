@@ -5,6 +5,7 @@ import type { Env } from '../env';
 import { first, run, type Db } from '../lib/db';
 import { forbidden, unauthorized } from '../lib/http';
 import { randomToken, sha256Hex, timingSafeEqual } from './crypto';
+import { sha256hex } from '../lib/hash';
 
 export const SESSION_COOKIE = 'rang_session';
 export const SESSION_TTL_HOURS = 12;
@@ -134,4 +135,11 @@ export function requireSession(nowFn: () => Date): MiddlewareHandler<{ Bindings:
 export async function clientKey(c: AppContext): Promise<string> {
   const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'local';
   return (await sha256Hex(`ip:${ip}`)).slice(0, 24);
+}
+
+/** 로그인 세션을 가리키는 짧은 해시(토큰 원문은 저장하지 않는다). 승인 카드 출처·연속 대화 상태 키 */
+export async function sessionKeyOf(c: Context): Promise<string | null> {
+  const t = getCookie(c, SESSION_COOKIE);
+  if (!t) return null;
+  return (await sha256hex(`sess:${t}`)).slice(0, 32);
 }

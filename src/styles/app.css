@@ -1032,6 +1032,29 @@ a.readout:hover .r-value {
   padding-left: 20px;
 }
 
+.dialog-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+  color: var(--ink-2);
+  min-width: 0;
+}
+.dialog-bar .dialog-tag {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  flex: none;
+}
+.dialog-bar .dialog-line {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dialog-bar .btn {
+  flex: none;
+}
 .composer {
   display: flex;
   align-items: center;

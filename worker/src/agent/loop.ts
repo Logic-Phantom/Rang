@@ -1,5 +1,6 @@
 // 에이전트 루프: ① 규칙 파서 → ② (안 잡히면) LLM 계획(함수 호출, 최대 4단계) → ③ 정책 → ④ 금고 치환 → ⑤ 근거 검증 → ⑥ 스트리밍.
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
+import { handleFollowUp, rememberList } from '../dialog/engine';
 import { logSafe } from '../privacy/policy';
 import type { ChatEvent, SettingsDto, SourceChip } from '../../../shared/types';
 import { pokeAgenda } from '../agenda/Agenda';
@@ -31,6 +32,8 @@ export interface AgentInput {
   text: string;
   voice: boolean;
   settings: SettingsDto;
+  /** R45-03: 로그인 세션 해시(이어 말하기 상태 키) */
+  session?: string | null;
 }
 
 export const AUTO_ALLOWED_KEY = 'agent.autoAllowed';
@@ -73,7 +76,7 @@ function* chunks(text: string): Generator<string> {
 
 export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): AsyncGenerator<ChatEvent> {
   const now = deps.now();
-  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text, voice: input.voice };
+  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text, voice: input.voice, session: input.session ?? null };
   const budget = await budgetState(env, now);
   await addUsage(env.DB, now, { chats: 1 });
   if (budget.saving) yield { type: 'budget', saving: true };
@@ -88,6 +91,24 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     const text = say(ctx, `${parsed.reason}${topic(parsed.reason)} 제가 대신하지 않아요. 직접 진행하실 수 있게 공식 페이지나 순서는 안내할 수 있어요.`, `${parsed.reason}${topic(parsed.reason)} 내가 대신 안 해. 공식 페이지나 순서는 알려 줄 수 있어.`);
     for (const c of chunks(text)) yield { type: 'delta', text: c };
     await logTurn(env.DB, now, 'rang', text, 'blocked');
+    yield { type: 'done', provider: 'rules' };
+    return;
+  }
+
+  // ---- 랭 4.5(R45-03): 앞 목록·초안을 가리키는 이어 말하기 ----
+  const fu = await handleFollowUp(ctx, input.text, async (args) => {
+    const r = await step(ctx, 'calendar_update', args);
+    const card = r.events.find((e) => e.type === 'approval');
+    return { taskId: card && card.type === 'approval' ? card.task.id : null, text: r.output?.text ?? r.message ?? '', events: r.events };
+  });
+  if (fu) {
+    if (fu.alert) yield { type: 'state', state: 'alert' };
+    yield { type: 'state', state: 'speaking' };
+    for (const c of chunks(fu.text)) yield { type: 'delta', text: c };
+    if (fu.sources.length) yield { type: 'sources', sources: fu.sources };
+    for (const e of fu.events) yield e;
+    yield { type: 'dialog', state: fu.state };
+    await logTurn(env.DB, now, 'rang', fu.text, 'dialog');
     yield { type: 'done', provider: 'rules' };
     return;
   }
@@ -280,6 +301,11 @@ async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Recor
   for (const c of chunks(text)) yield { type: 'delta', text: c };
   if (sources.length) yield { type: 'sources', sources };
   for (const e of r.events) yield e;
+  // R45-03: 보여 준 목록을 기억(“두 번째 거”)
+  if (r.output?.list?.length) {
+    const st = await rememberList(ctx, r.output.list);
+    if (st) yield { type: 'dialog', state: st };
+  }
   await logTurn(ctx.env.DB, ctx.deps.now(), 'rang', text, toolName);
   if (final) yield { type: 'done', provider };
 }

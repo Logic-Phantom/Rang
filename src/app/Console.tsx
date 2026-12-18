@@ -3,6 +3,7 @@
 import { FRESH_LABEL, freshLine } from '@shared/freshness';
 import { useEffect, useRef, useState } from 'react';
 import { HEALTH_STATE_LABEL, type AgentOverviewDto, type Readout } from '@shared/types';
+import type { DialogStateDto } from '@shared/dialog';
 import type { LifeOverviewDto } from '@shared/life';
 import { COPY } from '@/copy';
 import { Message } from '@/chat/Message';
@@ -27,7 +28,7 @@ const todayKst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul'
 
 export function Console({ session }: { session: SessionDto }) {
   const { settings } = session;
-  const { messages, send, handleVoice, busy, updateMessage } = useChat({ tts: settings.tts });
+  const { messages, send, handleVoice, busy, updateMessage, dialog, dropDialog } = useChat({ tts: settings.tts });
   const [text, setText] = useState('');
   const [readouts, setReadouts] = useState<Readout[] | null>(null);
   const { state, tool } = useFaceState();
@@ -282,6 +283,7 @@ export function Console({ session }: { session: SessionDto }) {
             {hint}
           </p>
         )}
+        {dialog && <DialogBar state={dialog} onDrop={dropDialog} />}
         <form className="composer" onSubmit={submit}>
           <button
             className="mic"
@@ -353,4 +355,26 @@ function agentReadouts(o: AgentOverviewDto | null) {
   if (o.suggestion) out.push({ key: 'a3-sug', label: C.suggestion, value: '1', delta: o.suggestion.title.slice(0, 14), href: '/tasks', title: `${o.suggestion.title} · ${o.suggestion.reason}`, state: 'ok' });
   if (o.system.overall === 'error' || o.system.overall === 'disconnected' || o.system.overall === 'degraded') out.push({ key: 'a3-sys', label: C.system, value: HEALTH_STATE_LABEL[o.system.overall], delta: String(o.system.issues.length), href: '/settings#system', title: o.system.issues.join(' · '), state: 'stale' });
   return out;
+}
+
+/** R45-03: 지금 이어 가는 대화(고른 일정·초안). 음성으로 바꾼 초안도 같은 줄에 보인다 */
+function DialogBar({ state, onDrop }: { state: DialogStateDto; onDrop: () => void }) {
+  const sel = state.list.find((x) => x.ref === (state.draft?.ref ?? state.selectedRef));
+  const fmt = (iso: string) => new Date(new Date(iso).getTime() + 9 * 3_600_000).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+  const line = state.draft && sel
+    ? COPY.chat.dialogDraft(sel.title, `${state.draft.start ? fmt(state.draft.start) : fmt(sel.start)}${state.draft.remindBeforeMin != null ? ` · ${state.draft.remindBeforeMin >= 60 && state.draft.remindBeforeMin % 60 === 0 ? `${state.draft.remindBeforeMin / 60}시간` : `${state.draft.remindBeforeMin}분`} 전 알림` : ''}`)
+    : sel
+      ? COPY.chat.dialogPicked(sel.title)
+      : COPY.chat.dialogList(state.list.length);
+  return (
+    <div className="dialog-bar" role="status" aria-live="polite">
+      <span className="mono dialog-tag">{COPY.chat.dialogLabel}</span>
+      <span className="dialog-line">{line}</span>
+      {(state.draft || state.selectedRef) && (
+        <button type="button" className="btn btn-text btn-sm" onClick={onDrop}>
+          {COPY.chat.dialogCancel}
+        </button>
+      )}
+    </div>
+  );
 }
