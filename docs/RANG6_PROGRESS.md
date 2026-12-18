@@ -75,10 +75,10 @@
 
 | 파일 | 내용 | 로컬 | 원격 |
 |---|---|---|---|
-| `0010_rang45.sql` | `inbox_links`, `dialog_drafts`, `alert_items`·`alert_prefs`, `evening_reviews` | 테스트 하네스 + 로컬 데모 D1 적용 | **미적용(승인 필요)** |
-| `0012_rang60.sql` | `monthly_rollups`, `goal_step_meta`, `relations` | 테스트 하네스 + 로컬 데모 D1 적용 | **미적용(승인 필요)** |
-| `0011_rang50.sql` | `insights`·`insight_dismissals`, `automations`·`automation_runs`, `observations`, `projects`·`project_events` | 테스트 하네스 + 로컬 데모 D1 적용 | **미적용(승인 필요)** |
-| `0009_rang41.sql` | 단계 의존성·검증 열, 승인 카드 묶음 열(+`origin_session`), `external_effects`, `agenda_jobs`, `agenda_watch`, 알림 전달 열, `backup_log`, `eval_runs` | 테스트 하네스(빈 DB)에서 적용 확인 | **미적용(승인 필요)** |
+| `0010_rang45.sql` | `inbox_links`, `dialog_drafts`, `alert_items`·`alert_prefs`, `evening_reviews` | 테스트 하네스 + 로컬 데모 D1 적용 | **적용(2026-12-18)** |
+| `0012_rang60.sql` | `monthly_rollups`, `goal_step_meta`, `relations` | 테스트 하네스 + 로컬 데모 D1 적용 | **적용(2026-12-18)** |
+| `0011_rang50.sql` | `insights`·`insight_dismissals`, `automations`·`automation_runs`, `observations`, `projects`·`project_events` | 테스트 하네스 + 로컬 데모 D1 적용 | **적용(2026-12-18)** |
+| `0009_rang41.sql` | 단계 의존성·검증 열, 승인 카드 묶음 열(+`origin_session`), `external_effects`, `agenda_jobs`, `agenda_watch`, 알림 전달 열, `backup_log`, `eval_runs` | 테스트 하네스(빈 DB)에서 적용 확인 | **적용(2026-12-18)** |
 
 업그레이드 시험 `rang60-upgrade`(3): 0008 DB 에서 새 코드가 500 없이 돌고 없는 기능만 이유와 함께 꺼짐 → 0009~0012 적용 뒤 기존 줄 값 변화 0·새 기능 모두 켜짐, 빈 DB 전체 적용.
 
@@ -122,4 +122,5 @@
 1. 4.5: ~~R45-01~~ → ~~R45-02~~ → ~~R45-03~~ → ~~R45-04~~ 완료.
 2. 5.0: ~~R50-01~~ → ~~R50-02~~ → ~~R50-03~~ → ~~R50-04~~ → ~~R50-05~~ → ~~R50-06~~.
 3. 6.0: ~~R60-01~~ → ~~R60-02~~ → ~~R60-03~~.
-4. ~~최종 회귀·업그레이드 시험·문서~~ 완료. **남은 것은 운영뿐**: 사용자 승인 뒤 `docs/RANG6_OPS_CHECK.md` 0번(원격 D1 0009~0012 → 배포)부터. push·PR 도 아직 하지 않았다.
+4. ~~최종 회귀·업그레이드 시험·문서~~ 완료.
+5. ~~원격 D1 0009~0012 → 배포 `77c22deb`~~ 2026-12-18 사용자 요청으로 완료(기록은 README 배포 기록). **남은 것은 운영 확인**: 로그인한 화면과 `docs/RANG6_OPS_CHECK.md` 1~13번.
