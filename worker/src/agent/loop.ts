@@ -92,6 +92,25 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     return;
   }
 
+  // ---- 랭 4.1: 모호하면 되묻기(지어내지 않음) ----
+  if (parsed.kind === 'clarify') {
+    yield { type: 'state', state: 'speaking' };
+    yield { type: 'delta', text: parsed.question };
+    await logTurn(env.DB, now, 'rang', parsed.question, 'clarify');
+    yield { type: 'done', provider: 'rules' };
+    return;
+  }
+
+  // ---- 랭 4.1: 복합 요청 → 해석된 순서대로 하나씩(쓰기는 각자 승인 카드) ----
+  if (parsed.kind === 'multi') {
+    for (const [i, part] of parsed.parts.entries()) {
+      const last = i === parsed.parts.length - 1;
+      yield* executeAndAnswer(ctx, part.tool, part.args, 'rules', last);
+      if (!last) yield { type: 'delta', text: '\n\n' };
+    }
+    return;
+  }
+
   // ---- 사용자에 대한 것(저장소 이름·글 제목·포트폴리오 속 이름이 나오면): 웹·일반 지식으로 보내기 전에 내 자료에서 ----
   if ((parsed.kind === 'none' || (parsed.kind === 'tool' && parsed.tool === 'claude_ask')) && (await aboutMeMatch(env, input.text))) {
     yield* executeAndAnswer(ctx, 'about_me', { query: input.text }, 'rules');
@@ -240,7 +259,7 @@ export async function scheduleReminderIfNeeded(ctx: ToolContext, toolName: strin
   await pokeAgenda(ctx.env).catch(() => undefined);
 }
 
-async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Record<string, unknown>, provider: string): AsyncGenerator<ChatEvent> {
+async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Record<string, unknown>, provider: string, final = true): AsyncGenerator<ChatEvent> {
   const tool = getTool(toolName);
   yield { type: 'state', state: 'working', tool: tool?.label ?? toolName };
   const r = await step(ctx, toolName, args);
@@ -261,7 +280,7 @@ async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Recor
   if (sources.length) yield { type: 'sources', sources };
   for (const e of r.events) yield e;
   await logTurn(ctx.env.DB, ctx.deps.now(), 'rang', text, toolName);
-  yield { type: 'done', provider };
+  if (final) yield { type: 'done', provider };
 }
 
 async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
@@ -374,3 +393,16 @@ export async function executeApproved(env: Env, deps: AppDeps, settings: Setting
 }
 
 export type { Json };
+
+/**
+ * R41-05 모델 경로 평가용: 규칙을 거치지 않고 실제 대화와 같은 시스템 문장·도구 목록으로 모델이 처음 고르는 도구만 본다.
+ * 실행·저장·승인은 하지 않는다(평가 스크립트에서 명시적으로만 부른다)
+ */
+export async function modelFirstChoice(env: Env, settings: SettingsDto, text: string): Promise<{ tools: string[]; text: string; model: string }> {
+  const tools: LlmTool[] = toolsFor(text).map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
+  const res = await workersAiChat(env, [
+    { role: 'system', content: SYSTEM(settings) },
+    { role: 'user', content: text },
+  ], tools);
+  return { tools: res.toolCalls.map((c) => c.name), text: res.text ?? '', model: res.model };
+}

@@ -1,4 +1,5 @@
 // 도구 레지스트리. 모든 도구는 zod 입력 스키마와 위험 등급을 가진다. 정책은 policy.ts 가 판단한다.
+import { first } from '../../lib/db';
 import { z } from 'zod';
 import type { SourceChip } from '../../../../shared/types';
 import { hqLink, loadHq } from '../../connectors/hq';
@@ -258,6 +259,7 @@ export function stripWhen(text: string): string {
   m = m.replace(/\d{1,2}\s*월\s*\d{1,2}\s*일(에|에는)?/g, ' ');
   m = m.replace(/(새벽|아침|오전|오후|저녁|밤)?\s*(\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(\s*(반|\d{1,2}\s*분))?(에|에는|쯤|쯤에)?/g, ' ');
   m = m.replace(/(오늘|내일|낼|모레|글피)(에|에는)?/g, ' ');
+  m = m.replace(/(자정|정오)(에|에는|쯤)?/g, ' ');
   return m.replace(/\s+/g, ' ').trim();
 }
 
@@ -285,6 +287,16 @@ const reminder: ToolDef<z.infer<typeof reminderArgs>> = {
   async run(ctx, args): Promise<ToolOutput> {
     const parsed = parseWhen(args.when, ctx.deps.now());
     if (!parsed) return { facts: { scheduled: false }, sensitive: [], text: say(ctx, '언제 알려 드릴지 정확히 알려 주세요. 예: 내일 7시, 30분 뒤', '언제 알려 줄지 정확히 말해 줘. 예: 내일 7시, 30분 뒤'), sources: [] };
+    // 랭 4.1: 같은 시각·같은 내용의 예약 알림이 이미 있으면 하나만(두 번 말해도·재전송돼도 중복 알림 0)
+    const dup = await first<{ id: string }>(ctx.env.DB, `SELECT id FROM tasks WHERE tool = 'reminder' AND status = 'planned' AND due_at = ? AND json_extract(plan_json, '$.message') = ?`, parsed.at.toISOString(), args.message);
+    if (dup) {
+      return {
+        facts: { scheduled: false, duplicate: true, at: parsed.at.toISOString(), message: args.message },
+        sensitive: [],
+        text: say(ctx, `${fmtKst(parsed.at)}에 “${args.message}” 알림이 이미 있어요. 하나만 둘게요.`, `${fmtKst(parsed.at)}에 “${args.message}” 알림은 이미 있어. 하나만 둘게.`),
+        sources: [{ label: '작업함·예약 알림', href: '/tasks' }],
+      };
+    }
     // 실제 예약은 loop 가 tasks 에 넣고 Agenda 알람을 건다(이 도구는 계획만 만든다)
     return {
       facts: { scheduled: true, at: parsed.at.toISOString(), atText: fmtKst(parsed.at), message: args.message },

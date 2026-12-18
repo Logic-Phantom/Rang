@@ -39,7 +39,7 @@
 | R41-02 | ✅ | `schedule/jobs·watch.ts`, `agenda/Agenda.ts`, `routes/rang41.ts`, `index.ts`(scheduled), `shared/freshness.ts`, `life/price·store·due.ts`, `src/app/Console.tsx`(신선도), `LifePage.tsx`(다음 확인일·총액), `Agent3Settings.tsx`(스케줄 감시) | `rang41-schedule`(7), `rang41-fresh`(5) | 데모 브라우저에서 판독값 title·설정 감시 섹션 확인 |
 | R41-03 | ✅ | `privacy/policy.ts`(분류×목적지), Gemini·PC 러너·URL·로그 적용, `shared/voice.ts`, `src/voice/wake·speech·spoken.ts`, `chat/useChat.ts`, approve 라우트, `tasks.origin_session` | `rang41-voice-privacy`(11), `rang41-privacy`(5) | 기존 시험 2개를 강화된 규칙에 맞춤(A3 음성 승인 → 불가, A2 는 대상 이름 필요) |
 | R41-04 | ✅ | `backup/backup.ts`, `shared/backupCrypto.ts`, `routes/rang41.ts`(/api/backup/*), `src/app/BackupSection.tsx`(지연 로드), PRIVACY 백업·한계 | `rang41-backup-crypto`(4), `rang41-backup`(5): 새 DB·다른 서버 키 복원, 변조·중간 실패 불변, 범위 삭제 | 데모에서 내보내기·미리보기·삭제 확인 문구 확인 |
-| R41-05 | ⬜ | | | |
+| R41-05 | ✅ | `worker/src/eval/cases·run.ts`(한국어 126 + 보류 25, 합성), `agent/parser.ts`·`timeparse.ts` 결함 수정, 중복 알림 방지(`registry.ts` reminder), `loop.ts`(되묻기·복합 실행·`modelFirstChoice`), `docs/RANG6_EVAL.md` | `tests/eval/rules.eval`(3), `safety.eval`(4), `model.eval`(명시 실행, 미측정) | 규칙 100%(튜닝 세트)·보류 첫 측정 92%, 모델 경로 미측정 |
 | R45-01 | ⬜ | | | |
 | R45-02 | ⬜ | | | |
 | R45-03 | ⬜ | | | |
@@ -88,8 +88,13 @@
 | R41-01 후 | `npx vitest run` / `tsc -b` / `eslint .` | 505/505 / 0 / 0 |
 | R41-02 후 | 같음 | 517/517 / 0 / 0 |
 | R41-03 후 | 같음 | 533/533 / 0 / 0 |
+| R41-05 후 | 같음 | 549/549(+모델 평가 1 건너뜀) / 0 / 0 |
 | R41-04 후 | 같음 + `npm run build` | 542/542 / 0 / 0, 첫 화면 112.4KB gzip(백업 화면 3.1KB 별도) |
+
+## 5-1. 알게 된 기존 한계(이번 범위 밖, 기록만)
+
+- 날씨 도구는 날짜 인자가 없어 "내일 날씨"에도 브리핑의 오늘 날씨를 보여 준다(기존 동작). 브리핑 데이터에 내일 예보가 있는지 확인 후 R50-01 상황 판단(날씨와 외출)에서 다룬다.
 
 ## 6. 다음 작업
 
-1. R41-05 한국어 평가 세트 → 4.5.
+1. 4.5: R45-01 Inbox 다중 등록·사진 OCR → R45-02 타임라인·검색 → R45-03 연속 대화 → R45-04 통합 알림·저녁 브리핑 (마이그레이션 0010).
