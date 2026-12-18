@@ -1,4 +1,5 @@
 // 규칙 기반 의도 파서. 자주 쓰는 요청은 LLM 없이 바로 처리한다(비용 0, 가장 빠름, LLM 한도가 끝나도 동작).
+import { parseModeKo } from '../personal/modes';
 import { blockedReason } from './policy';
 import { parseWhen } from './timeparse';
 import { ROUTINE_RE } from '../routines/schedule';
@@ -161,6 +162,10 @@ function parseOne(text: string, now: Date): Parsed {
   if (ROUTINE_RE.test(text) && /(알려|알림|보내|정리|챙겨|만들어|등록|해\s*줘|해줘|줘$|깨워)/.test(text) && !/(루틴|반복\s*알림).{0,12}(뭐|목록|보여|멈춰|중지|재개|삭제|지워|건너뛰|켜|꺼)/.test(text)) {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };
   }
+
+  // 랭 5.0(R50-04): 모드 — "두 시간만 집중할게", "회의 끝", "지금 무슨 모드야?"
+  const mc = parseModeKo(text, now);
+  if (mc) return { kind: 'tool', tool: 'mode_set', args: mc.op === 'start' ? { op: 'start', mode: mc.mode, until: mc.until } : mc.op === 'end' ? { op: 'end', mode: mc.mode } : { op: 'status' }, intent: 'mode_set' };
 
   // 랭 5.0: 조건부 자동화 — "…면 알려줘/다시 돌려줘"(조건+동작). 반복 루틴 말("매일 …")은 아래 루틴 규칙이 그대로 맡는다
   if (/^(그\s*)?(자동화|조건부\s*자동화)\s*(저장|켜|등록)/.test(text.trim()) || /^(그거\s*)?(저장|켜)\s*(해\s*줘|해줘|줘)$/.test(text.trim())) return { kind: 'tool', tool: 'automation_save', args: {}, intent: 'automation_save' };

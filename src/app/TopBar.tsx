@@ -4,6 +4,8 @@ import { COPY } from '@/copy';
 import { useFaceState } from '@/face/controller';
 import { linkHandler, useRoute } from '@/lib/router';
 import { useKstClock } from '@/lib/time';
+import { useModes } from '@/lib/modes';
+import { MODE_LABEL } from '@shared/personal';
 import type { SessionDto } from './session';
 
 const LINKS = [
@@ -20,6 +22,7 @@ export function TopBar({ session, saving = false }: { session: SessionDto; savin
   const route = useRoute();
   const { state } = useFaceState();
   const clock = useKstClock();
+  const modes = useModes(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => setOpen(false), [route]);
@@ -60,6 +63,12 @@ export function TopBar({ session, saving = false }: { session: SessionDto; savin
             {COPY.eco.tag}
           </span>
         )}
+        {modes.active.map((m) => (
+          <a key={m.mode} className="tag mode-tag" href="/settings#modes" onClick={linkHandler} title={COPY.modes.tip}>
+            {MODE_LABEL[m.mode]}
+            {m.until ? ` ~${new Date(new Date(m.until).getTime() + 9 * 3_600_000).toISOString().slice(11, 16)}` : ''}
+          </a>
+        ))}
         <span className="state" data-state={state}>
           <span className="dot" aria-hidden="true" />
           <span aria-hidden="true">{COPY.state[state]}</span>

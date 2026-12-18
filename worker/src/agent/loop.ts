@@ -1,5 +1,7 @@
 // 에이전트 루프: ① 규칙 파서 → ② (안 잡히면) LLM 계획(함수 호출, 최대 4단계) → ③ 정책 → ④ 금고 치환 → ⑤ 근거 검증 → ⑥ 스트리밍.
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
+import { modePolicy } from '../personal/modes';
+import { observeTurn } from '../personal/observe';
 import { handleFollowUp, rememberList } from '../dialog/engine';
 import { logSafe } from '../privacy/policy';
 import type { ChatEvent, SettingsDto, SourceChip } from '../../../shared/types';
@@ -84,6 +86,8 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
 
   const parsed = parseIntent(input.text, now);
   await logTurn(env.DB, now, 'user', input.text, parsed.kind === 'none' ? null : parsed.intent);
+  // 랭 5.0(R50-04): 행동 관찰(기본 꺼짐, 켜면 요청 종류·시간대만 센다)
+  if (parsed.kind === 'tool') await observeTurn(env, now, parsed.intent).catch(() => undefined);
 
   // ---- A4 차단 ----
   if (parsed.kind === 'blocked') {
@@ -168,8 +172,10 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // ---- ② LLM 계획(Workers AI) ----
-  if (budget.saving || !env.AI) {
-    yield* fallback(ctx, budget.saving ? 'saving' : 'no_ai');
+  // 랭 5.0(R50-04): 절약 모드면 사용량과 상관없이 AI 를 부르지 않는다
+  const modeNoAi = !(await modePolicy(env, now)).ai;
+  if (budget.saving || modeNoAi || !env.AI) {
+    yield* fallback(ctx, budget.saving || modeNoAi ? 'saving' : 'no_ai');
     return;
   }
   yield* llmLoop(ctx);
@@ -411,6 +417,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
   { re: /(찾아|검색|기록|작년|지난\s*달|샀던|산\s*거|예전에)/, tools: ['history_search'] },
   { re: /(챙겨|챙길|놓친|겹치|상황|제안|추천|근거|주의)/, tools: ['situation_check', 'insight_why'] },
   { re: /(시간|후보|범위|나눠|잡아)/, tools: ['schedule_block', 'schedule_apply'] },
+  { re: /(모드|집중|회의|미팅|수면|외출|절약|프라이버시)/, tools: ['mode_set'] },
   { re: /(자동화|하면|오면|늘면|이하면|실패하면|저장)/, tools: ['automation_propose', 'automation_save', 'automation_list'] },
 ];
 export function toolsFor(text: string) {

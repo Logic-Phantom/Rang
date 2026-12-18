@@ -1,5 +1,8 @@
 // 랭 5.0 API. 각 기능은 표가 없거나 롤백 플래그가 꺼져 있으면 404 와 이유를 돌려준다.
 import type { Hono } from 'hono';
+import { MODES } from '../../../shared/personal';
+import { endMode, ModeError, modeState, startMode } from '../personal/modes';
+import { confirmObservation, deleteObservation, getObservePrefs, listObservations, ObserveError, putObservePrefs, rejectObservation, resetObservations } from '../personal/observe';
 import { AUTOMATION_TEMPLATES, AUTOMATION_TEMPLATE_LABEL, AUTOMATION_TEMPLATE_TEXT, type AutomationSpec } from '../../../shared/automation';
 import { AutomationError, createAutomation, deleteAutomation, dryRun, getAutomation, listAutomationRuns, listAutomations, updateAutomation } from '../automation/engine';
 import { parseAutomationKo, specZ } from '../automation/spec';
@@ -148,5 +151,55 @@ export function rang50AutomationRoutes(app: App50, deps: AppDeps) {
   app.get('/api/automations/:id/runs', async (c) => {
     await gate(c.env, 'automation');
     return c.json({ ok: true, data: await listAutomationRuns(c.env, c.req.param('id')) });
+  });
+}
+
+// ---------------- R50-04 개인화와 모드 ----------------
+export function rang50PersonalRoutes(app: App50, deps: AppDeps) {
+  const modeZ = z.enum(MODES).exclude(['general']);
+  app.get('/api/modes', async (c) => {
+    // 모드 상태는 화면 전체가 읽는다: 기능이 꺼져 있으면 404 대신 on:false
+    return c.json({ ok: true, data: await modeState(c.env, deps.now()) });
+  });
+  app.post('/api/modes', async (c) => {
+    await gate(c.env, 'personal');
+    const b = z.object({ mode: modeZ, minutes: z.number().int().min(5).max(24 * 60).nullable().optional(), until: z.string().datetime().nullable().optional() }).strict().parse(await c.req.json());
+    const now = deps.now();
+    const until = b.until ? new Date(b.until) : b.minutes ? new Date(now.getTime() + b.minutes * 60_000) : null;
+    return c.json({ ok: true, data: await asConflict(startMode(c.env, deps, b.mode, until), ModeError) });
+  });
+  app.delete('/api/modes/:mode', async (c) => {
+    await gate(c.env, 'personal');
+    const m = c.req.param('mode');
+    return c.json({ ok: true, data: await endMode(c.env, deps, m === 'all' ? null : modeZ.parse(m)) });
+  });
+
+  app.get('/api/observations', async (c) => {
+    await gate(c.env, 'personal');
+    return c.json({ ok: true, data: { prefs: await getObservePrefs(c.env), items: await listObservations(c.env) } });
+  });
+  app.put('/api/observations/prefs', async (c) => {
+    await gate(c.env, 'personal');
+    const b = z.object({ on: z.boolean().optional(), minDays: z.number().int().min(2).max(10).optional(), expireDays: z.number().int().min(7).max(180).optional() }).strict().parse(await c.req.json());
+    return c.json({ ok: true, data: await putObservePrefs(c.env, deps.now(), b) });
+  });
+  app.post('/api/observations/reset', async (c) => {
+    await gate(c.env, 'personal');
+    return c.json({ ok: true, data: { deleted: await resetObservations(c.env) } });
+  });
+  app.post('/api/observations/:id/confirm', async (c) => {
+    await gate(c.env, 'personal');
+    const b = z.object({ label: z.string().min(1).max(120).optional() }).strict().parse(await c.req.json().catch(() => ({})));
+    return c.json({ ok: true, data: await asConflict(confirmObservation(c.env, deps.now(), c.req.param('id'), b.label), ObserveError) });
+  });
+  app.post('/api/observations/:id/reject', async (c) => {
+    await gate(c.env, 'personal');
+    if (!(await rejectObservation(c.env, c.req.param('id')))) throw notFound('없는 관찰이에요.');
+    return c.json({ ok: true, data: { rejected: true } });
+  });
+  app.delete('/api/observations/:id', async (c) => {
+    await gate(c.env, 'personal');
+    if (!(await deleteObservation(c.env, c.req.param('id')))) throw notFound('없는 관찰이에요.');
+    return c.json({ ok: true, data: { deleted: true } });
   });
 }

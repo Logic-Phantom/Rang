@@ -1,3 +1,6 @@
+import { useModes } from '@/lib/modes';
+import { stopSpeaking } from '@/voice/speech';
+import { Masked } from './Masked';
 import { lazy, Suspense, useEffect } from 'react';
 import { useSavingMode } from '@/chat/useChat';
 import { COPY } from '@/copy';
@@ -25,6 +28,11 @@ export function App() {
   const status = useSession();
   const session = status.kind === 'ready' ? status.session : null;
   const saving = useSavingMode();
+  // 랭 5.0(R50-04): 모드(서버 기준). 음성을 끄는 모드가 켜지면 말하던 것도 멈춘다
+  const modes = useModes(!!(status.kind === 'ready' && status.session.authenticated));
+  useEffect(() => {
+    if (!modes.policy.tts) stopSpeaking();
+  }, [modes.policy.tts]);
 
   useEffect(() => {
     // 이어받기(/pair/claim)는 로그인 전에 열리는 화면이다. 승인 화면(/pair)은 로그인한 뒤 다시 돌아온다
@@ -80,10 +88,14 @@ export function App() {
       ) : route === '/tasks' ? (
         <TasksPage />
       ) : route === '/memory' ? (
-        <MemoryPage />
+        <Masked>
+          <MemoryPage />
+        </Masked>
       ) : route === '/life' ? (
         <Suspense fallback={<div className="page" aria-busy="true" />}>
-          <LifePage />
+          <Masked>
+            <LifePage />
+          </Masked>
         </Suspense>
       ) : route === '/today' ? (
         <Suspense fallback={<div className="page" aria-busy="true" />}>
@@ -91,7 +103,9 @@ export function App() {
         </Suspense>
       ) : route === '/history' ? (
         <Suspense fallback={<div className="page" aria-busy="true" />}>
-          <HistoryPage />
+          <Masked>
+            <HistoryPage />
+          </Masked>
         </Suspense>
       ) : route === '/settings' ? (
         <SettingsPage session={session} />

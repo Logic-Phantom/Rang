@@ -10,6 +10,7 @@ import { Section, Segmented } from './controls';
 import { ConnectorHubSection, GoalsSection, ProactiveSection, SystemSection, TaskNotifySection } from './Agent3Settings';
 import { patchSettings, refreshSession, type SessionDto } from './session';
 const AutomationSection = lazy(() => import('./AutomationSection').then((m) => ({ default: m.AutomationSection })));
+const PersonalSection = lazy(() => import('./PersonalSection').then((m) => ({ default: m.PersonalSection })));
 const BackupSection = lazy(() => import('./BackupSection').then((m) => ({ default: m.BackupSection })));
 
 interface Holding {
@@ -153,6 +154,9 @@ export function SettingsPage({ session }: { session: SessionDto }) {
         <ClaudeSection />
         <KnowledgeSection onMsg={setMsg} />
         <RoutineSection onMsg={setMsg} />
+        <Suspense fallback={null}>
+          <PersonalSection onMsg={setMsg} />
+        </Suspense>
         <Suspense fallback={null}>
           <AutomationSection onMsg={setMsg} />
         </Suspense>

@@ -1,5 +1,6 @@
 // "나에게 알리기" 한 곳: notifications 기록 → 페이로드 없는 웹 푸시 → 카카오 나에게 보내기.
 // 리마인더·루틴·변화 감지·실행 결과가 모두 이 함수를 쓴다(채널을 새로 만들지 않는다). 남에게 보내는 경로는 없다(A4).
+import { modePolicy } from '../personal/modes';
 import { logSafe } from '../privacy/policy';
 import { DEFAULT_NOTIFY_PREFS, type NotifyPrefsDto } from '../../../shared/types';
 import { sendPushAll } from '../agenda/webpush';
@@ -46,6 +47,8 @@ export interface Delivery {
 export async function notifyMe(env: Env, deps: AppDeps, body: string, path = '/tasks'): Promise<Delivery> {
   const now = deps.now();
   const id = newId('ntf');
+  // 랭 5.0(R50-04): 프라이버시 모드면 잠금 화면·카톡에 내용이 보이지 않게 가린다(내용은 랭 안에서 확인)
+  if ((await modePolicy(env, now)).maskNotify) body = '새 알림이 있어요(프라이버시 모드 — 랭에서 확인)';
   try {
     await run(env.DB, `INSERT INTO notifications (id, body, url, created_at) VALUES (?,?,?,?)`, id, body.slice(0, 500), path, now.toISOString());
   } catch (err) {

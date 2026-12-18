@@ -1,5 +1,6 @@
 // R45-04 알림 보내기: Agenda 알람이 deliverAlerts 를 부르고, 바로 보내야 하는 쪽(작업 결과·루틴·Claude)은 sendAlert 를 부른다.
 // 실제 채널은 기존 notifyMe(웹 푸시·카카오 나에게) 하나. 롤백 플래그가 꺼지면 예전 경로(legacy)를 그대로 탄다.
+import { holds, modePolicy } from '../personal/modes';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
 import { featureOn } from '../lib/features';
@@ -81,7 +82,13 @@ export async function deliverAlerts(env: Env, deps: AppDeps): Promise<AlertDeliv
   const quiet = isQuietHour(now, prefs);
   const bundle: Row[] = [];
   let count = await sentToday(env, now);
+  // 랭 5.0(R50-04): 집중·수면·회의·업무 모드 동안 보류(끝날 때 유효한 것만 요약)
+  const policy = await modePolicy(env, now);
   for (const r of await all<Row>(env.DB, `SELECT * FROM alert_items WHERE status = 'open' AND delivered_at IS NULL ORDER BY priority, first_at LIMIT 50`)) {
+    if (holds(policy, r.priority, EXPLICIT_KINDS.has(r.kind))) {
+      rep.held++;
+      continue;
+    }
     const pref = await kindPref(env, r.kind);
     const d = decide({ priority: r.priority, explicit: EXPLICIT_KINDS.has(r.kind), muted: pref.muted, snoozedUntil: null, now, quiet, p0AtNight: prefs.criticalAtNight, sentToday: count });
     if (d === 'send') {
@@ -118,7 +125,8 @@ export async function nextAlertAt(env: Env, now: Date): Promise<number> {
   if (!(await alertsOn(env).catch(() => false))) return Infinity;
   const snooze = await first<{ t: string | null }>(env.DB, `SELECT MIN(snooze_until) AS t FROM alert_items WHERE status = 'snoozed'`);
   let t = snooze?.t ? new Date(snooze.t).getTime() : Infinity;
-  const pending = await all<{ priority: string; kind: string }>(env.DB, `SELECT priority, kind FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND priority IN ('P0','P1','P2') LIMIT 50`);
+  const policy = await modePolicy(env, now);
+  const pending = (await all<{ priority: string; kind: string }>(env.DB, `SELECT priority, kind FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND priority IN ('P0','P1','P2') LIMIT 50`)).filter((p) => !holds(policy, p.priority, EXPLICIT_KINDS.has(p.kind)));
   if (pending.length) {
     const prefs = await getNotifyPrefs(env);
     if (isQuietHour(now, prefs) && !pending.some((p) => EXPLICIT_KINDS.has(p.kind) || (p.priority === 'P0' && prefs.criticalAtNight))) t = Math.min(t, quietEndAt(now, prefs.quietEnd).getTime());
@@ -146,6 +154,7 @@ export async function sendAlert(env: Env, deps: AppDeps, c: AlertCandidate, lega
   const now = deps.now();
   const prefs = await getNotifyPrefs(env);
   const pref = await kindPref(env, row.kind);
+  if (holds(await modePolicy(env, now), row.priority, EXPLICIT_KINDS.has(row.kind))) return 'queued';
   const d = decide({ priority: row.priority, explicit: EXPLICIT_KINDS.has(row.kind), muted: pref.muted, snoozedUntil: null, now, quiet: isQuietHour(now, prefs), p0AtNight: prefs.criticalAtNight, sentToday: await sentToday(env, now) });
   if (d === 'send') {
     await deliverOne(env, deps, row, PATH[row.kind] ?? '/today');

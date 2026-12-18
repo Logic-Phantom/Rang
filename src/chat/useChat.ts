@@ -1,4 +1,5 @@
 // 대화 상태: SSE 이벤트를 메시지·얼굴 상태·승인 카드로 바꾼다.
+import { refreshModes } from '@/lib/modes';
 import { isEcho, voiceApprovalCheck, VOICE_REFUSAL_TEXT } from '@shared/voice';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DialogStateDto } from '@shared/dialog';
@@ -146,6 +147,8 @@ export function useChat(opts: { tts: boolean }) {
                 break;
               case 'done':
                 patch(rid, (m) => ({ ...m, pending: false }));
+                // 랭 5.0(R50-04): "집중할게"·"회의 끝" 같은 말이 모드를 바꿨을 수 있다
+                void refreshModes();
                 break;
             }
           },

@@ -1885,3 +1885,8 @@ html.face-debug .stage {
   padding: 12px 14px;
   margin: 12px 0;
 }
+
+/* R50-04: 상단 모드 표시 */
+.mode-tag {
+  text-decoration: none;
+}
