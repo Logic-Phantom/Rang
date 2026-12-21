@@ -5,7 +5,9 @@ import { approvalTarget } from '@shared/voice';
 //  2) 바로 뒤가 글자로 이어지면 다른 낱말로 본다("랭킹", "랭크", "랭스" ✕).
 //     단 부르는 말끝 "아/야"와 쉼표·공백·문장 끝은 허용한다("랭아", "랭, ", "랭 ").
 //  3) 음성 인식이 영문으로 받아 적는 경우("Rang", "Lang")도 같은 규칙으로 본다.
-const WAKE = /^\s*(?:랭(?:아|야)?|rang|lang)(?=$|[\s,.!?~…·])[\s,.!?~…·]*/i;
+//  4) "랭"은 흔한 낱말이 아니라 "렝·냉·랑·랜"으로 잘못 적히기 쉽다. "렝"은 그대로, 나머지는 부르는 말끝 "아/야"가 붙을 때만 받는다
+//     ("냉 커피", "랜 선" ✕).
+const WAKE = /^\s*(?:[랭렝](?:아|야)?|[냉랑랜](?:아|야)|rang|lang)(?=$|[\s,.!?~…·])[\s,.!?~…·]*/i;
 
 export interface WakeMatch {
   matched: boolean;
@@ -17,6 +19,25 @@ export function matchWake(transcript: string): WakeMatch {
   const m = WAKE.exec(transcript);
   if (!m) return { matched: false, command: '' };
   return { matched: true, command: transcript.slice(m[0].length).trim() };
+}
+
+/** 인식 후보 여러 개 중 하나라도 호출이면 인정한다(앞 후보 우선) */
+export function matchWakeAny(transcripts: string[]): WakeMatch {
+  for (const t of transcripts) {
+    const m = matchWake(t.trim());
+    if (m.matched) return m;
+  }
+  return { matched: false, command: '' };
+}
+
+/** 받아쓰기 조각 합치기. 안드로이드 크롬은 뒤 조각에 앞 내용을 통째로 다시 담아 보내므로 그때는 이어 붙이지 않고 바꾼다 */
+export function joinResults(parts: string[]): string {
+  let out = '';
+  for (const p of parts) {
+    const prev = out.trim();
+    out = prev && p.trim().startsWith(prev) ? p : out + p;
+  }
+  return out;
 }
 
 // ---------------- 음성 승인 ----------------

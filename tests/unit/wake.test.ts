@@ -1,7 +1,7 @@
 // 호출어 "랭" 오탐 측정. 결과는 docs/DECISIONS.md D-06 에 기록한다.
 import { matchWake } from '../../src/voice/wake';
 
-// 호출이 아닌 문장 20개(랭킹·랭크처럼 앞소리가 같은 말, 문장 중간의 '랭', 비슷한 소리)
+// 호출이 아닌 문장 23개(랭킹·랭크처럼 앞소리가 같은 말, 문장 중간의 '랭', 비슷한 소리)
 export const NEGATIVE = [
   '랭킹 좀 보여줘',
   '랭크 게임 하자',
@@ -23,6 +23,9 @@ export const NEGATIVE = [
   'Language exchange tonight',
   'Ranger 시리즈 재밌어',
   '빵 사러 가자',
+  '냉 커피 한 잔',
+  '랜 선 뽑아',
+  '랑 같이 가자',
 ];
 
 export const POSITIVE: [string, string][] = [
@@ -32,14 +35,16 @@ export const POSITIVE: [string, string][] = [
   ['랭, 고정비 알려줘', '고정비 알려줘'],
   ['랭 내일 7시에 깨워줘', '내일 7시에 깨워줘'],
   ['랭야 날씨 어때', '날씨 어때'],
+  ['냉아 날씨 어때', '날씨 어때'],
+  ['렝 오늘 일정', '오늘 일정'],
   ['Rang what time', 'what time'],
   ['  랭아… 청약 있어?', '청약 있어?'],
 ];
 
 describe('호출어 판정', () => {
-  it('오탐 문장 20개에 반응하지 않는다(오탐률 0/20)', () => {
+  it('오탐 문장 23개에 반응하지 않는다(오탐률 0/23)', () => {
     const fp = NEGATIVE.filter((s) => matchWake(s).matched);
-    expect(NEGATIVE).toHaveLength(20);
+    expect(NEGATIVE).toHaveLength(23);
     expect(fp).toEqual([]);
   });
 
