@@ -163,7 +163,21 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 633KB gzip) |
 | `npm audit` | 0건 |
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
-| **미확인** | 운영 배포 |
+| 운영 배포 | 2026-12-22 `e1a287d4`, DB 변경 없음 |
+
+## 랭 MCP, 앱마다 도구 고르기 (2026-12-22, 브랜치 `feat/mcp-clients`, 배포 전)
+- **이유**: 뮤즈처럼 다른 회사의 AI 앱을 연결하면 자료가 그 회사로 간다. 지금까지는 연결하면 읽기 도구 네 개가 모두 열렸다.
+- **내용**: 승인 화면에서 앱마다 허용할 도구를 고른다(기본은 모두 꺼짐, D-65). 고르지 않은 도구는 보이지 않고 불러도 거부된다. 설정 화면에 앱별 허용 목록을 보여 준다. 이미 연결된 앱은 그대로다. 도구가 내보내는 필드 표와 뮤즈 연결 조사 결과를 [MCP](docs/MCP.md)에 적었다.
+- **주요 파일**: `worker/src/mcp/server.ts`·`tools.ts`, `src/app/McpSection.tsx`, `shared/types.ts`, `tests/integration/mcp.test.ts`
+
+| 항목 | 결과 (2026-12-22, 로컬) |
+|---|---|
+| `npm test` | **729 통과 · 실패 0 · 미실행 1**(새 테스트 4개) |
+| `npm run typecheck` · `npm run lint` | 오류 0 |
+| `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 634KB gzip) |
+| `npm run check:screens` | 32건 통과, 외부 호출 0건(첫 실행은 브라우저 탭이 멈춰 다시 실행) |
+| 승인 화면 | 360·1280px 에서 가로 넘침 없음 |
+| **미확인** | 운영 배포, 실제 claude.ai 연결, 뮤즈 연결(공식 문서에 OAuth 지원 설명이 없음) |
 
 ## 검증 결과 (2026-12-18, 로컬, Rang 6.0)
 | 항목 | 결과 |

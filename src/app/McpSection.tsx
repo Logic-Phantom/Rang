@@ -1,4 +1,4 @@
-// 설정 → Claude 에서 랭 읽기(MCP, D-63): 주소와 연결된 앱을 보여 주고 끊는다. 연결은 Claude 쪽에서 시작한다
+// 설정 → 다른 AI 앱에서 랭 읽기(MCP, D-63): 주소와 연결된 앱을 보여 주고 끊는다. 연결은 앱 쪽에서 시작한다
 import { useEffect, useState } from 'react';
 import type { McpStatusDto } from '@shared/types';
 import { COPY } from '@/copy';
@@ -42,6 +42,7 @@ export function McpSection({ onMsg }: { onMsg: (m: string) => void }) {
           <p className="break">
             {c.name} <span className="mono note">{T.mcpFrom(c.domain)}</span>
           </p>
+          <p className="note">{T.mcpTools(c.tools)}</p>
           <p className="mono note">{T.mcpWhen(kstDate(c.createdAt), c.expiresAt && kstDate(c.expiresAt))}</p>
           <div className="actions">
             {confirm === c.id ? (
