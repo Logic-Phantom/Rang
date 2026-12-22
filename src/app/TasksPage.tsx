@@ -323,7 +323,7 @@ function ClaudeSection({ jobs }: { jobs: ClaudeJobDto[] }) {
                     </a>
                   )}
                   {j.status !== 'done' && j.status !== 'queued' && j.status !== 'running' && (
-                    <a className="btn" href={`https://claude.ai/new?q=${encodeURIComponent(j.prompt)}`} target="_blank" rel="noopener noreferrer">
+                    <a className="btn" href={j.askUrl} target="_blank" rel="noopener noreferrer">
                       {COPY.tasks.claudeAsk} ↗
                     </a>
                   )}

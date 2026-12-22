@@ -382,6 +382,8 @@ export interface ClaudeJobDto {
   executor: ClaudeExecutor;
   /** 클라우드 세션 주소(claude.ai 만) */
   sessionUrl: string | null;
+  /** claude.ai 에서 다시 묻기. 개인 내용이 있으면 질문을 넣지 않은 새 대화 주소 */
+  askUrl: string;
 }
 export interface ClaudeRunnerStatusDto {
   /** 러너 토큰이 설정돼 있는가(없으면 claude.ai 링크만) */

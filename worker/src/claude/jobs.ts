@@ -56,6 +56,7 @@ export const jobDto = (r: ClaudeJobRow): ClaudeJobDto => ({
   finishedAt: r.finished_at,
   executor: r.executor,
   sessionUrl: r.session_url,
+  askUrl: claudeAskUrl(r.prompt),
 });
 function safeSources(json: string): SourceChip[] {
   try {
