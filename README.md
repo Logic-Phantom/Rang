@@ -151,6 +151,20 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 운영 반영 | 배포 `eb25c24b`, KV `OAUTH_KV` 자동 생성. 로그인 없는 `/mcp` 는 401, OAuth 안내 주소 2개는 200 |
 | **미확인** | claude.ai 커넥터 연결, 실제 Workers CPU 시간 |
 
+## 개인정보 검사 보강 · 개발 의존성 갱신 (2026-12-22, 브랜치 `fix/privacy-checks`)
+- **이유**: 일반 분류가 전화번호·이메일과 "USD 20.00", "5억" 같은 금액을 놓쳤고, 작업함의 "claude.ai 에서 다시 묻기" 링크가 검사 없이 질문을 주소에 넣었다.
+- **내용**: 연락처·금액 규칙 보강, 다시 묻기 주소를 서버에서 검사해 만듦(D-64). 개발 의존성 보안 경고 11건은 `npm audit fix` 로 정리(잠금 파일만 변경, wrangler 4.176.2).
+- **주요 파일**: `worker/src/privacy/policy.ts`, `worker/src/claude/jobs.ts`, `shared/types.ts`, `src/app/TasksPage.tsx`
+
+| 항목 | 결과 (2026-12-22, 로컬) |
+|---|---|
+| `npx vitest run`(2묶음) | **725 통과 · 실패 0 · 미실행 1**(새 테스트 2개) |
+| `npm run typecheck` · `npm run lint` | 오류 0 |
+| `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 633KB gzip) |
+| `npm audit` | 0건 |
+| `npm run check:screens` | 32건 통과, 외부 호출 0건 |
+| **미확인** | 운영 배포 |
+
 ## 검증 결과 (2026-12-18, 로컬, Rang 6.0)
 | 항목 | 결과 |
 |---|---|

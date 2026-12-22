@@ -80,6 +80,17 @@ describe('R41-03 개인정보 정책', () => {
     expect(claudeAskUrl(`내 계좌 ${FAKE.account} 확인`)).toBe('https://claude.ai/new');
     expect(Object.keys(POLICY.sw_cache)).toHaveLength(0);
   });
+  it('연락처와 여러 금액 표기를 놓치지 않는다', () => {
+    for (const s of ['010-1234-5678 누구 번호야', '01012345678 스팸인지', 'hong@example.com 이 누구야']) {
+      expect(classifyText(s), s).toContain('identifier');
+      expect(egress('gemini', s).allowed, s).toBe(false);
+      expect(claudeAskUrl(s), s).toBe('https://claude.ai/new');
+    }
+    for (const s of ['USD 20.00 결제', '$20 환율', '집값 5억', '3만 5천원', '3천만 모으기', '300엔', '20유로']) expect(classifyText(s), s).toContain('financial');
+  });
+  it('돈이 아닌 큰 수와 낱말은 일반 질문으로 둔다', () => {
+    for (const s of ['지구는 45억 년 됐어?', '인구 3천만 명인 나라', '헌법 3조 알려줘', 'V8 엔진 원리', '유로 2024 우승국', '2024 유로 축구 우승국', '4기통 2엔진 비행기']) expect(classifyText(s), s).toEqual(['general']);
+  });
   it('로그: 가짜 식별자가 원문으로 남지 않는다', () => {
     const line = logSafe(`fail ${FAKE.rrn} ${FAKE.card} ${FAKE.account} Bearer ${FAKE.token}`, 1000);
     for (const v of [FAKE.rrn, FAKE.card, '110-123-456789', FAKE.token]) expect(line).not.toContain(v);

@@ -37,10 +37,11 @@ export const POLICY: Record<Destination, Partial<Record<DataClass, Decision>>> =
 };
 
 const LIFE_WORDS = /(구독|보험|계약|반품|보증|영수증|주문|배송|택배|결제|청구|카드값|월세|관리비|생일|기념일|병원|진료|처방|약\s*먹|주소|집\s*주소|연락처|전화번호|이메일)/;
-const MONEY = /(\d[\d,]*\s*(원|만\s*원|달러|USD|KRW|\$))|(₩\s*\d)/;
+/** "USD 20.00", "$20", "3만 5천원", "5억"까지 금액으로 본다. "45억 년", "3천만 명"처럼 돈이 아닌 큰 수는 뺀다 */
+const MONEY = /(?:[₩$€¥]|\b(?:USD|KRW|EUR|JPY))\s*\d|\d[\d,.]*\s*(?:(?:조|억|만|천|백)\s*(?:\d[\d,.]*\s*)?)*(?:원|달러|엔(?![진트드터딩])|유로(?!파|\s*(?:\d|축구|컵|대회))|USD|KRW|EUR|JPY|\$)|\d[\d,.]*\s*(?:억|천만|백만)(?!\s*(?:년|명|개|광년|마리|살|번|배|km|㎞|킬로|톤|화소|대|회|건|분의))/i;
 const PERSONAL = /(내|나의|우리\s*(집|엄마|아빠|가족)|제\s|저의|내가\s|나한테|기억|저번에|지난번)/;
 
-/** 전화번호·이메일. 다른 목적지에서는 업체 대표번호 때문에 남기지만, 클라우드로는 보내지 않는다 */
+/** 전화번호·이메일. 식별 번호로 분류해 외부 AI·클라우드·URL 로 자동 전달하지 않는다 */
 export const CONTACT = /(?<!\d)(?:\+?82[- ]?|0)\d{1,2}[- .]?\d{3,4}[- .]?\d{4}(?!\d)|[\w.+-]+@[\w-]+\.[\w.]+/;
 
 /** 글의 데이터 분류(가장 민감한 것들). 규칙만, AI 없음 */
@@ -49,6 +50,7 @@ export function classifyText(text: string, declared: DataClass[] = []): DataClas
   const s = scrubSensitive(text);
   if (s.found.some((f) => /인증번호|비밀번호|토큰/.test(f))) out.add('credential');
   if (s.found.some((f) => !/인증번호|비밀번호|토큰/.test(f))) out.add('identifier');
+  if (CONTACT.test(text)) out.add('identifier');
   if (MONEY.test(text)) out.add('financial');
   if (LIFE_WORDS.test(text)) out.add('life');
   if (PERSONAL.test(text)) out.add('conversation');
@@ -71,7 +73,7 @@ const CLASS_LABEL: Record<DataClass, string> = { general: '일반', conversation
 
 /** 목적지로 보내기 전 검사. 분류 중 가장 엄격한 결정을 따른다 */
 export function egress(dest: Destination, text: string, declared: DataClass[] = []): EgressResult {
-  const classes = classifyText(text, dest === 'claude_routine' && CONTACT.test(text) ? [...declared, 'identifier'] : declared);
+  const classes = classifyText(text, declared);
   const rank: Record<Decision, number> = { allow: 0, mask: 1, deny: 2 };
   let decision: Decision = 'allow';
   let worst: DataClass | null = null;
