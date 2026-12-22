@@ -1,6 +1,6 @@
 # 랭 MCP (읽기 전용)
 
-Claude 앱(claude.ai)과 Claude Code 에서 랭의 자료를 읽는다. 결정은 [DECISIONS](DECISIONS.md) D-63. **아직 배포하지 않았다.**
+Claude 앱(claude.ai)과 Claude Code 에서 랭의 자료를 읽는다. 결정은 [DECISIONS](DECISIONS.md) D-63. 2026-12-22 배포(`eb25c24b`). claude.ai 커넥터 연결은 아직 확인하지 않았다.
 
 ## 도구 4개
 | 이름 | 주는 것 | 빼는 것 |
