@@ -12,16 +12,19 @@
   "name": "rang",
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-11-01",
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: MCP 로그인 때 앱 정보 문서(CIMD)를 안전하게 읽기 위해 필요
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": { "enabled": true },
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/share-target"]
+    "run_worker_first": ["/api/*", "/share-target", "/mcp", "/authorize", "/oauth/*", "/.well-known/oauth-*"]
   },
   "triggers": { "crons": [] },
   "ai": { "binding": "AI" },
+  // MCP 연결(OAuth) 저장소. id 가 없으면 처음 배포할 때 wrangler 가 만들어 연결한다
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "durable_objects": {
     "bindings": [{ "name": "AGENDA", "class_name": "Agenda" }]
   },
@@ -58,6 +61,7 @@
       "name": "rang-demo",
       // 데모는 Workers AI 를 붙이지 않는다(외부 호출·무료 한도 사용 없음). 규칙 경로와 대체 안내만 동작.
       "durable_objects": { "bindings": [] },
+      "kv_namespaces": [{ "binding": "OAUTH_KV" }],
       "vars": {
         "APP_MODE": "demo",
         "PUBLIC_BASE_URL": "http://localhost:5173",

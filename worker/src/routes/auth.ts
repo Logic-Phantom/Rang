@@ -17,7 +17,7 @@ import { SESSION_COOKIE, clientKey, cookieOptions, createSession, destroyAllSess
 export const SETTINGS_KEY = 'user.settings';
 const loginSchema = z.object({ password: z.string().min(1).max(200), remember: z.boolean().optional() });
 
-async function rateLimited(c: AppContext, key: string, limit: number, now: Date): Promise<boolean> {
+export async function rateLimited(c: AppContext, key: string, limit: number, now: Date): Promise<boolean> {
   const since = new Date(now.getTime() - 15 * 60_000).toISOString();
   await run(c.env.DB, `DELETE FROM login_attempts WHERE at < ?`, since);
   const n = (await first<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM login_attempts WHERE client_key = ? AND at >= ?`, key, since))?.n ?? 0;

@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { COPY } from '@/copy';
 import { face, useFaceQr, useFaceState } from '@/face/controller';
 import { ApiError, api, setCsrf } from '@/lib/api';
-import { navigate } from '@/lib/router';
 import { FaceStage } from './FaceStage';
+import { goNext } from '@/lib/router';
 import { fmtLeft, safeNext, usePoll, useSecondsLeft } from './pairing';
 import { refreshSession } from './session';
 
@@ -75,7 +75,7 @@ export function Login({ demo }: { demo: boolean }) {
         setPair(null);
         face.qrHide(QR_OWNER);
         await refreshSession();
-        navigate(next, true);
+        goNext(next);
       } else if (r.status === 'expired') endQr(COPY.pair.expired);
       else if (r.status === 'denied') endQr(COPY.pair.denied);
     } catch (err) {
@@ -98,7 +98,7 @@ export function Login({ demo }: { demo: boolean }) {
       await api('/api/auth/login', { method: 'POST', body: { password, remember } });
       await refreshSession();
       face.set('idle');
-      navigate(next, true);
+      goNext(next);
     } catch (err) {
       setError((err as Error).message);
       face.set('alert');

@@ -5,7 +5,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { useSavingMode } from '@/chat/useChat';
 import { COPY } from '@/copy';
 import { face } from '@/face/controller';
-import { navigate, useRoute } from '@/lib/router';
+import { goNext, navigate, useRoute } from '@/lib/router';
 import { Console } from './Console';
 import { Login } from './Login';
 import { PairApprovePage, PairClaimPage } from './PairPage';
@@ -53,7 +53,7 @@ export function App() {
       navigate(next ? `/login?next=${encodeURIComponent(next)}` : '/login', true);
     }
     if (session?.authenticated && route === '/login')
-      navigate(safeNext(new URLSearchParams(location.search).get('next')) ?? '/', true);
+      goNext(safeNext(new URLSearchParams(location.search).get('next')) ?? '/');
   }, [session, route]);
 
   // 승인 대기·장애가 있으면 얼굴의 기본 상태를 경고로 둔다

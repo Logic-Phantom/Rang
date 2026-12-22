@@ -4,7 +4,8 @@ import { ZodError } from 'zod';
 import { defaultDeps, type AppDeps, type Env } from './env';
 import { AppError, errorBody } from './lib/http';
 import { CryptoConfigError } from './security/crypto';
-import { allowedOrigins, type AppVars } from './security/session';
+import { allowedOrigins, type AppContext, type AppVars } from './security/session';
+import { authorize, mcpFetch } from './mcp/server';
 import { apiRoutes } from './routes/api';
 import { authRoutes } from './routes/auth';
 import { pairPublicRoutes } from './routes/pair';
@@ -41,6 +42,9 @@ export function createApp(deps: AppDeps = defaultDeps) {
   );
   // 공유 대상(랭 4.0): 서비스 워커가 먼저 가로챈다. 워커가 없을 때만 여기로 온다 → 내용은 받지 않고 생활 화면으로
   app.post('/share-target', (c) => c.redirect('/life', 303));
+  // MCP(D-63): 세션이 아니라 OAuth 토큰으로 들어온다. 승인 화면(/authorize)만 로그인 세션을 쓴다
+  app.on(['GET', 'POST'], '/authorize', (c) => authorize(c as AppContext, deps));
+  for (const path of ['/mcp', '/oauth/*', '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource/*']) app.all(path, (c) => mcpFetch(c as AppContext, deps));
   app.route('/', authRoutes(deps));
   app.route('/', pairPublicRoutes(deps));
   app.route('/', apiRoutes(deps));

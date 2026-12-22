@@ -52,6 +52,7 @@ async function voiceBody(req: Request): Promise<{ voice: boolean; transcript: st
 async function sessionKey(c: AppContext): Promise<string | null> {
   return sessionKeyOf(c);
 }
+import { mcpDisconnect, mcpStatus } from '../mcp/server';
 import { callbackAuthorized, readLimited, routineStatus } from '../claude/routine';
 import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
@@ -302,6 +303,12 @@ export function apiRoutes(deps: AppDeps) {
   app.get('/api/claude/status', async (c) => {
     const now = deps.now();
     return c.json({ ok: true, data: { ...(await runnerOnline(c.env, now)), cloud: await routineStatus(c.env, now) } });
+  });
+  // ---------------- MCP 연결(D-63) ----------------
+  app.get('/api/mcp/status', async (c) => c.json({ ok: true, data: await mcpStatus(c.env) }));
+  app.post('/api/mcp/connections/:id/disconnect', async (c) => {
+    await mcpDisconnect(c.env, deps, z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).parse(c.req.param('id')));
+    return c.json({ ok: true, data: await mcpStatus(c.env) });
   });
   app.get('/api/claude/jobs', async (c) => c.json({ ok: true, data: await listJobs(c.env, 20) }));
 

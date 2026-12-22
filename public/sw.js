@@ -38,6 +38,8 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  // MCP 연결 승인 화면은 서버가 그린다. 끊겼을 때 앱 껍데기로 바꾸지 않는다
+  if (url.pathname === '/authorize') return;
   // 화면 이동: 네트워크 우선, 끊기면 껍데기
   if (e.request.mode === 'navigate') {
     e.respondWith(fetch(e.request).catch(() => caches.match('/')));

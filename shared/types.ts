@@ -393,6 +393,22 @@ export interface ClaudeRunnerStatusDto {
   cloud: { enabled: boolean; left: number; limit: number };
 }
 
+// ---------------- MCP 연결(D-63) ----------------
+export interface McpConnectionDto {
+  id: string;
+  name: string;
+  /** 앱을 만든 곳(확인된 도메인). 확인할 수 없으면 null */
+  domain: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+}
+export interface McpStatusDto {
+  enabled: boolean;
+  /** Claude 에 넣을 주소 */
+  url: string | null;
+  connections: McpConnectionDto[];
+}
+
 // ---------------- 내 정보(D-29) ----------------
 export type KnowledgeSourceKey = 'portfolio' | 'blog' | 'github' | 'morningbrief' | 'hq' | 'gdrive';
 export interface KnowledgeStatusDto {
