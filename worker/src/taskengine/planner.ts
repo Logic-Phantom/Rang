@@ -7,7 +7,7 @@ import { addUsage } from '../agent/repo';
 import { budgetState } from '../agent/loop';
 import { estimateNeurons, workersAiChat } from '../agent/providers/workersAi';
 import { urlsIn } from '../research/compare';
-import { runnerOnline } from '../claude/jobs';
+import { claudeTarget } from '../claude/routine';
 import { fromKst, kstParts } from '../lib/time';
 import type { PlanInput, PlanStepInput } from './store';
 
@@ -123,7 +123,7 @@ const topicOf = (t: string) =>
 /** 웹 정보를 모으는 단계: URL 이 있으면 안전 읽기 비교, 없고 PC 러너가 켜져 있으면 Claude(승인), 아니면 직접 찾도록 안내 */
 function gatherSteps(c: TemplateCtx, what: string): PlanStepInput[] {
   if (c.urls.length) return [{ title: `${what} 공개 자료 비교`, tool: 'research_compare', args: { topic: topicOf(c.text) } }];
-  if (c.runner) return [{ title: `${what} 웹에서 찾기(PC 의 Claude)`, tool: 'claude_ask', args: { prompt: topicOf(c.text) } }];
+  if (c.runner) return [{ title: `${what} 웹에서 찾기(Claude)`, tool: 'claude_ask', args: { prompt: topicOf(c.text) } }];
   return [{ title: `${what} 직접 찾을 곳 안내`, tool: 'web_handoff', args: { title: `${what} 찾아보기`, purpose: topicOf(c.text), mode: 'search' } }];
 }
 
@@ -215,7 +215,7 @@ export function goalSchedulePlan(goalTitle: string, now: Date, minutes = 120): P
 
 export async function rulePlan(env: Env, deps: AppDeps, text: string, template: Template): Promise<PlanInput> {
   const now = deps.now();
-  const c: TemplateCtx = { text, now, urls: urlsIn(text).slice(0, 5), runner: (await runnerOnline(env, now)).online };
+  const c: TemplateCtx = { text, now, urls: urlsIn(text).slice(0, 5), runner: (await claudeTarget(env, now, 'web')) !== null };
   return { title: template.title(c), taskType: template.type, steps: validatePlan(template.steps(c)).steps, deadline: deadlineFrom(text, now) };
 }
 
@@ -225,7 +225,7 @@ export async function aiPlan(env: Env, deps: AppDeps, text: string): Promise<{ p
   const budget = await budgetState(env, now);
   if (budget.saving) return { plan: null, reason: 'saving' };
   if (!env.AI) return { plan: null, reason: 'no_ai' };
-  const runner = (await runnerOnline(env, now)).online;
+  const runner = (await claudeTarget(env, now, 'web')) !== null;
   const tools = [...PLANNABLE]
     .filter((n) => runner || n !== 'claude_ask')
     .map((n) => getTool(n))

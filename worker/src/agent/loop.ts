@@ -24,6 +24,7 @@ function topic(word: string): string {
   if (c < 0xac00 || c > 0xd7a3) return '은(는)';
   return (c - 0xac00) % 28 ? '은' : '는';
 }
+import { claudeTarget, enqueueCloudJob, RoutineUnavailable } from '../claude/routine';
 import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline, RunnerPrivacyBlocked } from '../claude/jobs';
 import { askLinkEvent, claudePrompt } from './tools/claude';
 import { aboutMeMatch } from '../knowledge/knowledge';
@@ -147,10 +148,13 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // ---- ① 규칙 기반 ----
-  // 랭 데이터로 답할 수 없는 검색·조사(웹): PC 의 Claude 가 켜져 있으면 승인 없이 바로 묻고 대화에 답한다(읽기만, D-28)
-  if (parsed.kind === 'tool' && parsed.tool === 'claude_ask' && (await runnerOnline(env, now)).online) {
-    yield* askClaude(ctx, claudePrompt(input.text) || input.text);
-    return;
+  // 랭 데이터로 답할 수 없는 검색·조사(웹): PC 의 Claude 가 켜져 있으면(꺼져 있으면 Claude 클라우드로) 승인 없이 바로 묻고 대화에 답한다(읽기만, D-28)
+  if (parsed.kind === 'tool' && parsed.tool === 'claude_ask') {
+    const target = await claudeTarget(env, now, 'web');
+    if (target) {
+      yield* askClaude(ctx, claudePrompt(input.text) || input.text, target);
+      return;
+    }
   }
   if (parsed.kind === 'tool') {
     yield* executeAndAnswer(ctx, parsed.tool, parsed.args, 'rules');
@@ -158,8 +162,9 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // ---- 일반 지식 질문 → PC 의 Claude(켜져 있으면, 웹으로 확인) → 아니면 Gemini(개인 데이터 없음) ----
+  // 클라우드는 하루 횟수가 적어 여기에는 쓰지 않는다(검색·조사를 부탁한 말에만)
   if (isGeneralQuestion(input.text) && (await runnerOnline(env, now)).online) {
-    yield* askClaude(ctx, input.text);
+    yield* askClaude(ctx, input.text, 'pc');
     return;
   }
   if (isGeneralQuestion(input.text) && !budget.geminiSaving && env.GEMINI_API_KEY) {
@@ -186,27 +191,31 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
 }
 
 /**
- * PC 의 Claude 에게 바로 묻고(웹 검색·읽기만) 대화창에서 답을 기다린다.
+ * Claude(PC 또는 클라우드)에게 바로 묻고(웹 검색·읽기만) 대화창에서 답을 기다린다.
  * 기다리는 동안 몇 초마다 상태를 보내 연결을 살려 두고, 시간이 넘으면 "끝나면 알림"으로 넘긴다(결과는 작업함·알림).
  */
-async function* askClaude(ctx: ToolContext, prompt: string): AsyncGenerator<ChatEvent> {
+async function* askClaude(ctx: ToolContext, prompt: string, target: 'pc' | 'cloud'): AsyncGenerator<ChatEvent> {
   const { env, deps } = ctx;
   let jobId: string;
   try {
-    jobId = await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
+    jobId = target === 'cloud' ? await enqueueCloudJob(env, deps, { taskId: null, prompt }) : await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
   } catch (err) {
-    if (!(err instanceof RunnerPrivacyBlocked)) throw err;
+    const noCloud = err instanceof RoutineUnavailable;
+    if (!(err instanceof RunnerPrivacyBlocked) && !noCloud) throw err;
     yield { type: 'state', state: 'speaking' };
-    yield { type: 'delta', text: `${err.message} 개인 자료는 랭 안에서만 처리해요.` };
+    yield { type: 'delta', text: noCloud ? `${err.message} claude.ai 에서 바로 물어볼 수 있어요.` : `${(err as Error).message} 개인 자료는 랭 안에서만 처리해요.` };
+    if (noCloud) yield askLinkEvent(prompt);
     yield { type: 'done', provider: 'rules' };
     return;
   }
+  // 클라우드는 러너처럼 계속 묻는 쪽이 없다 → 회신이 없을 때 시간 초과로 닫도록 알람을 맞춘다
+  if (target === 'cloud') await pokeAgenda(env).catch(() => undefined);
   const waitMs = Math.max(0, Number(env.CLAUDE_WAIT_MS ?? INLINE_WAIT_MS));
   const every = Math.min(4000, Math.max(50, waitMs / 4));
   const started = Date.now();
   let job = await getJob(env, jobId);
   while (job && (job.status === 'queued' || job.status === 'running') && Date.now() - started < waitMs) {
-    yield { type: 'state', state: 'working', tool: job.status === 'running' ? 'Claude · 찾는 중' : 'Claude · 묻는 중' };
+    yield { type: 'state', state: 'working', tool: job.executor === 'cloud' ? 'Claude 클라우드 · 찾는 중' : job.status === 'running' ? 'Claude · 찾는 중' : 'Claude · 묻는 중' };
     await new Promise((r) => setTimeout(r, every));
     job = await getJob(env, jobId);
   }
@@ -365,8 +374,9 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
       }
       messages.push({ role: 'assistant', content: res.text || '', name: undefined });
       const ask = res.toolCalls.find((c) => c.name === 'claude_ask');
-      if (ask && (await runnerOnline(env, deps.now())).online) {
-        yield* askClaude(ctx, claudePrompt(ctx.userText) || ctx.userText);
+      const target = ask ? await claudeTarget(env, deps.now(), 'web') : null;
+      if (target) {
+        yield* askClaude(ctx, claudePrompt(ctx.userText) || ctx.userText, target);
         return;
       }
       for (const call of res.toolCalls.slice(0, 2)) {

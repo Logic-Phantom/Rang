@@ -304,7 +304,7 @@ function ClaudeSection({ jobs }: { jobs: ClaudeJobDto[] }) {
               <summary>
                 <span className="line-main">{j.prompt}</span>
                 <span className="line-meta mono" data-state={j.status}>
-                  {COPY.tasks.claudeMode[j.mode]} · {CLAUDE_JOB_STATUS_LABEL[j.status]}
+                  {COPY.tasks.claudeMode[j.mode]} · {j.status === 'running' ? `${COPY.tasks.claudeExecutor[j.executor]} 중` : `${COPY.tasks.claudeExecutor[j.executor]} · ${CLAUDE_JOB_STATUS_LABEL[j.status]}`}
                 </span>
                 <span className="line-time mono">{fmt(j.finishedAt ?? j.createdAt)}</span>
               </summary>
@@ -317,6 +317,11 @@ function ClaudeSection({ jobs }: { jobs: ClaudeJobDto[] }) {
                       {s.label} ↗
                     </a>
                   ))}
+                  {j.sessionUrl && (
+                    <a className="btn" href={j.sessionUrl} target="_blank" rel="noopener noreferrer">
+                      {COPY.tasks.claudeSession} ↗
+                    </a>
+                  )}
                   {j.status !== 'done' && j.status !== 'queued' && j.status !== 'running' && (
                     <a className="btn" href={`https://claude.ai/new?q=${encodeURIComponent(j.prompt)}`} target="_blank" rel="noopener noreferrer">
                       {COPY.tasks.claudeAsk} ↗

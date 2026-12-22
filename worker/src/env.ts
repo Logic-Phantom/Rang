@@ -36,6 +36,8 @@ export interface Env {
   /** 하루 예산 */
   NEURON_DAILY_LIMIT?: string;
   GEMINI_DAILY_LIMIT?: string;
+  /** Claude 클라우드(루틴)에 하루(KST)에 맡길 수 있는 횟수. 기본 5, 0이면 끔 */
+  CLAUDE_ROUTINE_DAILY_LIMIT?: string;
   /** 대화창에서 Claude 답을 기다리는 시간(ms, 시험용으로 0). 기본 INLINE_WAIT_MS */
   CLAUDE_WAIT_MS?: string;
   /** MorningBrief state 브랜치의 랭 내보내기 위치 */
@@ -63,6 +65,9 @@ export interface Env {
   RANG_DISPATCH_TOKEN?: string;
   /** PC 러너(scripts/claude-runner.mjs)가 Claude 맡기기 줄에 들어오는 토큰. 없으면 맡기기를 끄고 claude.ai 링크만 준다 */
   RANG_RUNNER_TOKEN?: string;
+  /** PC 가 꺼져 있을 때 웹 조사를 맡길 Claude 루틴의 호출 주소와 토큰. 하나라도 없으면 클라우드 맡기기를 끈다(docs/CLAUDE_ROUTINE.md) */
+  CLAUDE_ROUTINE_FIRE_URL?: string;
+  CLAUDE_ROUTINE_TOKEN?: string;
   /** 랭 4.1: 외부 무료 스케줄러가 감시 엔드포인트를 부를 때 쓰는 비밀(Authorization: Bearer). 없으면 외부 감시 끔 */
   RANG_WATCH_SECRET?: string;
   GEMINI_API_KEY?: string;

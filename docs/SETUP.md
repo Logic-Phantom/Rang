@@ -31,10 +31,11 @@ npx wrangler d1 create rang
 | `RANG_LINK_SECRET` | `npm run secret:keygen` (AutoMateHQ에도 같은 값) | HQ 쓸 때 |
 | `RANG_DISPATCH_TOKEN` | GitHub fine-grained 토큰, 대상 저장소 Actions 쓰기 | 재실행 쓸 때 |
 | `RANG_RUNNER_TOKEN` | 32자 넘는 무작위 값. PC 러너(`~/.rang/runner.json`)와 같은 값 | Claude 맡기기 쓸 때(3-2) |
+| `CLAUDE_ROUTINE_FIRE_URL`, `CLAUDE_ROUTINE_TOKEN` | claude.ai 루틴의 API 트리거에서 발급 | PC 가 꺼져 있을 때도 맡기려면([CLAUDE_ROUTINE](CLAUDE_ROUTINE.md)) |
 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` | 카카오 개발자 콘솔의 **새 앱**(기존 앱 변경 금지) | 카카오 쓸 때 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud 콘솔 OAuth 클라이언트(아래 3-1) | 캘린더 쓸 때 |
 
-선택 vars(없으면 기본값): `GOOGLE_CALENDAR_ID`(기본 `primary`), `RESEARCH_DAILY_FETCH_LIMIT`(조사 하루 URL 읽기 수, 기본 30).
+선택 vars(없으면 기본값): `GOOGLE_CALENDAR_ID`(기본 `primary`), `RESEARCH_DAILY_FETCH_LIMIT`(조사 하루 URL 읽기 수, 기본 30), `CLAUDE_ROUTINE_DAILY_LIMIT`(클라우드 맡기기 하루 횟수, 기본 5).
 
 ```powershell
 npx wrangler secret put ADMIN_PASSWORD_HASH
@@ -76,7 +77,7 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 5. 로그인할 때 자동으로 켜기(이 PC 에 등록함): 작업 스케줄러 작업 **"Rang Claude Runner"** — 로그온할 때, 창 없이 `node scripts/claude-runner.mjs` 실행, 실패하면 5분 간격으로 3번까지 다시, 중복 실행 안 함. 로그는 `%USERPROFILE%\.rang\runner.log`(시작할 때마다 새로 씀).
    - 지금 상태: `Get-ScheduledTask -TaskName "Rang Claude Runner"` · 끄기: `Disable-ScheduledTask -TaskName "Rang Claude Runner"` · 지우기: `Unregister-ScheduledTask -TaskName "Rang Claude Runner"`
    - 저장소 위치(`C:\dev\Rang`)나 node 경로가 바뀌면 작업을 다시 등록한다.
-- 끄면: 맡긴 일은 30분 뒤 만료되고 알림이 온다. 그동안 랭은 claude.ai 링크만 준다.
+- 끄면: 맡긴 일은 30분 뒤 만료되고 알림이 온다. 그동안 웹 조사는 Claude 클라우드가 하고(설정했을 때, [CLAUDE_ROUTINE](CLAUDE_ROUTINE.md)), 아니면 claude.ai 링크만 준다.
 
 ## 4. 배포 (사용자 승인 후)
 ```powershell

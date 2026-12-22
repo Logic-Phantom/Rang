@@ -52,6 +52,7 @@ async function voiceBody(req: Request): Promise<{ voice: boolean; transcript: st
 async function sessionKey(c: AppContext): Promise<string | null> {
   return sessionKeyOf(c);
 }
+import { callbackAuthorized, readLimited, routineStatus } from '../claude/routine';
 import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
@@ -86,6 +87,8 @@ export function apiRoutes(deps: AppDeps) {
     if (p.startsWith('/api/auth/login') || p === '/api/auth/session' || p === '/api/auth/logout' || p === '/api/health' || p === '/api/kakao/callback' || p === '/api/calendar/callback') return next();
     // PC 러너: 로그인 세션 대신 RANG_RUNNER_TOKEN 으로만 들어온다(아래 각 경로에서 검사)
     if (p.startsWith('/api/claude/runner/')) return next();
+    // Claude 루틴 회신: 작업마다 만든 1회용 토큰으로만(아래 경로에서 검사)
+    if (/^\/api\/claude\/routine\/[^/]+\/result$/.test(p)) return next();
     // 랭 4.1 외부 감시: RANG_WATCH_SECRET 으로만(routes/rang41.ts)
     if (p === WATCH_EXTERNAL_PATH) return next();
     return requireSession(deps.now)(c, next);
@@ -279,7 +282,27 @@ export function apiRoutes(deps: AppDeps) {
     if (r === 'conflict') throw conflict('이미 끝났거나 취소된 작업입니다.');
     return c.json({ ok: true, data: null });
   });
-  app.get('/api/claude/status', async (c) => c.json({ ok: true, data: await runnerOnline(c.env, deps.now()) }));
+  // 루틴(클라우드)의 결과 회신. 본문은 신뢰할 수 없는 자료로만 저장한다(finishJob·cleanSources)
+  app.post('/api/claude/routine/:id/result', async (c) => {
+    const id = c.req.param('id');
+    if (!(await callbackAuthorized(c.env, deps.now(), id, c.req.header('authorization')))) return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: '회신 토큰이 맞지 않습니다.' } }, 401);
+    const raw = await readLimited(c.req.raw);
+    if (raw === null) return c.json({ ok: false, error: { code: 'TOO_LARGE', message: '회신이 너무 큽니다.' } }, 413);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw badRequest('JSON 이 아닙니다.');
+    }
+    const r = await finishJob(c.env, deps, id, runnerResult.parse(parsed), 'cloud');
+    if (r !== 'ok') throw conflict('이미 끝났거나 취소된 작업입니다.');
+    await audit(c.env.DB, deps.now(), 'claude.routine_result', id);
+    return c.json({ ok: true, data: null });
+  });
+  app.get('/api/claude/status', async (c) => {
+    const now = deps.now();
+    return c.json({ ok: true, data: { ...(await runnerOnline(c.env, now)), cloud: await routineStatus(c.env, now) } });
+  });
   app.get('/api/claude/jobs', async (c) => c.json({ ok: true, data: await listJobs(c.env, 20) }));
 
   // ---------------- 내 정보(D-29) ----------------

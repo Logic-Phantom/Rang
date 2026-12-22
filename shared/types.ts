@@ -357,6 +357,8 @@ export interface DailyPlanDto {
 
 // ---------------- Claude 맡기기(D-28) ----------------
 export type ClaudeMode = 'web' | 'chrome';
+/** 누가 처리하나: 내 PC 의 러너 | Claude 클라우드(루틴) */
+export type ClaudeExecutor = 'pc' | 'cloud';
 export type ClaudeJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'expired' | 'cancelled';
 export const CLAUDE_JOB_STATUS_LABEL: Record<ClaudeJobStatus, string> = {
   queued: '기다리는 중',
@@ -377,6 +379,9 @@ export interface ClaudeJobDto {
   error: string | null;
   createdAt: string;
   finishedAt: string | null;
+  executor: ClaudeExecutor;
+  /** 클라우드 세션 주소(claude.ai 만) */
+  sessionUrl: string | null;
 }
 export interface ClaudeRunnerStatusDto {
   /** 러너 토큰이 설정돼 있는가(없으면 claude.ai 링크만) */
@@ -384,6 +389,8 @@ export interface ClaudeRunnerStatusDto {
   /** 최근 90초 안에 PC 러너가 물어왔는가 */
   online: boolean;
   seenAt: string | null;
+  /** PC 가 꺼져 있을 때 대신 쓰는 Claude 클라우드(루틴): 설정 여부와 오늘 남은 횟수 */
+  cloud: { enabled: boolean; left: number; limit: number };
 }
 
 // ---------------- 내 정보(D-29) ----------------
