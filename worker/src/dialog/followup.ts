@@ -30,6 +30,12 @@ function amount(n: string, unit: string): number | null {
   return unit === '시간' ? v * 60 : v;
 }
 
+/** "더 뒤로"처럼 얼마나인지 말하지 않은 옮기기. 짐작하지 않고 되묻는다 */
+export function vagueShift(raw: string): 'later' | 'earlier' | null {
+  const m = /^(?:(?:그|이|저)\s*(?:거|것|일정|약속)\s*)?(?:(?:조금|좀)\s*)?(?:더\s*)?(?:조금\s*)?(뒤로|늦게|늦춰|앞으로|앞당겨|일찍)\s*(?:미뤄|옮겨|당겨|해)?\s*(?:줘|주세요|줄래)?(?:요)?[.!?~\s]*$/.exec(raw.trim());
+  return m ? (/(뒤로|늦)/.test(m[1]!) ? 'later' : 'earlier') : null;
+}
+
 const N = '(\\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)';
 
 export function parseFollowUp(raw: string): FollowUp | null {

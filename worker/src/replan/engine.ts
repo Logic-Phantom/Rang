@@ -33,12 +33,13 @@ const toH = (mer: string | undefined, h: number) => {
 };
 
 /** "내일 13~18시에 3시간 잡아줘", "금요일 오후 1시부터 6시까지 블로그 작업 2시간 반 나눠서" → 요청. 모르면 null(지어내지 않음) */
-export function parseReplan(text: string, now: Date, buffers: BufferPrefs): ReplanRequest | { missing: string } | null {
+/** explicit: 재계획 칸에서 직접 넣은 말이라 "잡아 줘" 같은 동사가 없어도 받는다 */
+export function parseReplan(text: string, now: Date, buffers: BufferPrefs, explicit = false): ReplanRequest | { missing: string } | null {
   const dur = /(\d+(?:\.\d+)?)\s*시간(\s*반)?|(\d+)\s*분\s*(?:동안|짜리|간)?(?=\s*(?:잡|확보|비워|넣|블록|작업|$))/.exec(text);
   const range = new RegExp(`${MER}\\s*(\\d{1,2})\\s*(?:시)?\\s*(?:~|-|–|부터|에서)\\s*${MER}\\s*(\\d{1,2})\\s*시`).exec(text);
   // 범위("13~18시")가 있어야 재계획. 한 시각만 말한 "내일 3시에 1시간 회의 잡아줘"는 일정 등록이 맡는다
   if (!range) return null;
-  if (!/(잡아|확보|비워|넣어|블록|배치|자리)/.test(text)) return null;
+  if (!explicit && !/(잡아|확보|비워|넣어|블록|배치|자리)/.test(text)) return null;
   if (!dur) return { missing: '얼마나 필요한지(예: 3시간)' };
   const durationMin = dur[1] ? Math.round(Number(dur[1]) * 60 + (dur[2] ? 30 : 0)) : Number(dur[3]);
   if (!(durationMin >= 10 && durationMin <= 12 * 60)) return { missing: '필요한 시간(10분~12시간)' };

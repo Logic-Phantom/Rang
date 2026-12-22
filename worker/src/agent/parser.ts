@@ -159,6 +159,10 @@ function parseOne(text: string, now: Date): Parsed {
   const mem = /^(?:랭아?,?\s*)?기억\s*해\s*(?:줘|둬|두세요|주세요)?\s*[:：,]?\s*(.+)$/.exec(text);
   if (mem && mem[1]!.trim().length > 1) return { kind: 'tool', tool: 'memory_propose', args: { text: mem[1]!.trim() }, intent: 'memory_save' };
 
+  // "나 땅콩 알레르기 있어 기억해 줘" — 뒤에 붙여 말해도 같은 확인 카드. "방금 말한 거"처럼 가리키기만 하는 말은 뺀다
+  const memTail = text.length <= 80 ? /^(?:랭아?,?\s*)?(.{4,}?)(?:라고|다는\s*거|는\s*거|인\s*거)?[\s,.]*(?:꼭\s*|좀\s*)?기억\s*해\s*(?:줘|둬|줘요|두세요|주세요)[.!~\s]*$/.exec(text) : null;
+  if (memTail && !/^(이|그|저|방금|아까|지금)\s*(거|것|말|내용|대화|한|말한)/.test(memTail[1]!)) return { kind: 'tool', tool: 'memory_propose', args: { text: memTail[1]!.trim() }, intent: 'memory_save' };
+
   // 반복 루틴: "매일/평일/매주 …마다" + 요청. 목록·멈춤·삭제는 아래 규칙이 맡는다
   if (ROUTINE_RE.test(text) && /(알려|알림|보내|정리|챙겨|만들어|등록|해\s*줘|해줘|줘$|깨워)/.test(text) && !/(루틴|반복\s*알림).{0,12}(뭐|목록|보여|멈춰|중지|재개|삭제|지워|건너뛰|켜|꺼)/.test(text)) {
     return { kind: 'tool', tool: 'routine_create', args: { text }, intent: 'routine_create' };

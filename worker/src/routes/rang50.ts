@@ -83,7 +83,7 @@ export function rang50Routes(app: App50, deps: AppDeps) {
   // ---------------- R50-02 일정 재계획 ----------------
   app.post('/api/replan/propose', async (c) => {
     const b = z.object({ text: z.string().min(1).max(300) }).parse(await c.req.json());
-    const r = parseReplan(b.text, deps.now(), await getBuffers(c.env));
+    const r = parseReplan(b.text, deps.now(), await getBuffers(c.env), true);
     if (!r) throw badRequest('범위와 필요한 시간을 함께 말해 주세요. 예: 내일 13~18시에 3시간');
     if ('missing' in r) throw badRequest(`${r.missing}를 알려 주세요.`);
     return c.json({ ok: true, data: await propose(c.env, deps, r) });
