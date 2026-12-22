@@ -369,6 +369,7 @@ function ClaudeSection() {
       <p className="note">{T.claudeLead}</p>
       {st?.seenAt && <p className="mono note">{T.claudeSeen(kstDate(st.seenAt, true))}</p>}
       {st && !st.online && <p className="note">{T.claudeHowTo}</p>}
+      {st && <p className="note">{st.cloud.enabled ? T.claudeCloudOn(st.cloud.left, st.cloud.limit) : T.claudeCloudOff}</p>}
     </Section>
   );
 }

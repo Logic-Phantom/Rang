@@ -6,7 +6,7 @@ import { scrubSensitive } from '../life/sensitive';
 import { redact } from '../security/redact';
 
 export type DataClass = 'general' | 'conversation' | 'memory' | 'life' | 'financial' | 'identifier' | 'credential';
-export type Destination = 'gemini' | 'workers_ai' | 'pc_runner' | 'pc_runner_approved' | 'web_link' | 'url_query' | 'log' | 'analytics' | 'kakao' | 'sw_cache' | 'backup';
+export type Destination = 'gemini' | 'workers_ai' | 'pc_runner' | 'pc_runner_approved' | 'claude_routine' | 'web_link' | 'url_query' | 'log' | 'analytics' | 'kakao' | 'sw_cache' | 'backup';
 export type Decision = 'allow' | 'mask' | 'deny';
 
 /** 정책표(여기만 고친다). 없는 칸은 deny */
@@ -20,6 +20,8 @@ export const POLICY: Record<Destination, Partial<Record<DataClass, Decision>>> =
   // 사용자가 승인 카드로 직접 맡긴 요청: 자기 말(개인 맥락·생활 낱말)은 보내되, 식별 번호는 가리고 비밀은 금지.
   // 저장된 생활 기록·기억 원문은 이 경로로 붙이지 않는다(요청 문장만)
   pc_runner_approved: { general: 'allow', conversation: 'allow', life: 'allow', financial: 'allow', identifier: 'mask' },
+  // Claude 클라우드(루틴): 내 PC 밖에서 돌고 대화 기록이 claude.ai 에 남는다. 승인 카드를 거쳤어도 일반 내용만
+  claude_routine: { general: 'allow' },
   // 웹 링크(조사·가격 페이지 열기): 공개 주소만
   web_link: { general: 'allow' },
   // URL 쿼리 문자열: 공개 낱말만
@@ -37,6 +39,9 @@ export const POLICY: Record<Destination, Partial<Record<DataClass, Decision>>> =
 const LIFE_WORDS = /(구독|보험|계약|반품|보증|영수증|주문|배송|택배|결제|청구|카드값|월세|관리비|생일|기념일|병원|진료|처방|약\s*먹|주소|집\s*주소|연락처|전화번호|이메일)/;
 const MONEY = /(\d[\d,]*\s*(원|만\s*원|달러|USD|KRW|\$))|(₩\s*\d)/;
 const PERSONAL = /(내|나의|우리\s*(집|엄마|아빠|가족)|제\s|저의|내가\s|나한테|기억|저번에|지난번)/;
+
+/** 전화번호·이메일. 다른 목적지에서는 업체 대표번호 때문에 남기지만, 클라우드로는 보내지 않는다 */
+const CONTACT = /(?<!\d)(?:\+?82[- ]?|0)\d{1,2}[- .]?\d{3,4}[- .]?\d{4}(?!\d)|[\w.+-]+@[\w-]+\.[\w.]+/;
 
 /** 글의 데이터 분류(가장 민감한 것들). 규칙만, AI 없음 */
 export function classifyText(text: string, declared: DataClass[] = []): DataClass[] {
@@ -61,12 +66,12 @@ export interface EgressResult {
   reason: string | null;
 }
 
-const DEST_LABEL: Record<Destination, string> = { gemini: '외부 AI(Gemini)', workers_ai: 'Workers AI', pc_runner: 'PC 러너', pc_runner_approved: 'PC 러너', web_link: '웹 링크', url_query: 'URL', log: '로그', analytics: '분석', kakao: '카카오', sw_cache: '기기 캐시', backup: '백업' };
+const DEST_LABEL: Record<Destination, string> = { gemini: '외부 AI(Gemini)', workers_ai: 'Workers AI', pc_runner: 'PC 러너', pc_runner_approved: 'PC 러너', claude_routine: 'Claude 클라우드', web_link: '웹 링크', url_query: 'URL', log: '로그', analytics: '분석', kakao: '카카오', sw_cache: '기기 캐시', backup: '백업' };
 const CLASS_LABEL: Record<DataClass, string> = { general: '일반', conversation: '개인 대화', memory: '기억', life: '생활 정보', financial: '금액', identifier: '식별 번호', credential: '비밀번호·인증번호' };
 
 /** 목적지로 보내기 전 검사. 분류 중 가장 엄격한 결정을 따른다 */
 export function egress(dest: Destination, text: string, declared: DataClass[] = []): EgressResult {
-  const classes = classifyText(text, declared);
+  const classes = classifyText(text, dest === 'claude_routine' && CONTACT.test(text) ? [...declared, 'identifier'] : declared);
   const rank: Record<Decision, number> = { allow: 0, mask: 1, deny: 2 };
   let decision: Decision = 'allow';
   let worst: DataClass | null = null;

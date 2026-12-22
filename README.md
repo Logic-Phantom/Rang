@@ -26,7 +26,7 @@
 - **기억**: 랭이 "기억할까요?" 카드를 띄우고 승인한 것만 저장. 화면에서 수정·삭제·고정. 2.0: 분류·중요도·만료일, 중복은 새로 만들지 않고 충돌("오이 좋아해" ↔ "오이 싫어해")은 바꿀지 묻는다, 조사 붙은 말 검색.
 - **알림**: Durable Object 알람 하나 → 페이로드 없는 웹 푸시 / 카카오 "나에게 보내기". 리마인더·루틴·실행 확인·변화 감지도 같은 알람이 처리한다.
 - **나에 대해**: 포트폴리오·기술 블로그·GitHub 공개 저장소·지난 브리핑/HQ 기록을 6시간마다 모아 “내가 만든 앱 뭐 있어?”, “내 블로그에 MCP 글 있어?”에 답함(D-29, 설정 → 내 정보 출처).
-- **Claude 맡기기**: 랭 데이터로 답할 수 없는 질문은 PC 러너(`npm run runner`)가 켜져 있으면 이 PC 의 Claude Code 가 웹에서 찾아 대화창에 바로 답함(크롬 모드는 A3 승인). 꺼져 있으면 claude.ai 에서 바로 묻는 링크(D-28).
+- **Claude 맡기기**: 랭 데이터로 답할 수 없는 질문은 PC 러너(`npm run runner`)가 켜져 있으면 이 PC 의 Claude Code 가 웹에서 찾아 대화창에 바로 답함(크롬 모드는 A3 승인). PC 가 꺼져 있으면 웹 조사는 Claude 클라우드(루틴)가 대신 찾고(하루 5번, 일반 내용만, D-62), 그것도 안 되면 claude.ai 에서 바로 묻는 링크(D-28). 클라우드는 **아직 배포·설정 전**이다([CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md)).
 - **음성**: 마이크 길게 누르기, 앱이 열려 있을 때 웨이크워드 “랭”, 음성으로 물으면 음성으로 답(TTS 입 모양 연동). 답한 뒤 8초 동안은 “랭” 없이 이어 말하기, 음성으로 만든 승인 카드는 “승인”/“거절”로 처리(A1~A3, 2분 안, D-26).
 - **PWA**: 홈 화면 설치, 앱 셸 오프라인.
 
@@ -120,6 +120,20 @@ docs          HANDOFF · ARCHITECTURE · DECISIONS · PRIVACY · SETUP · DESIGN
 
 ## 스택
 Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Workers(Hono 4, zod 4) · D1 · Durable Objects · Workers AI · Gemini(일반 질문만) · vitest. AutoMateHQ와 같은 뼈대.
+
+## Claude 클라우드 맡기기 (2026-12-22, 브랜치 `feat/claude-routine`, 배포 전)
+- **이유**: PC 가 꺼져 있으면 웹 조사를 맡길 수 없었다. 내 Claude 구독의 루틴으로 보내면 추가 비용 없이 PC 없이도 찾는다.
+- **흐름**: PC 러너가 켜져 있으면 지금처럼 PC. 꺼져 있고 웹 조사면 루틴 호출 → 루틴이 작업마다 만든 1회용 토큰으로 결과를 회신 → 대화·작업함·알림. 크롬 모드와 일반 상식 질문은 클라우드로 보내지 않는다.
+- **제한**: 하루 5번(`CLAUDE_ROUTINE_DAILY_LIMIT`), 같은 질문은 한 번만, 30분 안에 회신이 없으면 실패로 닫고 다시 부르지 않는다. 개인 자료·금액·전화번호·이메일이 있으면 보내지 않는다.
+- **주요 파일**: `worker/src/claude/routine.ts`(신규), `worker/src/claude/jobs.ts`, `worker/src/privacy/policy.ts`, `worker/src/routes/api.ts`, `worker/migrations/0013_claude_routine.sql`(열 4개 추가만), `src/app/TasksPage.tsx`, `src/app/SettingsPage.tsx`. 결정은 [DECISIONS](docs/DECISIONS.md) D-62.
+
+| 항목 | 결과 (2026-12-22, 로컬) |
+|---|---|
+| `npm test` | **703 통과 · 실패 0 · 미실행 1**(새 테스트 16개: 회신 인증·만료·재사용, 하루 한도, 중복, 개인정보 차단, 호출 실패·시간 초과) |
+| `npm run typecheck` · `npm run lint` | 오류 0 |
+| `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 473.5KB gzip) |
+| `npm run check:screens` | 32건 통과, 외부 호출 0건. 작업함·설정 360·1280px 가로 넘침 0 |
+| **미확인** | 실제 루틴 호출과 회신, 원격 D1 `0013`, 배포 |
 
 ## 검증 결과 (2026-12-18, 로컬, Rang 6.0)
 | 항목 | 결과 |
@@ -265,6 +279,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] **Rang 3.0 운영 반영**: 원격 D1 `0006_rang3.sql` → 배포 `382fc29c`(2026-12-17)
 - [x] `feat/rang-3.0` 을 main 에 병합(PR #3, 2026-12-17). 카톡 알림 문구 정리(`141ff1d`, 배포 `4deb460a`)
 - [x] **Rang 6.0 운영 반영**: 원격 D1 `0009`~`0012` → 배포 `e060cb8f`(2026-12-18), main 병합
+- [ ] **Claude 클라우드 맡기기**: 루틴 만들기 → `CLAUDE_ROUTINE_FIRE_URL`, `CLAUDE_ROUTINE_TOKEN` 등록 → 원격 D1 `0013` → 배포 → PC 러너를 끄고 질문 1건 확인([CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
 - [ ] **Rang 6.0 남은 운영 확인**(휴대폰 등): [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md) 순서대로
 - [ ] **Rang 2.0 운영 미확인 항목**(3.0 과 별개로 확인): 실제 GitHub run 추적, 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 알림 실제 수신
 
