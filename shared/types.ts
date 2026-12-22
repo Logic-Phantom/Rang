@@ -401,6 +401,8 @@ export interface McpConnectionDto {
   name: string;
   /** 앱을 만든 곳(확인된 도메인). 확인할 수 없으면 null */
   domain: string | null;
+  /** 이 앱에 허용한 도구의 이름(화면용) */
+  tools: string[];
   createdAt: string;
   expiresAt: string | null;
 }

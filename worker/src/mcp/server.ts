@@ -11,7 +11,7 @@ import { tooMany } from '../lib/http';
 import { audit } from '../lib/kv';
 import { rateLimited } from '../routes/auth';
 import { allowedOrigins, clientKey, loadSession, SESSION_COOKIE, type AppContext } from '../security/session';
-import { createRangMcpServer } from './tools';
+import { allowedTools, createRangMcpServer, MCP_TOOL_LABEL, MCP_TOOL_NAMES } from './tools';
 
 export const MCP_SCOPE = 'rang:read';
 /** 랭은 사용자가 한 명이다 */
@@ -75,13 +75,14 @@ export async function mcpFetch(c: AppContext, deps: AppDeps): Promise<Response> 
     return s.as.fetch(c.req.raw, c.env, executionCtx(c));
   }
   const host = new URL(s.url).hostname;
-  const handler = createMcpHandler(() => createRangMcpServer(c.env, deps), { route: '/mcp', corsOptions: false, allowedHostnames: [host], allowedOriginHostnames: [host], onerror: (err) => console.error('mcp_handler_failed', err.name) });
-  return new OAuthResourceServer<Env, { userId: string }>({
+  // 연결마다 허용한 도구가 달라 서버도 그 연결의 목록으로 만든다
+  const handler = (tools: unknown) => createMcpHandler(() => createRangMcpServer(c.env, deps, allowedTools(tools)), { route: '/mcp', corsOptions: false, allowedHostnames: [host], allowedOriginHostnames: [host], onerror: (err) => console.error('mcp_handler_failed', err.name) });
+  return new OAuthResourceServer<Env, { userId: string; tools?: string[] }>({
     resourceMetadata: s.resourceMetadata,
     requiredScopes: [MCP_SCOPE],
     validateToken: (env) => (resource, token) => s.as.validateToken(resource, token, env),
     handler: {
-      fetch: async (request, env, ctx) => (ctx.auth.scope.includes(MCP_SCOPE) ? handler(request, env, ctx as never) : insufficientScope(ctx.auth, [MCP_SCOPE])),
+      fetch: async (request, env, ctx) => (ctx.auth.scope.includes(MCP_SCOPE) ? handler(ctx.props.tools)(request, env, ctx as never) : insufficientScope(ctx.auth, [MCP_SCOPE])),
     },
   }).fetch(c.req.raw, c.env, executionCtx(c));
 }
@@ -100,7 +101,7 @@ function page(body: string, status: number, headers = new Headers()): Response {
     `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>랭 연결</title><style>
 :root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#000;color:#f4f4f4;font:16px/1.6 Pretendard,system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
 main{width:min(100%,480px);padding:24px}h1{font-size:22px;line-height:1.35;margin:0 0 16px}p,ul{margin:0 0 12px;color:#c8c8c8}ul{padding-left:20px}b{color:#f4f4f4}.box{border:1px solid #f4f4f4;padding:12px;color:#f4f4f4}
-form{display:flex;gap:8px;margin-top:20px}button{flex:1;min-height:48px;border:1px solid #c8c8c8;background:#000;color:#f4f4f4;font:inherit;cursor:pointer}button[value=approve]{background:#f4f4f4;color:#000}button:focus-visible,a:focus-visible{outline:2px solid #f4f4f4;outline-offset:3px}a{color:#f4f4f4}
+fieldset{border:0;margin:0 0 12px;padding:0}legend{padding:0;margin-bottom:4px;color:#f4f4f4}label{display:flex;gap:12px;align-items:center;min-height:44px;color:#c8c8c8}input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:#f4f4f4}.row{display:flex;gap:8px;margin-top:20px}button{flex:1;min-height:48px;border:1px solid #c8c8c8;background:#000;color:#f4f4f4;font:inherit;cursor:pointer}button[value=approve]{background:#f4f4f4;color:#000}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #f4f4f4;outline-offset:3px}a{color:#f4f4f4}
 </style></head><body><main>${body}</main></body></html>`,
     { status, headers },
   );
@@ -110,9 +111,10 @@ function consentBody(d: ConsentDescription, handle: string): string {
   return `<h1>${esc(d.clientName)}에서 랭을 읽게 할까요?</h1>
 <p>${d.clientDomain ? `만든 곳: <b>${esc(d.clientDomain)}</b>` : '스스로 등록한 앱이라 이름을 확인할 수 없습니다.'}<br>연결 정보를 받을 곳: <b>${esc(d.redirectHost)}</b></p>
 ${d.redirectIsLoopback ? '<p class="box">이 컴퓨터에서 실행 중인 앱으로 연결됩니다. 방금 직접 시작한 연결일 때만 허용하세요.</p>' : ''}
-<p>볼 수 있는 것</p><ul><li>오늘 브리핑(고정비와 금액 제외)</li><li>다가오는 일정의 제목과 시각</li><li>HQ 상태</li><li>랭 작업과 결과(개인 자료가 섞이면 상태만)</li></ul>
-<p>바꾸거나 지울 수 없습니다. 설정에서 언제든 끊을 수 있습니다.</p>
-<form method="post" action="/authorize"><input type="hidden" name="handle" value="${esc(handle)}"><button name="decision" value="deny">거절</button><button name="decision" value="approve">허용</button></form>`;
+<form method="post" action="/authorize"><input type="hidden" name="handle" value="${esc(handle)}">
+<fieldset><legend>보여 줄 것을 고르세요</legend>${MCP_TOOL_NAMES.map((n) => `<label><input type="checkbox" name="tool" value="${n}">${MCP_TOOL_LABEL[n]}</label>`).join('')}</fieldset>
+<p>고른 자료는 이 앱을 만든 회사로 전송됩니다. 앱이 바꾸거나 지울 수는 없습니다. 설정에서 언제든 끊을 수 있고, 고른 것을 바꾸려면 끊고 다시 연결하세요.</p>
+<div class="row"><button name="decision" value="deny">거절</button><button name="decision" value="approve">허용</button></div></form>`;
 }
 const problem = (text: string, status = 400) => page(`<h1>연결하지 못했습니다</h1><p>${esc(text)}</p><p><a href="/">랭으로 가기</a></p>`, status);
 
@@ -146,14 +148,18 @@ export async function authorize(c: AppContext, deps: AppDeps): Promise<Response>
       await audit(c.env.DB, now, 'mcp.deny', null);
       return new Response(null, { status: 302, headers: denied.headers });
     }
+    const picked = form.getAll('tool').map(String);
+    const tools = MCP_TOOL_NAMES.filter((n) => picked.includes(n));
+    // 승인 요청을 쓰기 전에 막아, 뒤로 가서 고르고 다시 허용할 수 있게 한다
+    if (tools.length === 0) return problem('보여 줄 것을 하나 이상 골라야 합니다. 뒤로 가서 고른 뒤 다시 허용하세요.');
     const approved = await oauth.approveConsent(c.req.raw, handle, { scope: [MCP_SCOPE, 'offline_access'] });
     const d = await oauth.describeConsent(approved.request);
     const { redirectTo } = await oauth.completeAuthorization({
       request: approved.request,
       userId: USER,
-      metadata: { name: d.clientName.slice(0, 80), domain: d.clientDomain ?? null },
+      metadata: { name: d.clientName.slice(0, 80), domain: d.clientDomain ?? null, tools },
       scope: approved.request.scope,
-      props: { userId: USER },
+      props: { userId: USER, tools },
     });
     await audit(c.env.DB, now, 'mcp.connect', d.clientDomain ?? d.clientName.slice(0, 80));
     approved.headers.set('Location', redirectTo);
@@ -174,8 +180,8 @@ export async function mcpStatus(env: Env): Promise<McpStatusDto> {
   if (!s) return { enabled: false, url: null, connections: [] };
   const { items } = await s.as.getOAuthApi(env).listUserGrants(USER);
   const connections = items.map((g): McpConnectionDto => {
-    const m = (g.metadata ?? {}) as { name?: string; domain?: string | null };
-    return { id: g.id, name: m.name ?? '이름 없음', domain: m.domain ?? null, createdAt: new Date(g.createdAt * 1000).toISOString(), expiresAt: g.expiresAt ? new Date(g.expiresAt * 1000).toISOString() : null };
+    const m = (g.metadata ?? {}) as { name?: string; domain?: string | null; tools?: string[] };
+    return { id: g.id, name: m.name ?? '이름 없음', domain: m.domain ?? null, tools: allowedTools(m.tools).map((n) => MCP_TOOL_LABEL[n]), createdAt: new Date(g.createdAt * 1000).toISOString(), expiresAt: g.expiresAt ? new Date(g.expiresAt * 1000).toISOString() : null };
   });
   return { enabled: true, url: s.url, connections: connections.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
 }

@@ -1,7 +1,7 @@
 // 랭 MCP(D-63) 통합 시험: 실제 앱 + 공식 OAuth 라이브러리 + 메모리 KV. 외부 호출 없음.
 import { createHash, randomBytes } from 'node:crypto';
 import { ACCESS_TTL_S, IDLE_TTL_S, mcpOAuth } from '../../worker/src/mcp/server';
-import { MCP_LIMIT_10MIN, MCP_TOOL_NAMES } from '../../worker/src/mcp/tools';
+import { allowedTools, MCP_LIMIT_10MIN, MCP_TOOL_LABEL, MCP_TOOL_NAMES } from '../../worker/src/mcp/tools';
 import { bytesToBase64, encryptSecret } from '../../worker/src/security/crypto';
 import { createAgentTask, setStep, transition, getSteps } from '../../worker/src/taskengine/store';
 import { connectCalendar, fakeGcal, GCAL_ENV } from '../helpers/fakeGcal';
@@ -28,7 +28,7 @@ async function setup(opts: Parameters<typeof createHarness>[0] = {}) {
 const cookiesOf = (res: Response) => res.headers.getSetCookie().map((c) => c.split(';')[0]!).join('; ');
 let session = '';
 /** 브라우저처럼 세션 쿠키와 동의 쿠키를 함께 보낸다 */
-async function browser(h: H, method: string, path: string, o: { cookie?: string; form?: Record<string, string>; origin?: string | null } = {}) {
+async function browser(h: H, method: string, path: string, o: { cookie?: string; form?: Record<string, string> | [string, string][]; origin?: string | null } = {}) {
   return h.app.request(`${BASE}${path}`, { method, headers: { ...(o.cookie ? { Cookie: o.cookie } : {}), ...(o.form && o.origin !== null ? { Origin: o.origin ?? BASE } : {}), ...(o.form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) }, body: o.form ? new URLSearchParams(o.form).toString() : undefined }, h.env);
 }
 async function loginCookie(h: H) {
@@ -43,13 +43,13 @@ async function token(h: H, form: Record<string, string>) {
   const res = await h.app.request(`${BASE}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() }, h.env);
   return { status: res.status, body: (await res.json()) as { access_token: string; refresh_token: string; scope: string; error?: string } };
 }
-async function connect(h: H, clientId: string) {
+async function connect(h: H, clientId: string, tools: readonly string[] = MCP_TOOL_NAMES) {
   session = await loginCookie(h);
   const verifier = randomBytes(32).toString('base64url');
   const pageRes = await browser(h, 'GET', authUrl(clientId, verifier), { cookie: session });
   const html = await pageRes.text();
   const handle = /name="handle" value="([^"]+)"/.exec(html)![1]!;
-  const ok = await browser(h, 'POST', '/authorize', { cookie: `${session}; ${cookiesOf(pageRes)}`, form: { handle, decision: 'approve' } });
+  const ok = await browser(h, 'POST', '/authorize', { cookie: `${session}; ${cookiesOf(pageRes)}`, form: [['handle', handle], ['decision', 'approve'], ...tools.map((t): [string, string] => ['tool', t])] });
   const back = new URL(ok.headers.get('location')!);
   const t = await token(h, { grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier });
   return { ...t.body, status: t.status, html, pageRes, back };
@@ -137,11 +137,11 @@ describe('MCP 인증', () => {
     const denied = await browser(h, 'POST', '/authorize', { cookie: a.cookie, form: { handle: a.handle, decision: 'deny' } });
     expect(new URL(denied.headers.get('location')!).searchParams.get('error')).toBe('access_denied');
     const b = await open();
-    for (const origin of ['https://evil.example', null]) expect((await browser(h, 'POST', '/authorize', { cookie: b.cookie, form: { handle: b.handle, decision: 'approve' }, origin })).status).toBe(403);
+    for (const origin of ['https://evil.example', null]) expect((await browser(h, 'POST', '/authorize', { cookie: b.cookie, form: { handle: b.handle, decision: 'approve', tool: 'hq_status' }, origin })).status).toBe(403);
     // 동의 쿠키가 없는 다른 브라우저
-    expect((await browser(h, 'POST', '/authorize', { cookie: session, form: { handle: b.handle, decision: 'approve' } })).status).toBe(400);
-    expect((await browser(h, 'POST', '/authorize', { cookie: b.cookie, form: { handle: b.handle, decision: 'approve' } })).status).toBe(302);
-    expect((await browser(h, 'POST', '/authorize', { cookie: b.cookie, form: { handle: b.handle, decision: 'approve' } })).status).toBe(400);
+    expect((await browser(h, 'POST', '/authorize', { cookie: session, form: { handle: b.handle, decision: 'approve', tool: 'hq_status' } })).status).toBe(400);
+    expect((await browser(h, 'POST', '/authorize', { cookie: b.cookie, form: { handle: b.handle, decision: 'approve', tool: 'hq_status' } })).status).toBe(302);
+    expect((await browser(h, 'POST', '/authorize', { cookie: b.cookie, form: { handle: b.handle, decision: 'approve', tool: 'hq_status' } })).status).toBe(400);
     // 등록하지 않은 주소로는 돌려보내지 않는다
     const bad = await browser(h, 'GET', authUrl(clientId, 'v'.repeat(43)).replace(encodeURIComponent(REDIRECT), encodeURIComponent('https://evil.example/cb')), { cookie: session });
     expect(bad.status).toBe(400);
@@ -206,6 +206,61 @@ describe('MCP 인증', () => {
     expect(last).toBe(429);
     // 비밀번호 로그인 횟수와 섞이지 않는다
     expect((await h.login()).status).toBe(200);
+  });
+});
+
+describe('앱마다 허용할 도구', () => {
+  const names = async (h: H, bearer: string) => ((await parse(await rpc(h, bearer, 'tools/list'))).result.tools as { name: string }[]).map((t) => t.name).sort();
+
+  it('승인 화면은 네 도구를 모두 꺼진 채로 보여 주고, 하나도 고르지 않으면 연결하지 않는다', async () => {
+    const { h, clientId } = await setup();
+    session = await loginCookie(h);
+    const p = await browser(h, 'GET', authUrl(clientId, 'v'.repeat(43)), { cookie: session });
+    const html = await p.text();
+    expect(html.match(/type="checkbox"/g)).toHaveLength(MCP_TOOL_NAMES.length);
+    expect(html).not.toContain('checked');
+    const handle = /name="handle" value="([^"]+)"/.exec(html)![1]!;
+    const cookie = `${session}; ${cookiesOf(p)}`;
+    for (const extra of [[], [['tool', 'reminder']]] as [string, string][][]) {
+      const res = await browser(h, 'POST', '/authorize', { cookie, form: [['handle', handle], ['decision', 'approve'], ...extra] });
+      expect(res.status).toBe(400);
+      expect(res.headers.get('location')).toBeNull();
+    }
+    // 뒤로 가서 고르면 같은 요청으로 이어서 연결된다
+    expect((await browser(h, 'POST', '/authorize', { cookie, form: { handle, decision: 'approve', tool: 'hq_status' } })).status).toBe(302);
+  });
+
+  it('고른 도구만 보이고, 고르지 않은 도구는 불러도 거부한다. 토큰을 갱신해도 같다', async () => {
+    const { h, clientId } = await setup({ env: HQ(200, { generatedAt: null, projects: [], openIncidents: [], recentPublications: [], expiringTokens: [] }) });
+    const c = await connect(h, clientId, ['hq_status']);
+    const r = await token(h, { grant_type: 'refresh_token', refresh_token: c.refresh_token, client_id: clientId });
+    for (const t of [c.access_token, r.body.access_token]) {
+      expect(await names(h, t)).toEqual(['hq_status']);
+      expect((await call(h, t, 'hq_status')).isError).toBe(false);
+      for (const name of ['upcoming_events', 'today_briefing', 'rang_tasks']) {
+        const no = await parse(await rpc(h, t, 'tools/call', { name, arguments: {} }));
+        expect(no.error ?? no.result.isError).toBeTruthy();
+      }
+    }
+    // 거부된 호출은 자료를 읽지 않으므로 호출 기록도 없다
+    expect(h.db.count('audit_log', "action = 'mcp.call'")).toBe(2);
+  });
+
+  it('연결마다 따로이고, 설정 화면에 허용한 것이 보인다', async () => {
+    const { h, clientId } = await setup();
+    const other = await mcpOAuth(h.env)!.createClient({ clientName: '다른 앱', redirectUris: [REDIRECT], tokenEndpointAuthMethod: 'none' });
+    const a = await connect(h, clientId, ['rang_tasks']);
+    const b = await connect(h, other.clientId, ['hq_status', 'upcoming_events']);
+    expect(await names(h, a.access_token)).toEqual(['rang_tasks']);
+    expect(await names(h, b.access_token)).toEqual(['hq_status', 'upcoming_events']);
+    await h.login();
+    const st = ((await (await h.request('GET', '/api/mcp/status')).json()) as { data: { connections: { name: string; tools: string[] }[] } }).data;
+    expect(st.connections.find((x) => x.name === '다른 앱')!.tools).toEqual([MCP_TOOL_LABEL.upcoming_events, MCP_TOOL_LABEL.hq_status]);
+  });
+
+  it('목록이 없는 예전 연결은 그대로 모두 허용하고, 알 수 없는 형식은 모두 거부한다', () => {
+    expect(allowedTools(undefined)).toEqual([...MCP_TOOL_NAMES]);
+    for (const bad of [null, 'hq_status', {}, [], ['reminder']]) expect(allowedTools(bad)).toEqual([]);
   });
 });
 
