@@ -149,7 +149,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
 | 실제 호출 | 데모 서버에서 Claude Code 의 앱 정보로 로그인·승인 → 공식 MCP Inspector 로 4개 도구 호출 성공 → 연결 끊은 뒤 401. 승인·설정 화면 360px 가로 넘침 0 |
 | 운영 반영 | 배포 `eb25c24b`, KV `OAUTH_KV` 자동 생성. 로그인 없는 `/mcp` 는 401, OAuth 안내 주소 2개는 200 |
-| **미확인** | claude.ai 커넥터 연결, 실제 Workers CPU 시간 |
+| **미확인** | 실제 Workers CPU 시간 |
 
 ## 개인정보 검사 보강 · 개발 의존성 갱신 (2026-12-22, 브랜치 `fix/privacy-checks`)
 - **이유**: 일반 분류가 전화번호·이메일과 "USD 20.00", "5억" 같은 금액을 놓쳤고, 작업함의 "claude.ai 에서 다시 묻기" 링크가 검사 없이 질문을 주소에 넣었다.
@@ -165,7 +165,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
 | 운영 배포 | 2026-12-22 `e1a287d4`, DB 변경 없음 |
 
-## 랭 MCP, 앱마다 도구 고르기 (2026-12-22, 브랜치 `feat/mcp-clients`, 배포 전)
+## 랭 MCP, 앱마다 도구 고르기 (2026-12-22, 배포 `0085fe6f`, claude.ai 연결 확인)
 - **이유**: 뮤즈처럼 다른 회사의 AI 앱을 연결하면 자료가 그 회사로 간다. 지금까지는 연결하면 읽기 도구 네 개가 모두 열렸다.
 - **내용**: 승인 화면에서 앱마다 허용할 도구를 고른다(기본은 모두 꺼짐, D-65). 고르지 않은 도구는 보이지 않고 불러도 거부된다. 설정 화면에 앱별 허용 목록을 보여 준다. 이미 연결된 앱은 그대로다. 도구가 내보내는 필드 표와 뮤즈 연결 조사 결과를 [MCP](docs/MCP.md)에 적었다.
 - **주요 파일**: `worker/src/mcp/server.ts`·`tools.ts`, `src/app/McpSection.tsx`, `shared/types.ts`, `tests/integration/mcp.test.ts`
@@ -177,7 +177,8 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 634KB gzip) |
 | `npm run check:screens` | 32건 통과, 외부 호출 0건(첫 실행은 브라우저 탭이 멈춰 다시 실행) |
 | 승인 화면 | 360·1280px 에서 가로 넘침 없음 |
-| **미확인** | 운영 배포, 실제 claude.ai 연결, 뮤즈 연결(공식 문서에 OAuth 지원 설명이 없음) |
+| 운영 | 배포 `0085fe6f`(DB 변경 없음) → claude.ai 커넥터 연결 → 대화에서 일정·브리핑 조회 성공 |
+| **미확인** | Claude 음성 모드에서 호출, 뮤즈 연결(공식 문서에 OAuth 지원 설명이 없음) |
 
 ## 검증 결과 (2026-12-18, 로컬, Rang 6.0)
 | 항목 | 결과 |
@@ -324,7 +325,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] `feat/rang-3.0` 을 main 에 병합(PR #3, 2026-12-17). 카톡 알림 문구 정리(`141ff1d`, 배포 `4deb460a`)
 - [x] **Rang 6.0 운영 반영**: 원격 D1 `0009`~`0012` → 배포 `e060cb8f`(2026-12-18), main 병합
 - [ ] **Claude 클라우드 맡기기**: 원격 D1 `0013`·배포 `eb25c24b` 완료(2026-12-22) → 루틴 만들기 → `CLAUDE_ROUTINE_FIRE_URL`, `CLAUDE_ROUTINE_TOKEN` 등록 → PC 러너를 끄고 질문 1건 확인([CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
-- [ ] **랭 MCP**: 배포 `eb25c24b` 완료(2026-12-22) → claude.ai 커넥터에 주소 추가 → 랭 로그인·허용 → 질문 1건 확인([MCP](docs/MCP.md))
+- [x] **랭 MCP**: 배포 `0085fe6f`, claude.ai 커넥터 연결과 질문 1건 확인(2026-12-22, [MCP](docs/MCP.md))
 - [ ] **Rang 6.0 남은 운영 확인**(휴대폰 등): [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md) 순서대로
 - [ ] **Rang 2.0 운영 미확인 항목**(3.0 과 별개로 확인): 실제 GitHub run 추적, 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 알림 실제 수신
 
