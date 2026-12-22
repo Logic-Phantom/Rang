@@ -54,3 +54,9 @@ export function linkHandler(e: React.MouseEvent<HTMLAnchorElement>) {
   e.preventDefault();
   navigate(href);
 }
+
+/** 로그인 뒤 이동. MCP 승인 화면(/authorize)은 서버가 그리므로 새로 불러온다 */
+export function goNext(next: string) {
+  if (next.startsWith('/authorize?')) location.replace(next);
+  else navigate(next, true);
+}

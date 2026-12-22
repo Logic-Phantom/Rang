@@ -35,11 +35,11 @@ export function secondsUntil(expiresAt: string | null, now: number): number {
 }
 
 /**
- * 로그인 뒤 돌아갈 주소. 다른 사이트로 보내지 않게 이 앱의 승인 화면(/pair?c=…)만 허용한다.
+ * 로그인 뒤 돌아갈 주소. 다른 사이트로 보내지 않게 이 앱의 승인 화면(/pair?c=…, MCP 연결 /authorize?…)만 허용한다.
  */
 export function safeNext(raw: string | null): string | null {
   if (!raw) return null;
-  return /^\/pair\?c=[A-Za-z0-9_-]{8,64}$/.test(raw) ? raw : null;
+  return /^\/pair\?c=[A-Za-z0-9_-]{8,64}$/.test(raw) || /^\/authorize\?[\w\-.~%&=+:/]{1,4000}$/.test(raw) ? raw : null;
 }
 
 /** active 동안 POLL_MS 마다 fn 을 부른다. 탭이 숨겨지면 멈추고, 다시 보이면 바로 한 번 부른다 */

@@ -4,8 +4,10 @@ import { COPY } from '@/copy';
 import { face } from '@/face/controller';
 import { api } from '@/lib/api';
 import { navigate } from '@/lib/router';
+import { kstDate } from '@/lib/time';
 import { pushState, subscribePush, unsubscribePush } from '@/pwa/push';
 import { PageHead } from './PageHead';
+import { McpSection } from './McpSection';
 import { Section, Segmented } from './controls';
 import { ConnectorHubSection, GoalsSection, ProactiveSection, SystemSection, TaskNotifySection } from './Agent3Settings';
 import { patchSettings, refreshSession, type SessionDto } from './session';
@@ -152,6 +154,7 @@ export function SettingsPage({ session }: { session: SessionDto }) {
 
         <CalendarSection onMsg={setMsg} />
         <ClaudeSection />
+        <McpSection onMsg={setMsg} />
         <KnowledgeSection onMsg={setMsg} />
         <RoutineSection onMsg={setMsg} />
         <Suspense fallback={null}>
@@ -270,11 +273,6 @@ interface KakaoStatus {
 }
 
 /** ISO → "2월 13일"(KST). withTime 이면 "12월 15일 17:25" */
-function kstDate(iso: string, withTime = false): string {
-  const opts: Intl.DateTimeFormatOptions = { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', ...(withTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}) };
-  return new Intl.DateTimeFormat('ko-KR', opts).format(new Date(iso));
-}
-
 /** 카카오 오류 본문({"msg","code"})에서 "-402 insufficient scopes." 만 꺼낸다 */
 function kakaoCode(detail: string, status: number): string {
   try {

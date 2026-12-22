@@ -29,7 +29,10 @@
     "runner": "node scripts/claude-runner.mjs"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.5.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "@tesseract.js-data/kor": "^1.0.0",
+    "agents": "0.37.1",
     "hono": "^4.13.18",
     "qrcode-generator": "^1.5.2",
     "react": "^19.3.1",

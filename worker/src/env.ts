@@ -22,6 +22,8 @@ export interface Env {
   AI?: AiLike;
   HQ?: ServiceLike;
   AGENDA?: DurableNamespaceLike;
+  /** MCP 연결(OAuth) 저장소. 이름은 라이브러리가 정한 것이다. 없으면 MCP 를 끈다 */
+  OAUTH_KV?: unknown;
   APP_MODE: 'live' | 'demo';
   PUBLIC_BASE_URL?: string;
   ALLOWED_ORIGINS?: string;

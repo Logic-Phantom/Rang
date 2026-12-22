@@ -123,6 +123,9 @@ npx wrangler d1 migrations list rang --remote
 - 새 비밀(선택): `RANG_WATCH_SECRET` — 외부 무료 스케줄러가 알람 감시 주소를 부를 때 쓰는 값. 없으면 외부 감시만 꺼진다. 그 밖에 새 환경변수는 없다.
 - 기능별 롤백: 로그인한 상태에서 `PUT /api/features/<이름>` `{"on": false}`(이름 목록은 `GET /api/features`). 표와 자료는 그대로 둔다.
 
+### 4-4. MCP 연결 (배포 전)
+순서와 되돌리기는 [MCP](MCP.md). 새 비밀은 없고, 배포할 때 KV `OAUTH_KV` 가 새로 만들어진다.
+
 ## 5. 연동 (각 저장소에서 별도 브랜치·승인 후)
 - MorningBrief: `integrations/morningbrief/README.md`
 - AutoMateHQ: `integrations/automatehq/README.md` → 적용 후 `wrangler.jsonc`의 `services` 주석 해제

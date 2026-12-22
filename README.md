@@ -135,6 +135,20 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run check:screens` | 32건 통과, 외부 호출 0건. 작업함·설정 360·1280px 가로 넘침 0 |
 | **미확인** | 실제 루틴 호출과 회신, 원격 D1 `0013`, 배포 |
 
+## 랭 MCP, 읽기 전용 (2026-12-22, 브랜치 `feat/mcp-readonly`, 배포 전)
+- **이유**: Claude 앱이나 Claude Code 에서 "이번 주 일정", "HQ 장애 있어?"를 랭 화면을 열지 않고 묻기 위해.
+- **내용**: `/mcp` 에 읽기 도구 4개(오늘 브리핑, 다가오는 일정, HQ 상태, 랭 작업). 랭 로그인으로 승인하는 OAuth, 설정에서 연결 끊기, 호출 제한, 내용 없는 감사 기록. 고정비·기억·생활 기록과 금액은 뺐다.
+- **주요 파일**: `worker/src/mcp/server.ts`·`tools.ts`(신규), `worker/src/app.ts`, `src/app/McpSection.tsx`(신규), `src/app/pairing.ts`, `wrangler.jsonc`, `tests/integration/mcp.test.ts`(신규). 새 의존성: `agents`, `@modelcontextprotocol/server`, `@cloudflare/workers-oauth-provider`. 안내는 [MCP](docs/MCP.md), 결정은 D-63.
+
+| 항목 | 결과 (2026-12-22, 로컬) |
+|---|---|
+| `npm test` | **723 통과 · 실패 0 · 미실행 1**(새 테스트 20개: 인증 없음·틀린 토큰·만료·철회·권한 부족, 도구별 정상·빈 자료·실패, 쓰기 도구 없음, 제외 자료 없음) |
+| `npm run typecheck` · `npm run lint` | 오류 0 |
+| `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 633KB gzip) |
+| `npm run check:screens` | 32건 통과, 외부 호출 0건 |
+| 실제 호출 | 데모 서버에서 Claude Code 의 앱 정보로 로그인·승인 → 공식 MCP Inspector 로 4개 도구 호출 성공 → 연결 끊은 뒤 401. 승인·설정 화면 360px 가로 넘침 0 |
+| **미확인** | 배포, claude.ai 커넥터 연결, 실제 Workers CPU 시간 |
+
 ## 검증 결과 (2026-12-18, 로컬, Rang 6.0)
 | 항목 | 결과 |
 |---|---|
@@ -280,6 +294,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] `feat/rang-3.0` 을 main 에 병합(PR #3, 2026-12-17). 카톡 알림 문구 정리(`141ff1d`, 배포 `4deb460a`)
 - [x] **Rang 6.0 운영 반영**: 원격 D1 `0009`~`0012` → 배포 `e060cb8f`(2026-12-18), main 병합
 - [ ] **Claude 클라우드 맡기기**: 루틴 만들기 → `CLAUDE_ROUTINE_FIRE_URL`, `CLAUDE_ROUTINE_TOKEN` 등록 → 원격 D1 `0013` → 배포 → PC 러너를 끄고 질문 1건 확인([CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
+- [ ] **랭 MCP**: 배포 → claude.ai 커넥터에 주소 추가 → 랭 로그인·허용 → 질문 1건 확인([MCP](docs/MCP.md))
 - [ ] **Rang 6.0 남은 운영 확인**(휴대폰 등): [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md) 순서대로
 - [ ] **Rang 2.0 운영 미확인 항목**(3.0 과 별개로 확인): 실제 GitHub run 추적, 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 알림 실제 수신
 
