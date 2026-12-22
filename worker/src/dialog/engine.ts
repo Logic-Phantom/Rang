@@ -12,7 +12,7 @@ import { getTaskRow, setTaskStatus } from '../agent/repo';
 import { parseWhen } from '../agent/timeparse';
 import { linkEventReminder } from '../agent/tools/eventReminder';
 import { say, type ToolContext } from '../agent/tools/types';
-import { parseFollowUp, type FollowUp } from './followup';
+import { parseFollowUp, vagueShift, type FollowUp } from './followup';
 import { clearDialog, DialogConflict, loadDialog, saveDialog } from './store';
 
 export interface DialogReply {
@@ -62,8 +62,17 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
   const key = ctx.session;
   if (!key) return null;
   const f = parseFollowUp(text);
-  if (!f) return null;
   const db = ctx.env.DB;
+  const vague = f ? null : vagueShift(text);
+  if (vague && (await featureOn(db, 'dialog'))) {
+    const d = await loadDialog(db, key, ctx.deps.now());
+    const target = d && !d.expired ? d.state.list.find((x) => x.ref === (d.state.draft?.ref ?? d.state.selectedRef)) : null;
+    if (d && target) {
+      const dir = vague === 'later' ? '뒤로' : '앞으로';
+      return { text: say(ctx, `“${target.title}” 일정을 얼마나 ${dir} 옮길까요? “30분 더 ${dir}”처럼 말해 주세요.`, `“${target.title}” 일정 얼마나 ${dir} 옮길까? “30분 더 ${dir}”처럼 말해 줘.`), events: [], sources: [CAL], state: d.state };
+    }
+  }
+  if (!f) return null;
   if (!(await featureOn(db, 'dialog'))) return null;
   const now = ctx.deps.now();
   const loaded = await loadDialog(db, key, now);

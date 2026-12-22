@@ -39,7 +39,7 @@ export function agentIntent(text: string): Intent3 | null {
   if (/(오늘|방금|최근).{0,6}(네가|너가|랭이)?\s*(실행한|처리한|한)\s*(일|거|것|작업)/.test(t) && /(네가|너가|랭이|실행한|처리한)/.test(t)) return { tool: 'activity_query', args: { range: /오늘/.test(t) ? 'today' : 'recent' }, intent: 'activity' };
 
   // 목표
-  if (/목표.{0,8}(보여|알려|뭐|목록|진행률|어디까지|어때|있어)/.test(t) && !/(목표로|목표\s*[:：])/.test(t)) return { tool: 'goal_list', args: {}, intent: 'goal_list' };
+  if (/목표.{0,8}(보여|알려|뭐|목록|진행률|어디까지|어때|있어|어떻게\s*(돼|되))/.test(t) && !/(목표로|목표\s*[:：])/.test(t)) return { tool: 'goal_list', args: {}, intent: 'goal_list' };
   if (/^(?:랭아?,?\s*)?목표\s*[:：]\s*\S/.test(t) || /(목표로\s*(등록|잡아|세워|삼)|목표\s*(등록|추가|세워|만들어))/.test(t) || /(올해|내년|이번\s*달|연말|\d{1,2}\s*월)\s*(안에|까지|중에).{2,40}(고\s*싶|할\s*거야|해\s*낼\s*거야)/.test(t)) {
     return { tool: 'goal_create', args: { text: t }, intent: 'goal_create' };
   }

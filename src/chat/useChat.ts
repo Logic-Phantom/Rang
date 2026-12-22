@@ -7,7 +7,7 @@ import type { AgentTaskDto, ChatEvent, MemoryCategory, MemoryImportance, MemoryK
 import { face } from '@/face/controller';
 import { api, ApiError, streamChat } from '@/lib/api';
 import { COPY } from '@/copy';
-import { FOLLOW_UP_MS, lastSpokenText, speak, wakeActive } from '@/voice/speech';
+import { FOLLOW_UP_MS, lastSpokenText, speak, wakeActive, type SpeakResult } from '@/voice/speech';
 import { spokenApproval, spokenText, voiceApprovable } from '@/voice/spoken';
 import { matchDecision } from '@/voice/wake';
 import { refreshSession } from '@/app/session';
@@ -48,7 +48,16 @@ export function useSavingMode() {
 let seq = 0;
 const nextId = () => `m${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-export function useChat(opts: { tts: boolean }) {
+const SPEAK_NOTICE: Partial<Record<SpeakResult, string>> = { 'no-voice': COPY.voice.noKoVoice, 'not-allowed': COPY.voice.ttsBlocked, failed: COPY.voice.ttsFailed };
+
+/** onNotice: 말을 받지 못했거나 소리 내어 답하지 못한 이유(조용히 넘어가지 않게) */
+export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }) {
+  const noticeRef = useRef(opts.onNotice);
+  noticeRef.current = opts.onNotice;
+  const say = useCallback(async (text: string, followUpMs: number) => {
+    const why = SPEAK_NOTICE[await speak(text, { followUpMs })];
+    if (why) noticeRef.current?.(why);
+  }, []);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   // R45-03: 이어 말하기 상태(서버가 세션별로 가진 것과 같다 — 음성·화면 공용)
@@ -161,8 +170,7 @@ export function useChat(opts: { tts: boolean }) {
         if (c && voiceOk) voiceCardRef.current = { rid, task: c };
         if (voice && opts.tts && (full || c)) {
           // 화면 글은 그대로 두고, 읽을 때만 짧게. 승인 카드는 무엇을 할지 읽어 준다
-          const say = c ? spokenApproval(c, voiceOk) : spokenText(full);
-          await speak(say, { followUpMs: c && voiceOk ? Math.max(followUp(), 15_000) : followUp() });
+          await say(c ? spokenApproval(c, voiceOk) : spokenText(full), c && voiceOk ? Math.max(followUp(), 15_000) : followUp());
         } else if (c && c.status === 'awaiting_approval') face.set('waiting');
         else face.rest();
       } catch (err) {
@@ -175,42 +183,48 @@ export function useChat(opts: { tts: boolean }) {
         setBusy(false);
       }
     },
-    [busy, opts.tts, patch, push],
+    [busy, opts.tts, patch, push, say],
   );
 
   /** 음성 입력 처리: 방금 음성으로 만든 승인 카드에 "승인/거절"이면 그 결정을, 아니면 보통 대화로 */
   const handleVoice = useCallback(
     async (text: string) => {
       // 랭 4.1: 랭이 방금 읽은 말이 마이크로 다시 들어온 것은 버린다(승인 카드를 읽다가 "승인"이 들리는 경우)
-      if (isEcho(text, lastSpokenText(), Date.now())) return;
+      if (isEcho(text, lastSpokenText(), Date.now())) {
+        noticeRef.current?.(VOICE_REFUSAL_TEXT.echo);
+        return face.rest();
+      }
       const pending = voiceCardRef.current;
       const decision = pending ? matchDecision(text) : null;
-      if (!pending || !decision) return send(text, true);
+      if (!pending || !decision) {
+        if (busy) return noticeRef.current?.(COPY.voice.busy);
+        return send(text, true);
+      }
       voiceCardRef.current = null;
       push({ id: nextId(), role: 'user', text: text.trim(), sources: [], at: Date.now() });
-      let say: string;
+      let answer: string;
       const refusal =
         decision === 'approve'
           ? voiceApprovalCheck({ transcript: text, card: pending.task, now: Date.now(), pendingCards: 1, sameSession: true })
           : null;
-      if (!voiceApprovable(pending.task, Date.now())) say = COPY.voice.expired;
-      else if (refusal) say = VOICE_REFUSAL_TEXT[refusal];
+      if (!voiceApprovable(pending.task, Date.now())) answer = COPY.voice.expired;
+      else if (refusal) answer = VOICE_REFUSAL_TEXT[refusal];
       else {
         try {
           const task = await api<TaskDto>(`/api/tasks/${pending.task.id}/${decision}`, { method: 'POST', body: { via: 'voice', transcript: text.slice(0, 200) } });
           patch(pending.rid, (m) => ({ ...m, approval: task }));
           void refreshSession();
           const last = task.events.at(-1);
-          say = decision === 'reject' ? COPY.voice.rejectedSay : last && last.kind !== 'approved' ? `${COPY.voice.approvedSay} ${last.text}` : COPY.voice.approvedSay;
+          answer = decision === 'reject' ? COPY.voice.rejectedSay : last && last.kind !== 'approved' ? `${COPY.voice.approvedSay} ${last.text}` : COPY.voice.approvedSay;
         } catch (e) {
-          say = e instanceof ApiError ? e.message : COPY.voice.decisionFailed;
+          answer = e instanceof ApiError ? e.message : COPY.voice.decisionFailed;
         }
       }
-      push({ id: nextId(), role: 'rang', text: say, sources: [], at: Date.now() });
-      if (opts.tts) await speak(spokenText(say), { followUpMs: followUp() });
+      push({ id: nextId(), role: 'rang', text: answer, sources: [], at: Date.now() });
+      if (opts.tts) await say(spokenText(answer), followUp());
       else face.rest();
     },
-    [opts.tts, patch, push, send],
+    [busy, opts.tts, patch, push, say, send],
   );
 
   // 카드를 승인·거절하면 이어 말하기 줄의 '승인 대기'도 같이 바뀐다

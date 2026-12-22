@@ -14,10 +14,10 @@ import { kstHour } from '@/lib/time';
 import { api } from '@/lib/api';
 import { takeHandoff } from '@/lib/composeHandoff';
 import { linkHandler } from '@/lib/router';
-import { pauseWake, resumeWake, speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation, type WakeStatus } from '@/voice/speech';
+import { pauseWake, resumeWake, reviveWake, speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation, type WakeStatus } from '@/voice/speech';
 import { FaceStage } from './FaceStage';
 import { fmtLeft, usePoll, useSecondsLeft } from './pairing';
-import type { SessionDto } from './session';
+import { patchSettings, type SessionDto } from './session';
 
 const TodayPeek = lazy(() => import('./TodayPeek'));
 
@@ -31,7 +31,8 @@ const todayKst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul'
 
 export function Console({ session }: { session: SessionDto }) {
   const { settings } = session;
-  const { messages, send, handleVoice, busy, updateMessage, dialog, dropDialog } = useChat({ tts: settings.tts });
+  const [hint, setHint] = useState('');
+  const { messages, send, handleVoice, busy, updateMessage, dialog, dropDialog } = useChat({ tts: settings.tts, onNotice: setHint });
   // 오늘 화면 등에서 넘긴 문장은 입력창에만 채운다(자동 전송 없음)
   const [text, setText] = useState(() => takeHandoff() ?? '');
   const [readouts, setReadouts] = useState<Readout[] | null>(null);
@@ -41,13 +42,13 @@ export function Console({ session }: { session: SessionDto }) {
   const runRef = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [listening, setListening] = useState(false);
-  const [hint, setHint] = useState('');
   const [wake, setWake] = useState<WakeStatus>('off');
   // 호출어 듣기는 한 번만 켜고, 최신 처리 함수는 ref 로 넘긴다(대화할 때마다 인식기를 껐다 켜지 않게)
   const voiceRef = useRef(handleVoice);
   voiceRef.current = handleVoice;
   const logRef = useRef<HTMLDivElement>(null);
   const dictRef = useRef<Dictation | null>(null);
+  const talkSeq = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -94,16 +95,35 @@ export function Console({ session }: { session: SessionDto }) {
   useEffect(() => {
     if (!settings.wakeWord) return;
     const ok = startWakeWord({
-      onCommand: (cmd) => void voiceRef.current(cmd),
+      onCommand: (cmd) => {
+        setHint('');
+        void voiceRef.current(cmd);
+      },
       onStatus: (s) => {
         setWake(s);
         if (s === 'blocked') setHint(COPY.voice.blocked);
         if (s === 'unstable') setHint(COPY.voice.unstable);
+        if (s === 'listening') setHint((h) => (h === COPY.voice.blocked || h === COPY.voice.unstable ? '' : h));
       },
     });
     if (!ok) setHint(COPY.chat.noWake);
     return () => stopWakeWord();
   }, [settings.wakeWord]);
+
+  // 꺼져 있으면 불러도 아무 반응이 없는 것처럼 보이므로, 상태를 늘 보여 주고 여기서 바로 켠다
+  const wakeStalled = settings.wakeWord && (wake === 'blocked' || wake === 'unstable');
+  const toggleWake = async () => {
+    if (wakeStalled) return reviveWake();
+    const next = !settings.wakeWord;
+    setHint('');
+    patchSettings({ wakeWord: next });
+    try {
+      await api('/api/settings', { method: 'PUT', body: { wakeWord: next } });
+    } catch (e) {
+      patchSettings({ wakeWord: !next });
+      setHint((e as Error).message);
+    }
+  };
 
   const beginTalk = () => {
     if (dictRef.current) return;
@@ -112,18 +132,26 @@ export function Console({ session }: { session: SessionDto }) {
     setHint('');
     setListening(true);
     face.set('listening');
+    const seq = ++talkSeq.current;
     dictRef.current = startDictation({
       onInterim: (t) => setText(t),
       onFinal: (t) => {
         setText('');
-        void handleVoice(t);
+        void voiceRef.current(t);
       },
       onError: (msg) => {
         setHint(msg);
         face.rest();
       },
       // 받아쓰기 인식기가 완전히 끝난 뒤에 호출어 듣기를 다시 켠다(인식기는 한 번에 하나만)
-      onEnd: () => resumeWake(),
+      // 브라우저가 스스로 끝낸 경우에도 "듣는 중" 표시를 푼다
+      onEnd: () => {
+        resumeWake();
+        if (seq !== talkSeq.current) return; // 그새 다시 말하기 시작했으면 새 것을 건드리지 않는다
+        dictRef.current = null;
+        setListening(false);
+        if (face.current() === 'listening') face.rest();
+      },
     });
     if (!dictRef.current) {
       setListening(false);
@@ -246,6 +274,11 @@ export function Console({ session }: { session: SessionDto }) {
           <button type="button" aria-pressed={listening} onClick={faceTap} title={COPY.gesture.tapTip}>
             {listening ? COPY.gesture.stopTalk : COPY.gesture.talk}
           </button>
+          {speechSupport.stt() && (
+            <button type="button" aria-pressed={settings.wakeWord && !wakeStalled} onClick={() => void toggleWake()} title={COPY.voice.toggleTip}>
+              {COPY.voice.toggle[!settings.wakeWord ? 'off' : wakeStalled ? 'stalled' : 'on']}
+            </button>
+          )}
           <button type="button" onClick={askSummary} title={COPY.gesture.doubleTip}>
             {COPY.gesture.summary}
           </button>

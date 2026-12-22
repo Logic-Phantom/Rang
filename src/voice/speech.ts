@@ -2,16 +2,18 @@
 import { modePolicyNow } from '@/lib/modes';
 import { face } from '@/face/controller';
 import { getCsrf } from '@/lib/api';
-import { matchWake } from './wake';
+import { joinResults, matchWakeAny } from './wake';
 
 interface RecognitionResultLike {
   isFinal: boolean;
-  0: { transcript: string };
+  readonly length: number;
+  [i: number]: { transcript: string };
 }
 interface RecognitionLike {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
+  maxAlternatives: number;
   onresult: ((e: { resultIndex: number; results: ArrayLike<RecognitionResultLike> }) => void) | null;
   onend: (() => void) | null;
   onerror: ((e: { error: string }) => void) | null;
@@ -34,10 +36,14 @@ export const speechSupport = {
 
 // ---------------- 마이크 음량(AnalyserNode RMS) → 얼굴 물결 ----------------
 let meterStop: (() => void) | null = null;
+let meterSeq = 0;
 export async function startMeter(): Promise<void> {
   if (meterStop || !navigator.mediaDevices?.getUserMedia) return;
+  const seq = ++meterSeq;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    // 마이크가 열리기 전에 이미 끝났으면 바로 놓는다(안 그러면 마이크가 계속 켜져 있다)
+    if (seq !== meterSeq) return stream.getTracks().forEach((t) => t.stop());
     const ctx = new AudioContext();
     const src = ctx.createMediaStreamSource(stream);
     const an = ctx.createAnalyser();
@@ -68,6 +74,7 @@ export async function startMeter(): Promise<void> {
   }
 }
 export function stopMeter() {
+  meterSeq++;
   meterStop?.();
 }
 
@@ -77,33 +84,43 @@ export interface Dictation {
   cancel(): void;
 }
 
+const DICTATION_ERROR: Record<string, string> = {
+  'not-allowed': '마이크 권한이 필요합니다.',
+  'service-not-allowed': '이 브라우저에서 음성 인식이 막혀 있습니다.',
+  'audio-capture': '마이크를 찾지 못했습니다. 연결과 다른 앱의 사용 여부를 확인하세요.',
+  'no-speech': '말소리가 들리지 않았습니다. 마이크를 확인하고 다시 말해 주세요.',
+  network: '음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.',
+};
+
 /** 브라우저 음성 인식이 있으면 그것으로, 없으면 녹음 후 서버 인식(/api/voice/stt)으로 받는다. */
 export function startDictation(handlers: { onInterim: (t: string) => void; onFinal: (t: string) => void; onError: (msg: string) => void; onEnd?: () => void }): Dictation | null {
   const Ctor = recognitionCtor();
-  void startMeter();
+  // 안드로이드는 마이크를 한 곳만 쓸 수 있어, 음량 재기가 브라우저 음성 인식의 소리를 가로챈다 → 물결 없이 받아쓴다
+  if (!Ctor || !/Android/i.test(navigator.userAgent)) void startMeter();
   if (Ctor) {
     const rec = new Ctor();
     rec.lang = 'ko-KR';
     rec.continuous = true;
     rec.interimResults = true;
-    let finalText = '';
+    // 확정되지 않은 채 인식이 끝나는 일이 있어, 마지막으로 화면에 보인 말을 그대로 쓴다
+    let heard = '';
     let cancelled = false;
+    let failed = false;
     rec.onresult = (e) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i]!;
-        if (r.isFinal) finalText += r[0].transcript;
-        else interim += r[0].transcript;
-      }
-      handlers.onInterim(finalText + interim);
+      heard = joinResults(Array.from(e.results, (r) => r[0]!.transcript));
+      handlers.onInterim(heard);
     };
     rec.onerror = (e) => {
-      if (e.error !== 'aborted' && e.error !== 'no-speech') handlers.onError(e.error === 'not-allowed' ? '마이크 권한이 필요합니다.' : '음성 인식에 실패했습니다.');
+      if (e.error === 'aborted') return;
+      failed = true;
+      if (e.error !== 'no-speech' || !heard) handlers.onError(DICTATION_ERROR[e.error] ?? '음성 인식에 실패했습니다.');
     };
     rec.onend = () => {
       stopMeter();
       handlers.onEnd?.();
-      if (!cancelled && finalText.trim()) handlers.onFinal(finalText.trim());
+      if (cancelled) return;
+      if (heard.trim()) handlers.onFinal(heard.trim());
+      else if (!failed) handlers.onError(DICTATION_ERROR['no-speech']!);
     };
     try {
       rec.start();
@@ -130,10 +147,18 @@ export function startDictation(handlers: { onInterim: (t: string) => void; onFin
   // 대체 경로: 녹음 → 업로드 → Workers AI 음성 인식
   let recorder: MediaRecorder | null = null;
   let cancelled = false;
+  let stopped = false;
   const chunks: Blob[] = [];
   navigator.mediaDevices
     .getUserMedia({ audio: true })
     .then((stream) => {
+      // 권한을 묻는 사이에 이미 손을 뗐으면 녹음을 시작하지 않는다
+      if (stopped) {
+        stream.getTracks().forEach((t) => t.stop());
+        stopMeter();
+        handlers.onEnd?.();
+        return;
+      }
       recorder = new MediaRecorder(stream);
       recorder.ondataavailable = (e) => chunks.push(e.data);
       recorder.onstop = async () => {
@@ -158,13 +183,17 @@ export function startDictation(handlers: { onInterim: (t: string) => void; onFin
       recorder.start();
     })
     .catch(() => {
+      stopMeter();
       handlers.onEnd?.();
       handlers.onError('마이크 권한이 필요합니다.');
     });
   return {
-    stop: () => recorder?.state === 'recording' && recorder.stop(),
+    stop: () => {
+      stopped = true;
+      if (recorder?.state === 'recording') recorder.stop();
+    },
     cancel: () => {
-      cancelled = true;
+      cancelled = stopped = true;
       if (recorder?.state === 'recording') recorder.stop();
     },
   };
@@ -174,7 +203,8 @@ export function startDictation(handlers: { onInterim: (t: string) => void; onFin
 // 흐름: "랭"(+명령) → 명령 전송 → 답을 읽는 동안은 듣기를 멈춘다(자기 목소리를 다시 듣지 않게)
 //      → 다 읽으면 FOLLOW_UP_MS 동안은 "랭" 없이 이어서 말할 수 있다(대화 모드).
 // 브라우저 음성 인식은 몇십 초마다 스스로 끝나므로 다시 시작하되, 오류가 이어지면 간격을 늘리고
-// MAX_FAILS 번 넘게 실패하면 멈춘다(무한 재시도 금지). 화면이 숨겨지면 멈췄다가 다시 보이면 잇는다(D-05).
+// MAX_FAILS 번 넘게 실패하면 쉰다(무한 재시도 금지). 쉬는 중에도 인터넷이 돌아오거나 화면으로 돌아오거나
+// 화면을 누르면 다시 듣는다. 화면이 숨겨지면 멈췄다가 다시 보이면 잇는다(D-05).
 export type WakeStatus = 'listening' | 'armed' | 'followUp' | 'off' | 'blocked' | 'unstable';
 export interface WakeHandlers {
   onCommand: (text: string) => void;
@@ -184,9 +214,12 @@ export interface WakeHandlers {
 const ARMED_MS = 8_000; // "랭"만 부른 뒤 명령을 기다리는 시간
 export const FOLLOW_UP_MS = 8_000; // 답한 뒤 호출어 없이 이어 말할 수 있는 시간
 const MAX_FAILS = 6;
+const STABLE_MS = 5_000; // 이만큼 오류 없이 들었으면 앞의 실패는 잊는다(몇 시간에 걸친 실패가 쌓여 멈추지 않게)
 
 let wakeRec: RecognitionLike | null = null;
 let wakeWanted = false;
+/** 오류로 쉬는 중(설정은 켜져 있음). reviveWake 가 푼다 */
+let stalled: 'blocked' | 'unstable' | null = null;
 let wakeHandlers: WakeHandlers | null = null;
 let pauseCount = 0;
 let armedUntil = 0;
@@ -213,6 +246,7 @@ function chime() {
   try {
     chimeCtx ??= new AudioContext();
     const ctx = chimeCtx;
+    if (ctx.state === 'suspended') void ctx.resume();
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     o.type = 'sine';
@@ -238,20 +272,30 @@ function deliver(text: string) {
 
 function startRec() {
   const Ctor = recognitionCtor();
-  if (!Ctor || wakeRec || !wakeWanted || pauseCount > 0 || document.visibilityState !== 'visible') return;
+  if (!Ctor || wakeRec || !wakeWanted || stalled || pauseCount > 0 || document.visibilityState !== 'visible') return;
   const rec = new Ctor();
   rec.lang = 'ko-KR';
   rec.continuous = true;
   rec.interimResults = true;
+  rec.maxAlternatives = 5; // "랭" 한 글자는 다른 말로 적히기 쉬워 후보까지 본다
   let woke = false;
+  const startedAt = Date.now();
+  let errored = false;
+  const arm = () => {
+    armedUntil = Date.now() + ARMED_MS;
+    statusFor('armed', ARMED_MS);
+    setTimeout(() => {
+      if (Date.now() >= armedUntil && face.current() === 'listening') face.rest();
+    }, ARMED_MS + 100);
+  };
   rec.onresult = (e) => {
     fails = 0;
     if (pauseCount > 0) return;
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i]!;
-      const text = r[0].transcript.trim();
+      const text = r[0]!.transcript.trim();
       const now = Date.now();
-      const m = matchWake(text);
+      const m = matchWakeAny(Array.from(r, (a) => a.transcript));
       // 대화 모드·호출 직후에는 호출어 없이 받는다(호출어를 또 말해도 떼고 받는다)
       if (now < followUntil || now < armedUntil) {
         if (r.isFinal && text) deliver(m.matched ? m.command || text : text);
@@ -265,48 +309,69 @@ function startRec() {
       }
       if (r.isFinal) {
         woke = false;
-        if (!m.matched) continue;
-        if (m.command) deliver(m.command);
-        else {
-          armedUntil = now + ARMED_MS;
-          statusFor('armed', ARMED_MS);
-          setTimeout(() => {
-            if (Date.now() >= armedUntil && face.current() === 'listening') face.rest();
-          }, ARMED_MS + 100);
+        if (!m.matched) {
+          if (face.current() === 'listening') face.rest();
+          continue;
         }
+        if (m.command) deliver(m.command);
+        else arm();
       }
     }
   };
   rec.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
-      wakeWanted = false;
+      stalled = 'blocked';
       setStatus('blocked');
     } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      errored = true;
+      if (Date.now() - startedAt >= STABLE_MS) fails = 0;
       fails++;
     }
   };
   rec.onend = () => {
-    if (wakeRec === rec) wakeRec = null;
-    if (!wakeWanted || pauseCount > 0) return;
+    const current = wakeRec === rec;
+    if (current) wakeRec = null;
+    // 이미 새 인식기로 바뀌었거나 일부러 멈춘 것이면 여기서 다시 켜지 않는다
+    if (!current || !wakeWanted || stalled || pauseCount > 0) return;
+    // "랭"까지만 듣고 인식이 끝나 버렸으면 부른 것으로 보고 명령을 기다린다
+    if (woke) arm();
+    if (!errored && Date.now() - startedAt >= STABLE_MS) fails = 0;
     if (fails >= MAX_FAILS) {
-      wakeWanted = false;
+      stalled = 'unstable';
       setStatus('unstable');
       return;
     }
     // 정상 종료는 곧바로, 오류가 이어지면 1·2·4·8·16초로 늘린다
     const delay = fails ? Math.min(16_000, 1000 * 2 ** (fails - 1)) : 300;
+    if (retryTimer) clearTimeout(retryTimer);
     retryTimer = setTimeout(startRec, delay);
   };
+  wakeRec = rec;
   try {
     rec.start();
-    wakeRec = rec;
   } catch {
+    // 시작하지 못하면 onend 도 오지 않으므로 여기서 다시 시도한다
+    errored = true;
     fails++;
+    rec.onend?.();
   }
 }
 
+/** 오류로 쉬던 듣기를 다시 켠다(인터넷 복구·화면 복귀·화면 누르기·콘솔 버튼) */
+export function reviveWake() {
+  if (!wakeWanted) return;
+  if (stalled) {
+    stalled = null;
+    fails = 0;
+    setStatus('listening');
+  }
+  startRec();
+}
+/** 권한 거부는 누를 때마다 되풀이해 묻지 않는다 */
+const onPointer = () => stalled === 'unstable' && reviveWake();
+
 function onVisibility() {
-  if (document.visibilityState === 'visible') startRec();
+  if (document.visibilityState === 'visible') reviveWake();
   else {
     // 숨겨진 동안은 듣지 않는다(브라우저도 끊는다). 다시 보이면 이어서 듣는다
     wakeRec?.abort();
@@ -320,8 +385,11 @@ export function startWakeWord(handlers: WakeHandlers): boolean {
   wakeHandlers = handlers;
   if (wakeWanted) return true;
   wakeWanted = true;
+  stalled = null;
   fails = 0;
   document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('online', reviveWake);
+  window.addEventListener('pointerdown', onPointer);
   setStatus('listening');
   startRec();
   return true;
@@ -333,6 +401,9 @@ export function stopWakeWord() {
   if (retryTimer) clearTimeout(retryTimer);
   if (statusTimer) clearTimeout(statusTimer);
   document.removeEventListener('visibilitychange', onVisibility);
+  window.removeEventListener('online', reviveWake);
+  window.removeEventListener('pointerdown', onPointer);
+  stalled = null;
   wakeRec?.abort();
   wakeRec = null;
   setStatus('off');
@@ -350,13 +421,13 @@ export function pauseWake() {
 export function resumeWake(followUpMs = 0) {
   pauseCount = Math.max(0, pauseCount - 1);
   if (pauseCount > 0 || !wakeWanted) return;
-  if (followUpMs > 0) {
+  if (followUpMs > 0 && !stalled) {
     followUntil = Date.now() + followUpMs;
     statusFor('followUp', followUpMs);
   }
   startRec();
 }
-export const wakeActive = () => wakeWanted;
+export const wakeActive = () => wakeWanted && !stalled;
 
 // ---------------- 읽어 주기(TTS) ----------------
 // 목소리는 늦게 불러와지므로(getVoices 가 처음엔 빈 배열) 찾을 때까지 기다리고, 못 찾은 결과는 기억하지 않는다.
@@ -397,13 +468,26 @@ export function lastSpokenText(): { text: string; endedAt: number } | null {
   return lastSpoken;
 }
 
-export async function speak(text: string, opt: { followUpMs?: number } = {}): Promise<void> {
-  if (!speechSupport.tts() || !text.trim()) return;
+/** 소리 내어 읽지 못한 이유. 화면에 알려 주지 않으면 "대답을 안 한다"로 보인다 */
+export type SpeakResult = 'spoken' | 'no-voice' | 'not-allowed' | 'failed' | 'muted';
+
+/** 읽지 않고 끝낼 때: 글로 답했으므로 이어 말하기는 똑같이 연다 */
+function skipSpeaking(r: SpeakResult, followUpMs = 0): SpeakResult {
+  face.rest();
+  pauseWake();
+  resumeWake(followUpMs);
+  return r;
+}
+
+export async function speak(text: string, opt: { followUpMs?: number } = {}): Promise<SpeakResult> {
+  if (!speechSupport.tts()) return skipSpeaking('no-voice', opt.followUpMs);
   // 랭 5.0(R50-04): 회의·수면·프라이버시 모드면 읽지 않는다(글만)
-  if (!modePolicyNow().tts) return face.rest();
-  lastSpoken = { text, endedAt: Number.POSITIVE_INFINITY };
+  if (!text.trim() || !modePolicyNow().tts) return skipSpeaking('muted', opt.followUpMs);
   const voice = await voiceReady();
-  if (!voice) return face.rest(); // 한국어 음성이 없으면 글만 보여 준다
+  if (!voice) return skipSpeaking('no-voice', opt.followUpMs); // 한국어 음성이 없으면 글만 보여 준다
+  // 실제로 읽기 시작할 때만 적는다(읽지도 않은 말을 에코로 보고 다음 명령을 버리지 않게)
+  lastSpoken = { text, endedAt: Number.POSITIVE_INFINITY };
+  let result: SpeakResult = 'spoken';
   speechSynthesis.cancel();
   pauseWake();
   await new Promise<void>((resolve) => {
@@ -439,10 +523,16 @@ export async function speak(text: string, opt: { followUpMs?: number } = {}): Pr
       resolve();
     };
     u.onend = end;
-    u.onerror = end;
+    u.onerror = (e) => {
+      // 멈춤 버튼·새 답으로 끊긴 것은 실패가 아니다
+      if (e.error !== 'interrupted' && e.error !== 'canceled') result = e.error === 'not-allowed' ? 'not-allowed' : 'failed';
+      end();
+      if (result !== 'spoken') lastSpoken = null;
+    };
     speechSynthesis.speak(u);
   });
   resumeWake(opt.followUpMs ?? 0);
+  return result;
 }
 
 export function stopSpeaking() {
