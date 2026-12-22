@@ -121,7 +121,7 @@ docs          HANDOFF · ARCHITECTURE · DECISIONS · PRIVACY · SETUP · DESIGN
 ## 스택
 Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Workers(Hono 4, zod 4) · D1 · Durable Objects · Workers AI · Gemini(일반 질문만) · vitest. AutoMateHQ와 같은 뼈대.
 
-## Claude 클라우드 맡기기 (2026-12-22, 브랜치 `feat/claude-routine`, 배포 전)
+## Claude 클라우드 맡기기 (2026-12-22, 배포 `eb25c24b`, 루틴 연결 전)
 - **이유**: PC 가 꺼져 있으면 웹 조사를 맡길 수 없었다. 내 Claude 구독의 루틴으로 보내면 추가 비용 없이 PC 없이도 찾는다.
 - **흐름**: PC 러너가 켜져 있으면 지금처럼 PC. 꺼져 있고 웹 조사면 루틴 호출 → 루틴이 작업마다 만든 1회용 토큰으로 결과를 회신 → 대화·작업함·알림. 크롬 모드와 일반 상식 질문은 클라우드로 보내지 않는다.
 - **제한**: 하루 5번(`CLAUDE_ROUTINE_DAILY_LIMIT`), 같은 질문은 한 번만, 30분 안에 회신이 없으면 실패로 닫고 다시 부르지 않는다. 개인 자료·금액·전화번호·이메일이 있으면 보내지 않는다.
@@ -133,9 +133,10 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run typecheck` · `npm run lint` | 오류 0 |
 | `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 473.5KB gzip) |
 | `npm run check:screens` | 32건 통과, 외부 호출 0건. 작업함·설정 360·1280px 가로 넘침 0 |
-| **미확인** | 실제 루틴 호출과 회신, 원격 D1 `0013`, 배포 |
+| 운영 반영 | 원격 D1 `0013` 적용(기존 맡기기 기록 유지), 배포 `eb25c24b`, 상태 점검 정상. 주소·토큰을 등록하기 전까지는 지금처럼 PC 러너만 쓴다 |
+| **미확인** | 실제 루틴 호출과 회신 |
 
-## 랭 MCP, 읽기 전용 (2026-12-22, 브랜치 `feat/mcp-readonly`, 배포 전)
+## 랭 MCP, 읽기 전용 (2026-12-22, 배포 `eb25c24b`)
 - **이유**: Claude 앱이나 Claude Code 에서 "이번 주 일정", "HQ 장애 있어?"를 랭 화면을 열지 않고 묻기 위해.
 - **내용**: `/mcp` 에 읽기 도구 4개(오늘 브리핑, 다가오는 일정, HQ 상태, 랭 작업). 랭 로그인으로 승인하는 OAuth, 설정에서 연결 끊기, 호출 제한, 내용 없는 감사 기록. 고정비·기억·생활 기록과 금액은 뺐다.
 - **주요 파일**: `worker/src/mcp/server.ts`·`tools.ts`(신규), `worker/src/app.ts`, `src/app/McpSection.tsx`(신규), `src/app/pairing.ts`, `wrangler.jsonc`, `tests/integration/mcp.test.ts`(신규). 새 의존성: `agents`, `@modelcontextprotocol/server`, `@cloudflare/workers-oauth-provider`. 안내는 [MCP](docs/MCP.md), 결정은 D-63.
@@ -147,7 +148,8 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 633KB gzip) |
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
 | 실제 호출 | 데모 서버에서 Claude Code 의 앱 정보로 로그인·승인 → 공식 MCP Inspector 로 4개 도구 호출 성공 → 연결 끊은 뒤 401. 승인·설정 화면 360px 가로 넘침 0 |
-| **미확인** | 배포, claude.ai 커넥터 연결, 실제 Workers CPU 시간 |
+| 운영 반영 | 배포 `eb25c24b`, KV `OAUTH_KV` 자동 생성. 로그인 없는 `/mcp` 는 401, OAuth 안내 주소 2개는 200 |
+| **미확인** | claude.ai 커넥터 연결, 실제 Workers CPU 시간 |
 
 ## 검증 결과 (2026-12-18, 로컬, Rang 6.0)
 | 항목 | 결과 |
@@ -293,8 +295,8 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] **Rang 3.0 운영 반영**: 원격 D1 `0006_rang3.sql` → 배포 `382fc29c`(2026-12-17)
 - [x] `feat/rang-3.0` 을 main 에 병합(PR #3, 2026-12-17). 카톡 알림 문구 정리(`141ff1d`, 배포 `4deb460a`)
 - [x] **Rang 6.0 운영 반영**: 원격 D1 `0009`~`0012` → 배포 `e060cb8f`(2026-12-18), main 병합
-- [ ] **Claude 클라우드 맡기기**: 루틴 만들기 → `CLAUDE_ROUTINE_FIRE_URL`, `CLAUDE_ROUTINE_TOKEN` 등록 → 원격 D1 `0013` → 배포 → PC 러너를 끄고 질문 1건 확인([CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
-- [ ] **랭 MCP**: 배포 → claude.ai 커넥터에 주소 추가 → 랭 로그인·허용 → 질문 1건 확인([MCP](docs/MCP.md))
+- [ ] **Claude 클라우드 맡기기**: 원격 D1 `0013`·배포 `eb25c24b` 완료(2026-12-22) → 루틴 만들기 → `CLAUDE_ROUTINE_FIRE_URL`, `CLAUDE_ROUTINE_TOKEN` 등록 → PC 러너를 끄고 질문 1건 확인([CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
+- [ ] **랭 MCP**: 배포 `eb25c24b` 완료(2026-12-22) → claude.ai 커넥터에 주소 추가 → 랭 로그인·허용 → 질문 1건 확인([MCP](docs/MCP.md))
 - [ ] **Rang 6.0 남은 운영 확인**(휴대폰 등): [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md) 순서대로
 - [ ] **Rang 2.0 운영 미확인 항목**(3.0 과 별개로 확인): 실제 GitHub run 추적, 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 알림 실제 수신
 
