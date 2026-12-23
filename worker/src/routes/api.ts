@@ -4,7 +4,7 @@ import { logSafe } from '../privacy/policy';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { chatInput, memoryInput, notifyPrefsInput, routineInput, routinePatchInput, settingsInput } from '../../../shared/schemas';
+import { chatInput, claudeCapture, memoryInput, notifyPrefsInput, routineInput, routinePatchInput, settingsInput } from '../../../shared/schemas';
 import { MEMORY_CATEGORIES, MEMORY_IMPORTANCE } from '../../../shared/types';
 import { DEFAULT_SETTINGS, type Readout, type SettingsDto } from '../../../shared/types';
 import { ensureAgenda, pokeAgenda, watchAgenda } from '../agenda/Agenda';
@@ -54,7 +54,8 @@ async function sessionKey(c: AppContext): Promise<string | null> {
 }
 import { mcpDisconnect, mcpStatus } from '../mcp/server';
 import { callbackAuthorized, readLimited, routineStatus } from '../claude/routine';
-import { cancelJobForTask, claimNextJobWaiting, finishJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
+import { cancelCapture, captureJob, CaptureRejected, RoutineUnavailable, RunnerPrivacyBlocked } from '../claude/capture';
+import { cancelJobForTask, claimNextJobWaiting, finishJob, getJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
 import { agent3Routes } from './agent3';
@@ -273,7 +274,7 @@ export function apiRoutes(deps: AppDeps) {
     const body = (await c.req.json().catch(() => ({}))) as { wait?: unknown };
     const wait = typeof body.wait === 'number' && Number.isFinite(body.wait) ? body.wait : 0;
     const job = await claimNextJobWaiting(c.env, deps, wait, (ms) => new Promise((r) => setTimeout(r, ms)));
-    return c.json({ ok: true, data: job ? { id: job.id, mode: job.mode, prompt: job.prompt } : null });
+    return c.json({ ok: true, data: job ? { id: job.id, mode: job.mode, prompt: job.prompt, deep: job.origin === 'capture' } : null });
   });
   app.post('/api/claude/runner/:id/result', async (c) => {
     if (!runnerAuthorized(c.env, c.req.header('authorization'))) return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: '러너 토큰이 맞지 않습니다.' } }, 401);
@@ -311,6 +312,25 @@ export function apiRoutes(deps: AppDeps) {
     return c.json({ ok: true, data: await mcpStatus(c.env) });
   });
   app.get('/api/claude/jobs', async (c) => c.json({ ok: true, data: await listJobs(c.env, 20) }));
+  // 작업함에서 바로 맡기기(D-66)
+  app.post('/api/claude/jobs', async (c) => {
+    const body = claudeCapture.parse(await c.req.json());
+    try {
+      const job = await captureJob(c.env, deps, body);
+      await audit(c.env.DB, deps.now(), 'claude.capture', job.id, body.how);
+      await pokeAgenda(c.env).catch(() => undefined);
+      return c.json({ ok: true, data: job });
+    } catch (err) {
+      if (err instanceof RunnerPrivacyBlocked || err instanceof RoutineUnavailable || err instanceof CaptureRejected) throw conflict(err.message);
+      throw err;
+    }
+  });
+  app.post('/api/claude/jobs/:id/cancel', async (c) => {
+    const r = await cancelCapture(c.env, deps.now(), c.req.param('id'));
+    if (r === 'not_found') throw notFound();
+    if (r === 'conflict') throw conflict('이미 끝난 작업입니다.');
+    return c.json({ ok: true, data: await getJob(c.env, c.req.param('id')) });
+  });
 
   // ---------------- 내 정보(D-29) ----------------
   app.get('/api/knowledge', async (c) => c.json({ ok: true, data: await knowledgeStatus(c.env) }));
