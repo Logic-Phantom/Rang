@@ -165,7 +165,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
 | 운영 배포 | 2026-12-22 `e1a287d4`, DB 변경 없음 |
 
-## 운영 화면: 인박스·건강검진·결정과 약속 (2026-12-23, 브랜치 `feat/personal-ops-center`, 배포 전)
+## 운영 화면: 인박스·건강검진·결정과 약속 (2026-12-23, 브랜치 `feat/personal-ops-center`, 배포 완료)
 상단 메뉴의 "운영"에서 확인할 일, 자동화 상태, 내가 정한 일을 함께 본다([D-67](docs/DECISIONS.md)).
 
 | 탭 | 하는 일 |
@@ -187,7 +187,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 화면 | 데모에서 360px·1280px 확인. 빈 상태, 오류, 연기, 삭제까지 눌러 봄. `check:screens` 44건 통과(외부 호출 0건) |
 | 확인 못한 것 | 운영 토큰으로 읽는 GitHub 실행 이력(특히 공개 저장소 두 곳), 원격 D1 적용 |
 
-## 읽을거리 맡기기: 빠른 요약과 원문 정독 (2026-12-23, 브랜치 `feat/routine-modes`, 배포 전)
+## 읽을거리 맡기기: 빠른 요약과 원문 정독 (2026-12-23, 브랜치 `feat/routine-modes`, 배포 완료)
 작업함에서 주소나 메모를 남기고 처리 방식을 고른다. 대화에서 맡기는 방법은 그대로다([D-66](docs/DECISIONS.md)).
 
 | 방식 | 처리하는 곳 | PC 가 꺼져 있을 때 | 하루 횟수 |
@@ -217,7 +217,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm test` | **730 통과 · 실패 0 · 미실행 1**(새 테스트 1개) |
 | `npm run typecheck` · `npm run lint` | 오류 0 |
 | `npx vite build` · `wrangler deploy --dry-run` | 통과(압축 전 2.9MB, 무료 한도 64MiB) |
-| 운영 | 미배포. DB 변경 없음 |
+| 운영 | 배포 완료(2026-12-23). DB 변경 없음 |
 
 ## 랭 MCP, 앱마다 도구 고르기 (2026-12-22, 배포 `0085fe6f`, claude.ai 연결 확인)
 - **이유**: 뮤즈처럼 다른 회사의 AI 앱을 연결하면 자료가 그 회사로 간다. 지금까지는 연결하면 읽기 도구 네 개가 모두 열렸다.
