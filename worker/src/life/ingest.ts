@@ -106,6 +106,28 @@ async function readImage(env: Env, deps: AppDeps, input: IngestInput): Promise<{
   }
 }
 
+/**
+ * 연결한 앱의 제안(D-71). 주소가 들어 있어도 열지 않고, AI 도 부르지 않는다. 항상 확인 대기로만 들어간다.
+ * 읽어 낸 값도 원문을 본 것이 아니라 모두 확인 필요로 둔다.
+ */
+export async function ingestProposal(env: Env, now: Date, input: { title: string; text: string }): Promise<{ duplicate: boolean }> {
+  const s = scrubSensitive(dropInjections(input.text));
+  const title = scrubSensitive(dropInjections(input.title));
+  if (!title.text.trim()) throw new Error('EMPTY_PROPOSAL');
+  const dedupeKey = await dedupeKeyOf({ text: `${title.text}\n${s.text}` });
+  if (await findDuplicate(env.DB, dedupeKey)) return { duplicate: true };
+  const ex = extractLife({ text: s.text || title.text, source: 'text', url: null, title: title.text, now });
+  await createInbox(env, now, {
+    status: 'needs_confirmation',
+    sourceType: 'text',
+    sourceReference: '연결한 앱의 제안',
+    kind: ex.kind,
+    dedupeKey,
+    payload: { title: title.text, summary: ex.summary, raw: s.text || null, fields: ex.fields.map((f) => ({ ...f, confidence: 'needs_confirmation' as const })), sensitiveFound: [...new Set([...title.found, ...s.found])] },
+  });
+  return { duplicate: false };
+}
+
 export async function ingest(env: Env, deps: AppDeps, input: IngestInput): Promise<IngestResult> {
   const now = deps.now();
   const sourceType: InboxSourceType = input.shared ? 'share' : input.type;

@@ -459,7 +459,11 @@ export async function executeApproved(env: Env, deps: AppDeps, settings: Setting
   const revoked = await permissionRevoked(env, deps.now(), tool.name, tool.risk);
   if (revoked) throw new Error(revoked);
   const parsed = tool.input.parse(args);
-  return tool.run({ env, deps, settings, userText: '', taskId }, parsed as Record<string, unknown>);
+  const ctx = { env, deps, settings, userText: '', taskId };
+  const out = await tool.run(ctx, parsed as Record<string, unknown>);
+  // 알림은 도구가 계획만 만든다. 승인으로 실행할 때도 예약까지 해야 한다
+  await scheduleReminderIfNeeded(ctx, tool.name, out);
+  return out;
 }
 
 export type { Json };

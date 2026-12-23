@@ -26,6 +26,7 @@ import {
   type RecordView,
   type ReviewBucket,
 } from '@shared/ops';
+import { HEALTH_STATE_LABEL, type DiagnosticsDto } from '@shared/types';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
@@ -280,6 +281,13 @@ function InboxCard({ x, act, go }: { x: InboxItemView; act: (id: string, b: { ac
 }
 
 // ---------------- 건강검진 ----------------
+// 새 문구는 첫 화면에 실리지 않게 이 파일에 둔다(첫 화면 JS 120KB)
+const SYS = {
+  title: '랭의 연결 상태',
+  line: (label: string, t: string, issues: number) => `${label}. ${issues ? `확인할 항목 ${issues}개. ` : ''}${t} 점검`,
+  never: '아직 점검하지 않았습니다.',
+  link: '설정에서 자세히 보기',
+};
 function Health() {
   const H = T.health;
   const [d, setD] = useState<HealthView | null>(null);
@@ -294,6 +302,14 @@ function Health() {
       .finally(() => setBusy(false));
   }, []);
   useEffect(() => read(false), [read]);
+  // 연결 점검은 설정 화면에 있는 것을 그대로 쓴다. 여기에는 요약과 문제만 보인다
+  const [sys, setSys] = useState<DiagnosticsDto | null>(null);
+  useEffect(() => {
+    api<DiagnosticsDto | null>('/api/diagnostics')
+      .then(setSys)
+      .catch(() => undefined);
+  }, []);
+  const issues = sys?.checks.filter((c) => c.state === 'error' || c.state === 'degraded' || c.state === 'disconnected') ?? [];
   if (!d) return <Loading error={error} retry={() => read(false)} />;
   const bad = (r: HealthRow) => HEALTH_PROBLEMS.includes(r.state);
   const line = (r: HealthRow) => (
@@ -345,6 +361,30 @@ function Health() {
           </section>
         </>
       )}
+      <section className="section" aria-label={SYS.title}>
+        <h2 className="section-title">{SYS.title}</h2>
+        <p className="note ops-empty">{sys ? SYS.line(HEALTH_STATE_LABEL[sys.overall], hm(sys.at), issues.length) : SYS.never}</p>
+        {issues.length > 0 && (
+          <ul className="lines">
+            {issues.map((c) => (
+              <li key={c.key} className="line line-flat">
+                <div className="line-main">
+                  <span>{c.label}</span>
+                  <span className="note">{c.detail}</span>
+                </div>
+                <div className="line-actions">
+                  <span className="tag">{HEALTH_STATE_LABEL[c.state]}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="actions">
+          <a className="btn" href="/settings#system" onClick={linkHandler}>
+            {SYS.link}
+          </a>
+        </div>
+      </section>
       <section className="section" aria-label={H.summary}>
         <h2 className="section-title">{H.summary}</h2>
         <p className="note ops-empty">{d.summaryLink.reason}</p>

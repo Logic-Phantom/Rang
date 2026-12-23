@@ -314,6 +314,8 @@ export function ProactiveSection({ onMsg }: { onMsg: Msg }) {
 }
 
 // ---------------- 시스템 상태 ----------------
+// 새 문구는 첫 화면에 실리지 않게 이 파일에 둔다(첫 화면 JS 120KB)
+const basisText = (b: string, ok: string | null) => `근거: ${b}${ok ? `. 마지막 성공 ${ok}` : ''}`;
 export function SystemSection() {
   const S = COPY.system;
   const [d, setD] = useState<DiagnosticsDto | null | undefined>(undefined);
@@ -351,6 +353,7 @@ export function SystemSection() {
                   </span>
                   <span className="note">{c.detail}</span>
                   {c.fix && <span className="note">{c.fix}</span>}
+                  {c.basis && <span className="mono note">{basisText(c.basis, c.lastOkAt ? fmt(c.lastOkAt) : c.state === 'unknown' || c.state === 'degraded' ? '기록 없음' : null)}</span>}
                 </div>
               </li>
             ))}

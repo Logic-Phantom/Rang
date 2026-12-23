@@ -1,7 +1,7 @@
 // Connector & Permission Hub(랭 3.0 §4). 흩어져 있던 연동을 한 목록으로 본다. 기존 커넥터 코드는 그대로 쓰고,
 // 여기서는 ① 커넥터·액션 정의(기존 도구에 연결, 새 도구를 만들지 않음) ② 상태 계산(D1·환경만, 외부 호출 없음) ③ 권한 결합만 한다.
 // 권한 결합 규칙: 사용자 설정은 A0~A4 정책보다 넓게 열 수 없다. A4 는 어떤 설정으로도 열리지 않고, A3 에는 "허용"이 없다.
-import { logSafe } from '../privacy/policy';
+import { noteConnector } from './note';
 import type { ApprovalPolicy, ConnectorActionDto, ConnectorDto, ConnectorStatus, PermissionMode, Risk } from '../../../shared/types';
 import type { Env } from '../env';
 import { all, first, run } from '../lib/db';
@@ -324,32 +324,7 @@ export async function setConnectorEnabled(env: Env, now: Date, connectorId: stri
 export async function noteConnectorResult(env: Env, now: Date, tool: string, ok: boolean, error?: string): Promise<void> {
   const hit = actionForTool(tool);
   if (!hit) return;
-  const at = now.toISOString();
-  try {
-    if (ok)
-      await run(
-        env.DB,
-        `INSERT INTO connector_state (connector_id, enabled, last_connected_at, last_checked_at, last_error, last_error_at, updated_at) VALUES (?,1,?,?,NULL,NULL,?)
-         ON CONFLICT(connector_id) DO UPDATE SET last_connected_at=excluded.last_connected_at, last_checked_at=excluded.last_checked_at, last_error=NULL, last_error_at=NULL, updated_at=excluded.updated_at`,
-        hit.connector.id,
-        at,
-        at,
-        at,
-      );
-    else
-      await run(
-        env.DB,
-        `INSERT INTO connector_state (connector_id, enabled, last_checked_at, last_error, last_error_at, updated_at) VALUES (?,1,?,?,?,?)
-         ON CONFLICT(connector_id) DO UPDATE SET last_checked_at=excluded.last_checked_at, last_error=excluded.last_error, last_error_at=excluded.last_error_at, updated_at=excluded.updated_at`,
-        hit.connector.id,
-        at,
-        (error ?? '실패').slice(0, 200),
-        at,
-        at,
-      );
-  } catch (err) {
-    console.error('connector_note_failed', logSafe((err as Error)?.message ?? String(err)));
-  }
+  await noteConnector(env, now, hit.connector.id, ok, error);
 }
 
 // ---------------- 상태(D1·환경만, 외부 호출 없음) ----------------

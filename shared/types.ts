@@ -646,6 +646,10 @@ export interface HealthCheckDto {
   detail: string;
   /** 사람이 할 일(자동으로 고치지 않는다) */
   fix: string | null;
+  /** 무엇을 보고 판단했는지. 예전 점검에는 없다 */
+  basis?: string;
+  /** 마지막으로 실제 성공을 확인한 시각. 모르면 null */
+  lastOkAt?: string | null;
 }
 export interface DiagnosticsDto {
   at: string;

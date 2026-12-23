@@ -14,6 +14,7 @@ import {
   type TimelinePhase,
 } from '@shared/timeline';
 import { COPY } from '@/copy';
+import { SEARCH_EVENT, takeSearch } from './palette';
 import { api } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { PageHead } from './PageHead';
@@ -53,19 +54,30 @@ export function HistoryPage() {
   const [q, setQ] = useState('');
   const [res, setRes] = useState<SearchResultDto | null>(null);
   const [searching, setSearching] = useState(false);
-  const search = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!q.trim()) return;
+  const search = async (text: string) => {
+    if (!text.trim()) return;
     setSearching(true);
     setError('');
     try {
-      setRes(await api<SearchResultDto>(`/api/search?q=${encodeURIComponent(q.trim())}`));
+      setRes(await api<SearchResultDto>(`/api/search?q=${encodeURIComponent(text.trim())}`));
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setSearching(false);
     }
   };
+  // 빠른 이동에서 넘긴 검색어
+  useEffect(() => {
+    const take = () => {
+      const t = takeSearch();
+      if (!t) return;
+      setQ(t);
+      void search(t);
+    };
+    take();
+    window.addEventListener(SEARCH_EVENT, take);
+    return () => window.removeEventListener(SEARCH_EVENT, take);
+  }, []);
   // 타임라인
   const [from, setFrom] = useState(addDays(today, -30));
   const [to, setTo] = useState(addDays(today, 14));
@@ -114,7 +126,10 @@ export function HistoryPage() {
           <h2 id="h-search" className="mono label">
             {H.search}
           </h2>
-          <form onSubmit={search} className="search-row" role="search" noValidate>
+          <form onSubmit={(e) => {
+          e.preventDefault();
+          void search(q);
+        }} className="search-row" role="search" noValidate>
             <div className="field">
               <label className="sr-only" htmlFor="hq">
                 {H.search}

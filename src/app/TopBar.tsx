@@ -6,20 +6,10 @@ import { linkHandler, useRoute } from '@/lib/router';
 import { useKstClock } from '@/lib/time';
 import { useModes } from '@/lib/modes';
 import { MODE_LABEL } from '@shared/personal';
+import { LINKS } from './palette';
 import type { SessionDto } from './session';
 
-const LINKS = [
-  { href: '/', label: COPY.nav.console },
-  { href: '/today', label: COPY.nav.today },
-  { href: '/ops', label: COPY.nav.ops },
-  { href: '/tasks', label: COPY.nav.tasks },
-  { href: '/life', label: COPY.nav.life },
-  { href: '/memory', label: COPY.nav.memory },
-  { href: '/history', label: COPY.nav.history },
-  { href: '/settings', label: COPY.nav.settings },
-] as const;
-
-export function TopBar({ session, saving = false }: { session: SessionDto; saving?: boolean }) {
+export function TopBar({ session, saving = false, onPalette }: { session: SessionDto; saving?: boolean; onPalette: () => void }) {
   const route = useRoute();
   const { state } = useFaceState();
   const clock = useKstClock();
@@ -83,6 +73,15 @@ export function TopBar({ session, saving = false }: { session: SessionDto; savin
       {open && (
         <nav id="menu-sheet" className="menu-sheet" aria-label={COPY.nav.label}>
           {links}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onPalette();
+            }}
+          >
+            {COPY.nav.palette}
+          </button>
         </nav>
       )}
     </header>

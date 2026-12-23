@@ -1,4 +1,4 @@
-// 설정 → 다른 AI 앱에서 랭 읽기(MCP, D-63): 주소와 연결된 앱을 보여 주고 끊는다. 연결은 앱 쪽에서 시작한다
+// 설정 → 다른 AI 앱에 랭 연결(MCP, D-63): 주소와 연결된 앱을 보여 주고 끊는다. 연결은 앱 쪽에서 시작한다
 import { useEffect, useState } from 'react';
 import type { McpStatusDto } from '@shared/types';
 import { COPY } from '@/copy';
@@ -27,7 +27,7 @@ export function McpSection({ onMsg }: { onMsg: (m: string) => void }) {
   };
   return (
     <Section title={T.sections.mcp}>
-      <p className="note">{T.mcpLead}</p>
+      <p className="note">{T.mcpLead} 제안을 허용한 앱은 확인할 항목, 결정 후보, 알림 승인 카드를 보낼 수 있습니다. 직접 확인해야 저장되거나 예약됩니다.</p>
       {failed && (
         <p className="alert-line" role="status">
           <span className="mono">!</span>

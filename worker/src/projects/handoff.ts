@@ -73,7 +73,8 @@ async function loadEvents(env: Env, id: string) {
   return { evs: evs.filter((e) => !e.ref?.startsWith(PREFIX)), notes };
 }
 
-export async function buildHandoff(env: Env, deps: AppDeps, id: string): Promise<HandoffDto> {
+/** outside: 랭 밖(MCP)으로 나가는 문서. 연결된 기록의 제목과 외부 문서 인용을 뺀다 */
+export async function buildHandoff(env: Env, deps: AppDeps, id: string, outside = false): Promise<HandoffDto> {
   const [p] = await overviews(env, deps, [id]);
   if (!p) throw new ProjectError('없는 프로젝트예요.');
   const now = deps.now();
@@ -113,7 +114,7 @@ export async function buildHandoff(env: Env, deps: AppDeps, id: string): Promise
 
   // 연결: 개발과 관계있는 종류만 이름을 쓰고 나머지는 개수만
   let links = '';
-  if (await featureOn(env.DB, 'relations')) {
+  if (!outside && (await featureOn(env.DB, 'relations'))) {
     const g = await relationGraph(env, deps, { type: 'project', id }, 1).catch(() => null);
     const dev = g?.nodes.filter((n) => ['project', 'goal', 'task', 'workflow'].includes(n.type)) ?? [];
     const priv = (g?.nodes.length ?? 0) - dev.length;
@@ -122,7 +123,7 @@ export async function buildHandoff(env: Env, deps: AppDeps, id: string): Promise
 
   // 외부 문서: 랭이 이미 읽어 둔 것 중 프로젝트에 적은 주소와 같은 것만, 앞부분을 자료로 인용
   const urls = p.docs.map((d) => d.url);
-  const ext = urls.length ? await all<{ title: string; url: string; body: string; fetched_at: string }>(env.DB, `SELECT title, url, body, fetched_at FROM knowledge_docs WHERE url IN (${urls.map(() => '?').join(',')}) LIMIT 5`, ...urls).catch(() => []) : [];
+  const ext = !outside && urls.length ? await all<{ title: string; url: string; body: string; fetched_at: string }>(env.DB, `SELECT title, url, body, fetched_at FROM knowledge_docs WHERE url IN (${urls.map(() => '?').join(',')}) LIMIT 5`, ...urls).catch(() => []) : [];
 
   const md = [
     `# ${inline(p.name)} 인수인계`,

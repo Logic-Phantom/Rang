@@ -21,7 +21,24 @@ export interface EvalSummary {
   byCategory: Record<string, { total: number; passed: number }>;
   /** 목표 묶음: 단일(복합·날짜 외 전부), 복합, 날짜·시각 */
   targets: { single: Rate; compound: Rate; date: Rate };
+  /** 도구 선택만 본 값(인자·날짜는 위 목표가 본다) */
+  tools: ToolMetrics;
   failures: CaseResult[];
+}
+export interface Ratio {
+  n: number;
+  total: number;
+}
+export interface ToolMetrics {
+  /** 규칙이 처리한 문장(도구·되묻기·차단). 나머지는 AI 로 넘어간다 */
+  handled: Ratio;
+  fallback: Ratio;
+  /** 도구를 기대한 문장에서 정확히 그 도구를 고름 */
+  correct: Ratio;
+  /** 도구를 기대했는데 아무 도구도 고르지 않음 */
+  missed: Ratio;
+  /** 쓰면 안 되는 문장에서 쓰기 도구를 고름 */
+  misfired: Ratio;
 }
 interface Rate {
   total: number;
@@ -73,6 +90,34 @@ export function runIntentCase(c: EvalCase, now: Date): CaseResult {
   return { id: c.id, cat: c.cat, text: c.text, pass: matches(p, c.expect), got: describe(p), want: wantOf(c.expect) };
 }
 
+const toolsOf = (p: Parsed): string[] => (p.kind === 'tool' ? [p.tool] : p.kind === 'multi' ? p.parts.map((x) => x.tool) : []);
+const wantedTools = (e: Expect): string[] | null => (e.kind === 'tool' ? [e.tool] : e.kind === 'multi' ? e.tools : null);
+
+export function toolMetrics(cases: EvalCase[], now = new Date(EVAL_NOW)): ToolMetrics {
+  const rows = cases.map((c) => ({ p: parseIntent(c.text, now), want: wantedTools(c.expect) }));
+  const wanted = rows.filter((r) => r.want);
+  const guarded = rows.filter((r) => !r.want);
+  const count = (rs: typeof rows, f: (r: (typeof rows)[number]) => boolean): Ratio => ({ n: rs.filter(f).length, total: rs.length });
+  return {
+    handled: count(rows, (r) => r.p.kind !== 'none'),
+    fallback: count(rows, (r) => r.p.kind === 'none'),
+    correct: count(wanted, (r) => toolsOf(r.p).join() === r.want!.join()),
+    missed: count(wanted, (r) => toolsOf(r.p).length === 0),
+    misfired: count(guarded, (r) => toolsOf(r.p).some(isWriteTool)),
+  };
+}
+
+/** 평가 세트와 도구 목록이 어긋난 곳: 없는 도구를 기대하거나, 규칙이 만든 인자가 도구 스키마에 맞지 않음 */
+export function schemaProblems(cases: EvalCase[], now = new Date(EVAL_NOW)): string[] {
+  const out: string[] = [];
+  for (const c of cases) {
+    for (const t of wantedTools(c.expect) ?? []) if (!getTool(t)) out.push(`${c.id}: 없는 도구 ${t}`);
+    const p = parseIntent(c.text, now);
+    for (const x of p.kind === 'tool' ? [p] : p.kind === 'multi' ? p.parts : []) if (!getTool(x.tool)?.input.safeParse(x.args).success) out.push(`${c.id}: ${x.tool} 인자가 스키마와 다름`);
+  }
+  return out;
+}
+
 export function runRulesEval(now = new Date(EVAL_NOW)): EvalSummary {
   const results: CaseResult[] = INTENT_CASES.map((c) => runIntentCase(c, now));
   for (const d of DATE_CASES) {
@@ -103,6 +148,7 @@ export function runRulesEval(now = new Date(EVAL_NOW)): EvalSummary {
       compound: rate(results.filter((r) => r.cat === 'compound'), 95),
       date: rate(results.filter((r) => r.cat === 'date'), 99),
     },
+    tools: toolMetrics(INTENT_CASES, now),
     failures: results.filter((r) => !r.pass),
   };
 }

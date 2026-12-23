@@ -8,6 +8,7 @@
 // - 연결 정보가 없으면 캘린더 기능만 꺼지고 나머지는 정상 동작한다.
 import type { CalendarEventDto, CalendarStatusDto } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
+import { noteConnector } from '../hub/note';
 import { getSetting, putSetting } from '../lib/kv';
 import { kstDay } from '../lib/time';
 import { base64Url, decryptSecret, encryptSecret, randomToken } from '../security/crypto';
@@ -131,6 +132,7 @@ async function accessToken(env: Env, deps: AppDeps): Promise<string> {
       if (r.status === 400 || r.status === 401) {
         await putSetting(env.DB, REAUTH_KEY, true, deps.now());
         await noteError(env, deps, `토큰 갱신 거절(${r.body.error ?? r.status})`);
+        await noteConnector(env, deps.now(), 'google_calendar', false, `토큰 갱신 거절(HTTP ${r.status})`);
         throw new CalendarNotConnected('reauth');
       }
       throw new Error(`토큰 갱신 실패(HTTP ${r.status})`);
@@ -227,8 +229,12 @@ async function gfetch(env: Env, deps: AppDeps, path: string, init: RequestInit &
   const res = await deps.fetch(`${API}${path}`, { method: init.method ?? 'GET', headers, body: init.body });
   if (res.status === 401) {
     await putSetting(env.DB, REAUTH_KEY, true, deps.now());
+    await noteConnector(env, deps.now(), 'google_calendar', false, '다시 연결 필요(HTTP 401)');
     throw new CalendarNotConnected('reauth');
   }
+  // 404(없는 일정)·412(그사이 바뀜)는 연결 문제가 아니라 적지 않는다
+  if (res.ok) await noteConnector(env, deps.now(), 'google_calendar', true);
+  else if (res.status === 403 || res.status >= 500) await noteConnector(env, deps.now(), 'google_calendar', false, `HTTP ${res.status}`);
   return res;
 }
 
