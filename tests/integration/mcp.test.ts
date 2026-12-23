@@ -311,6 +311,17 @@ describe('MCP 도구', () => {
     expect(r.body.data.excluded).toContain('2개');
   });
 
+  it('오늘 브리핑: 청약 줄에 혜택 이름이나 조건이 섞여도 건수만 나간다', async () => {
+    const f = await exportFile([
+      { key: 'cheongyak', state: 'ok', digest: digest('청약 접수중 1 · 예정 0', ['서초 가상아파트 접수 12/14~12/17 D-2', '정부 혜택 살펴볼 것 3건(자격 확인 필요)', '임산부 교통비 지원', '저소득 한부모 월세 마감 D-3', '정부 혜택 살펴볼 것 1건(자격 확인 필요) 장애인 활동지원']) },
+    ]);
+    const { h, clientId } = await setup({ ...f, now: new Date(NOW.getTime() + 10 * 60_000) });
+    const r = await call(h, (await connect(h, clientId)).access_token, 'today_briefing');
+    expect(r.body.data.sections.find((s: { section: string }) => s.section === '청약').lines).toEqual(['청약 접수중 1 · 예정 0', '서초 가상아파트 접수 12/14~12/17 D-2', '정부 혜택 살펴볼 것 3건(자격 확인 필요)']);
+    for (const no of ['임산부', '저소득', '한부모', '장애인']) expect(r.text).not.toContain(no);
+    expect(r.body.data.excluded).toContain('혜택 줄 3개 제외');
+  });
+
   it('브리핑 연결이 없으면 이유를 오류로 알린다', async () => {
     const { h, clientId } = await setup();
     const r = await call(h, (await connect(h, clientId)).access_token, 'today_briefing');

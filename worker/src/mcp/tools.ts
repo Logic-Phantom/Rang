@@ -50,6 +50,11 @@ const isPrivate = (s: string | null) => !!s && (hasAmount(s) || CONTACT.test(s) 
 /** 도구가 자료를 읽지 못했을 때(연동 꺼짐·만료 등). 메시지는 그대로 보여 준다 */
 class Unavailable extends Error {}
 
+/** 청약 요약의 혜택 줄은 이 모양(건수만)일 때만 내보낸다. 혜택 이름·조건은 보내는 쪽이 바뀌어도 여기서 막는다 */
+const BENEFIT_COUNT = /^정부 혜택 살펴볼 것 \d+건\(자격 확인 필요\)$/;
+const BENEFIT_WORD = /혜택|지원금|보조금|수당|급여|바우처|복지|임신|임산부|산모|출산|난임|장애|질병|질환|환자|의료비|소득|수급|차상위|기초생활|한부모|다문화|보훈|유공자/;
+const shareableLine = (key: ServiceKey, l: string) => key !== 'cheongyak' || BENEFIT_COUNT.test(l.trim()) || !BENEFIT_WORD.test(l);
+
 const BRIEF: [ServiceKey, string][] = [
   ['jarvis', '날씨·뉴스'],
   ['chiply', '증시'],
@@ -60,15 +65,18 @@ async function briefing(env: Env, deps: AppDeps) {
   const b = await loadBrief(env, deps);
   if (!b.available) throw new Unavailable(b.reason ?? '아침 브리핑을 읽지 못했어요.');
   let dropped = 0;
+  let sensitive = 0;
   const sections = BRIEF.map(([key, label]) => {
     const s = b.services[key];
     if (!s?.digest) return { section: label, ready: false, lines: [] };
-    const all = [s.digest.headline, ...s.digest.lines];
+    const raw = [s.digest.headline, ...s.digest.lines];
+    const all = raw.filter((l) => shareableLine(key, l));
+    sensitive += raw.length - all.length;
     const lines = all.filter((l) => !hasAmount(l)).map((l) => clean(l));
     dropped += all.length - lines.length;
     return { section: label, ready: true, state: s.state, lines };
   });
-  return { generatedAt: b.generatedAt, sections, excluded: `고정비는 제외${dropped ? `, 금액이 든 줄 ${dropped}개 제외` : ''}` };
+  return { generatedAt: b.generatedAt, sections, excluded: `고정비는 제외${dropped ? `, 금액이 든 줄 ${dropped}개 제외` : ''}${sensitive ? `, 민감할 수 있는 혜택 줄 ${sensitive}개 제외` : ''}` };
 }
 
 async function events(env: Env, deps: AppDeps, days: number) {
