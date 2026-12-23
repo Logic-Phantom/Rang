@@ -115,7 +115,7 @@ docs/                     이 문서, ARCHITECTURE, DECISIONS, SETUP, PRIVACY, D
 2. DO는 **알람 1개만** 유지한다: 가장 이른 리마인더 시각과 6시간 뒤 정리 시각 중 빠른 쪽. Cron은 쓰지 않는다(D-08).
 3. 알람이 울리면 `fireDueReminders`가:
    - `notifications`에 기록 → **웹 푸시**(구독 기기 전부, 페이로드 없음. 서비스 워커가 `/api/push/pending`으로 내용을 가져와 표시)
-   - **카카오 나에게 보내기**(`랭: {문구}` + "랭 열기" 버튼)
+   - **카카오 나에게 보내기**(문구는 `notify/kakaoText.ts`, D-74 + "랭 열기" 버튼)
    - 작업 상태: 하나라도 성공하면 `done`, 둘 다 실패하면 `failed`. 타임라인에 "알림 보냄(웹 푸시 N대, 카톡)".
 4. 카카오 실패 원인은 `GET /api/kakao/status`의 `lastError`(카카오 code·msg)에 남는다.
 

@@ -170,7 +170,8 @@ export async function runDueRoutines(env: Env, deps: AppDeps, exec: RoutineExecu
     try {
       const out = await exec(env, deps, toDto({ ...r, next_run_at: next?.toISOString() ?? null }));
       // R45-04: 공통 알림 정책(종류를 껐으면 보내지 않음). 사용자가 정한 시각이라 조용한 시간에도 그대로
-      const body = `${r.title}: ${out.text}`.slice(0, 600);
+      // 중간에서 자르지 않고 넘긴다(기록은 500자, 카톡은 200자로 각자 줄인다)
+      const body = `${r.title}: ${out.text}`;
       const sent = await deliverExplicit(env, deps, { kind: 'routine', causeKey: `routine:${r.id}:${deps.now().toISOString()}`, title: r.title, detail: out.text.slice(0, 200) }, body, out.path ?? '/');
       const delivered = sent.pushed > 0 || sent.kakao;
       await finish(out.ok ? 'done' : 'failed', `${out.text}${sent.muted ? '\n(알림 종류 꺼 둠: 보내지 않음)' : delivered ? '' : '\n(보낼 곳 없음: 웹 푸시·카카오 미연결)'}`);

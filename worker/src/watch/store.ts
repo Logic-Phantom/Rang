@@ -145,7 +145,7 @@ export async function deliverPendingChanges(env: Env, deps: AppDeps): Promise<De
     const head = sendNow.length === 1 ? sendNow[0]!.title : `${sendNow[0]!.title} 외 ${sendNow.length - 1}건`;
     const crit = sendNow.some((r) => r.severity === 'critical');
     const detail = sendNow.length === 1 && sendNow[0]!.detail ? ` · ${sendNow[0]!.detail}` : '';
-    await notifyMe(env, deps, `${crit ? '중요: ' : ''}${head}${detail}`.slice(0, 200), '/tasks');
+    await notifyMe(env, deps, `${crit ? '중요: ' : ''}${head}${detail}`.slice(0, 200), '/tasks', sendNow);
     await mark(sendNow.map((r) => r.id), 'sent');
     rep.sent += sendNow.length;
   }
@@ -155,7 +155,7 @@ export async function deliverPendingChanges(env: Env, deps: AppDeps): Promise<De
     if (quiet || !due) rep.held += bundle.length;
     else {
       const titles = bundle.slice(0, 3).map((r) => r.title);
-      await notifyMe(env, deps, `변화 ${bundle.length}건: ${titles.join(' / ')}${bundle.length > 3 ? ' …' : ''}`.slice(0, 200), '/tasks');
+      await notifyMe(env, deps, `변화 ${bundle.length}건: ${titles.join(' / ')}${bundle.length > 3 ? ' …' : ''}`.slice(0, 200), '/tasks', bundle);
       await mark(bundle.map((r) => r.id), 'sent');
       await putSetting(env.DB, BUNDLE_KEY, now.toISOString(), now);
       rep.sent += bundle.length;
