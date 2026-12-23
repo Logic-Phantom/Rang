@@ -8,7 +8,7 @@ import { getSetting, putSetting } from '../lib/kv';
 import { fromKst, kstParts } from '../lib/time';
 import { getNotifyPrefs, isQuietHour, notifyMe } from '../notify/notify';
 import { APP_ONLY_KINDS, BUNDLE_INTERVAL_MS, decide } from './policy';
-import { EXPLICIT_KINDS, getAlertRow, kindPref, logTransition, raiseAlert, type AlertCandidate } from './store';
+import { closeStaleAlerts, EXPLICIT_KINDS, getAlertRow, kindPref, logTransition, raiseAlert, type AlertCandidate } from './store';
 
 const BUNDLE_KEY = 'alerts.last_bundle_at';
 
@@ -67,6 +67,8 @@ export interface AlertDeliveryReport {
 export async function deliverAlerts(env: Env, deps: AppDeps): Promise<AlertDeliveryReport> {
   const now = deps.now();
   const rep: AlertDeliveryReport = { sent: 0, bundled: 0, held: 0, reopened: 0, closed: 0 };
+  // 날짜가 지난 것부터 닫는다. 미룬 알림을 다시 열기 전에 해야 사용자가 정한 시각에 한 번은 다시 보인다
+  rep.closed += await closeStaleAlerts(env, now);
   // ① 미룬 시각이 된 것: 해결·마감 재확인 후 다시 연다
   for (const r of await all<Row>(env.DB, `SELECT * FROM alert_items WHERE status = 'snoozed' AND snooze_until <= ?`, now.toISOString())) {
     const st = await recheck(env, now, r);

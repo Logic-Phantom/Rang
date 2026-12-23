@@ -4,7 +4,7 @@ import { ALERT_PRIORITIES, type AlertAction, type AlertDto, type AlertKindPrefDt
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
 import { featureOn } from '../lib/features';
-import { fromKst, fmtKst, kstParts, newId } from '../lib/time';
+import { fromKst, fmtKst, kstDay, kstParts, newId } from '../lib/time';
 import { createTask } from '../agent/repo';
 import { APP_ONLY_KINDS, DEFAULT_PRIORITY, higher, IGNORE_DEMOTE_AFTER, INCIDENT_WINDOW_MS, KIND_LABEL } from './policy';
 
@@ -155,6 +155,31 @@ export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promis
     now.toISOString(),
   );
   return { id, created: true, needsDelivery: true };
+}
+
+/** 원인 ID 에 날짜가 있는 알림이 더는 볼 필요가 없어졌는가. 결제는 그날이 지나면, 저녁 정리와 시장 변동은 다음 날까지 보여 주고 닫는다.
+ * seenAt: 마지막으로 생기거나 보낸 시각. 미뤘다가 다시 뜬 것, 사용자가 되살린 것은 그날부터 다시 센다 */
+export function staleByDate(causeKey: string, seenAt: string, now: Date): boolean {
+  const seen = kstDay(new Date(seenAt));
+  const due = /^chg:fixedcost:due:(\d{4}-\d{2}-\d{2}):/.exec(causeKey)?.[1];
+  if (due) return due < kstDay(now) && seen < kstDay(now);
+  const day = /^(?:evening|chg:market:[^:]+):(\d{4}-\d{2}-\d{2})$/.exec(causeKey)?.[1];
+  const yesterday = kstDay(new Date(now.getTime() - 86400_000));
+  return !!day && day < yesterday && seen < yesterday;
+}
+
+/** 날짜가 지난 알림을 닫는다. 사용자가 미뤘거나(snoozed) 진행 중으로 둔 것은 건드리지 않는다 */
+export async function closeStaleAlerts(env: Env, now: Date): Promise<number> {
+  const mine = (await featureOn(env.DB, 'ops').catch(() => false)) ? ' AND started_at IS NULL' : '';
+  const rows = await all<{ id: string; cause_key: string; last_at: string; delivered_at: string | null }>(env.DB, `SELECT id, cause_key, last_at, delivered_at FROM alert_items WHERE status = 'open'${mine} AND (cause_key LIKE 'evening:%' OR cause_key LIKE 'chg:fixedcost:due:%' OR cause_key LIKE 'chg:market:%')`);
+  let closed = 0;
+  for (const r of rows) {
+    if (!staleByDate(r.cause_key, r.delivered_at && r.delivered_at > r.last_at ? r.delivered_at : r.last_at, now)) continue;
+    await run(env.DB, `UPDATE alert_items SET status = 'resolved', last_at = ? WHERE id = ?`, now.toISOString(), r.id);
+    await logTransition(env, now, r.id, 'open', 'resolved', 'system', '날짜가 지남');
+    closed++;
+  }
+  return closed;
 }
 
 /** 원인이 해결됐다(복구·성공): 열린 사건을 닫는다 */
