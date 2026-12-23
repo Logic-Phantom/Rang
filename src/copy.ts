@@ -671,7 +671,7 @@ export const COPY = {
     notChecked: '아직 확인 전',
     blocked: '자동 확인 실패',
     prefsKakao: '카카오 알림에 상세 내용 넣기',
-    prefsKakaoNote: '끄면 카카오에는 “확인할 생활 정보 N건 — 앱에서 확인”만 보냅니다.',
+    prefsKakaoNote: '끄면 카카오에는 “생활 마감 2건 — 랭에서 확인”처럼 종류와 건수만 보냅니다. 오늘 할 일 알림도 같습니다.',
     prefsScanHour: 'SCAN HOUR',
     prefsPriceMax: 'PRICE ITEMS',
     prefsPriceDaily: 'PRICE CHECKS/DAY',

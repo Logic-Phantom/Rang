@@ -8,6 +8,7 @@ import { all, first, run, type Db } from '../lib/db';
 import { newId } from '../lib/time';
 import { DEFAULT_TZ } from '../lib/zone';
 import { deliverExplicit } from '../alerts/deliver';
+import { notifyMe } from '../notify/notify';
 import { nextRun, scheduleText } from './schedule';
 
 export const CATCH_UP_GRACE_MS = 6 * 3600_000;
@@ -128,8 +129,8 @@ export async function listRoutineRuns(db: Db, limit = 30): Promise<RoutineRunDto
   return rows.map((r) => ({ id: r.id, routineId: r.routine_id, routineTitle: r.title ?? '(삭제된 루틴)', scheduledFor: r.scheduled_for, status: r.status, startedAt: r.started_at, finishedAt: r.finished_at, result: r.result_text }));
 }
 
-/** 루틴 행동 실행기(알림 문장 만들기). routines/actions.ts 가 구현한다 — 도구 레지스트리와 순환 참조를 피하려고 주입한다. */
-export type RoutineExecutor = (env: Env, deps: AppDeps, r: RoutineDto) => Promise<{ ok: boolean; text: string; path?: string }>;
+/** 루틴 행동 실행기(알림 문장 만들기). kakao 가 있으면 카톡에는 text 대신 이것을 보낸다. routines/actions.ts 가 구현한다 — 도구 레지스트리와 순환 참조를 피하려고 주입한다. */
+export type RoutineExecutor = (env: Env, deps: AppDeps, r: RoutineDto) => Promise<{ ok: boolean; text: string; kakao?: string; path?: string }>;
 
 export interface RoutineReport {
   ran: number;
@@ -172,7 +173,8 @@ export async function runDueRoutines(env: Env, deps: AppDeps, exec: RoutineExecu
       // R45-04: 공통 알림 정책(종류를 껐으면 보내지 않음). 사용자가 정한 시각이라 조용한 시간에도 그대로
       // 중간에서 자르지 않고 넘긴다(기록은 500자, 카톡은 200자로 각자 줄인다)
       const body = `${r.title}: ${out.text}`;
-      const sent = await deliverExplicit(env, deps, { kind: 'routine', causeKey: `routine:${r.id}:${deps.now().toISOString()}`, title: r.title, detail: out.text.slice(0, 200) }, body, out.path ?? '/');
+      const path = out.path ?? '/';
+      const sent = await deliverExplicit(env, deps, { kind: 'routine', causeKey: `routine:${r.id}:${deps.now().toISOString()}`, title: r.title, detail: out.text.slice(0, 200) }, body, path, () => notifyMe(env, deps, body, path, `${r.title}: ${out.kakao ?? out.text}`));
       const delivered = sent.pushed > 0 || sent.kakao;
       await finish(out.ok ? 'done' : 'failed', `${out.text}${sent.muted ? '\n(알림 종류 꺼 둠: 보내지 않음)' : delivered ? '' : '\n(보낼 곳 없음: 웹 푸시·카카오 미연결)'}`);
       if (out.ok) rep.ran++;

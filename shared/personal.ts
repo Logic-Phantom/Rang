@@ -40,7 +40,7 @@ export interface ModeSummaryDto {
   since: string;
   endedAt: string;
   /** 끝날 때 다시 확인해서 아직 유효한 것 */
-  remaining: { id: string; title: string; priority: string; dueAt: string | null }[];
+  remaining: { id: string; kind: string; title: string; priority: string; dueAt: string | null }[];
   /** 모드 중 해결되거나 마감이 지나 닫은 것의 수 */
   closed: number;
   text: string;

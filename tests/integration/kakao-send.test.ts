@@ -11,6 +11,11 @@ import { startMode } from '../../worker/src/personal/modes';
 import { encryptSecret } from '../../worker/src/security/crypto';
 import { detectHq, detectLongRunning, detectSystem, hqObservation } from '../../worker/src/watch/detect';
 import { deliverPendingChanges, recordChange } from '../../worker/src/watch/store';
+import { runDueRoutines } from '../../worker/src/routines/engine';
+import { executeRoutine } from '../../worker/src/routines/actions';
+import { runLifeTick } from '../../worker/src/life/due';
+import { putLifePrefs } from '../../worker/src/life/store';
+import { expireModes } from '../../worker/src/personal/modes';
 import { createHarness, json, mockFetch } from '../helpers/harness';
 
 const NOW = new Date('2026-12-18T01:00:00Z'); // 금 10:00 KST
@@ -64,6 +69,73 @@ describe('카톡으로 나가는 본문', () => {
     await createTask(h.env.DB, NOW, { title: '알림: 우산', status: 'planned', risk: 'A1', tool: 'reminder', args: { message: '우산 챙기기' }, what: '', where: '', reversible: '', dueAt: NOW.toISOString() });
     await fireDueReminders(h.env, h.deps);
     expect(sent()).toEqual(['⏰ 랭 | 리마인더\n\n우산 챙기기']);
+  });
+
+  describe('설정 "카카오 알림에 상세 내용 넣기"', () => {
+    // 이름·금액이 든 생활 장부 두 건(내일 결제)과 가격 알림 한 건
+    const SECRET = /넷플릭스|정수기|17,000|무선 이어폰|89,000/;
+    async function withLife(detail: boolean) {
+      const s = await setup();
+      await s.h.login();
+      if (detail) await putLifePrefs(s.h.env, NOW, { kakaoDetail: true });
+      for (const [name, amountMinor] of [['넷플릭스', 17000], ['정수기', 30000]] as const) {
+        const r = await s.h.request('POST', '/api/life/records', { kind: 'subscription', name, amountMinor, currency: 'KRW', cycle: 'monthly', dates: { nextPaymentDate: '2026-12-19' } });
+        expect(r.status, await r.clone().text()).toBeLessThan(300);
+      }
+      return s;
+    }
+    const price = (h: Awaited<ReturnType<typeof setup>>['h'], priority?: 'P1') => raiseAlert(h.env, NOW, { kind: 'price', causeKey: 'price:1', title: '목표 가격 도달: 무선 이어폰 89,000원', priority });
+
+    it('꺼짐(기본): 생활 점검·묶음 알림은 분류와 건수만. 앱 안 알림에는 이름이 그대로', async () => {
+      const { h, sent } = await withLife(false);
+      await price(h);
+      await runLifeTick(h.env, h.deps);
+      expect(sent()).toEqual(['📌 랭 | 챙길 일 2건\n\n🟡 생활 마감 2건 — 랭에서 확인', '💰 랭 | 가격 알림\n\n💰 가격 알림 1건 — 랭에서 확인']);
+      for (const t of sent()) expect(t).not.toMatch(SECRET);
+      expect(JSON.stringify(h.db.raw.prepare(`SELECT title FROM alert_items`).all())).toContain('넷플릭스');
+    });
+
+    it('켜짐: 이름과 금액까지 보낸다', async () => {
+      const { h, sent } = await withLife(true);
+      await price(h);
+      await runLifeTick(h.env, h.deps);
+      expect(sent().join('\n')).toMatch(/내일 넷플릭스 .*17,000/);
+      expect(sent().join('\n')).toContain('무선 이어폰 89,000원');
+    });
+
+    it('꺼짐: 묶음에 섞이면 건수를 합쳐 한 줄로', async () => {
+      const { h, sent } = await setup();
+      for (const name of ['넷플릭스', '정수기']) await raiseAlert(h.env, NOW, { kind: 'life_due', causeKey: name, title: `내일 ${name} 결제`, priority: 'P2' });
+      await raiseAlert(h.env, NOW, { kind: 'market', causeKey: 'm', title: 'SOX +5.99%' });
+      await deliverAlerts(h.env, h.deps);
+      expect(sent()).toEqual(['🔔 랭 | 알림 3건\n\n🟡 생활 마감 2건 — 랭에서 확인\n📈 SOX +5.99%']);
+    });
+
+    it('꺼짐: 모드가 끝날 때의 요약도 가린다', async () => {
+      const { h, sent } = await setup();
+      await startMode(h.env, h.deps, 'focus', new Date(NOW.getTime() + 3600_000));
+      await raiseAlert(h.env, NOW, { kind: 'life_due', causeKey: 'a', title: '내일 넷플릭스 결제 17,000원', dueAt: new Date(NOW.getTime() + 86400_000).toISOString() });
+      await raiseAlert(h.env, NOW, { kind: 'workflow_failed', causeKey: 'b', title: '칩플리 자동화 실행 실패' });
+      h.clock.now = new Date(NOW.getTime() + 2 * 3600_000);
+      expect(await expireModes(h.env, h.deps)).toBe(1);
+      expect(sent()).toEqual(['🔔 랭 | 집중 모드 끝 · 그동안 온 알림 2건\n\n🔴 칩플리\n   └ 실행이 실패했어요\n🟡 생활 마감 1건 — 랭에서 확인\n\n👉 HQ에서 실패 원인 확인 후 다시 실행']);
+    });
+
+    it('"오늘 할 일" 루틴도 설정을 따르고, 앱 안 실행 기록은 그대로', async () => {
+      for (const detail of [false, true]) {
+        const { h, sent } = await withLife(detail);
+        h.db.raw.prepare(`INSERT INTO routines (id, title, kind, action, message, schedule_json, timezone, paused, next_run_at, skip_next, created_at, updated_at) VALUES ('r1','오늘 할 일','task','daily_plan',NULL,'{"type":"daily","time":"10:00"}','Asia/Seoul',0,?,0,?,?)`).run(NOW.toISOString(), NOW.toISOString(), NOW.toISOString());
+        await runDueRoutines(h.env, h.deps, executeRoutine);
+        expect(sent()).toHaveLength(1);
+        expect(sent()[0]).toMatch(/^📋 랭 \| 오늘 할 일/);
+        if (detail) expect(sent()[0]).toContain('내일 넷플릭스');
+        else {
+          expect(sent()[0]).not.toMatch(SECRET);
+          expect(sent()[0]).toContain('🟡 생활 마감 2건 — 랭에서 확인');
+        }
+        expect(h.db.get<{ t: string }>(`SELECT result_text AS t FROM routine_runs`)!.t).toContain('넷플릭스');
+      }
+    });
   });
 
   it('감지기가 만드는 제목은 모두 풀어 쓸 수 있다(문구가 바뀌면 여기서 걸린다)', () => {

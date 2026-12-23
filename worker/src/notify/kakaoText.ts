@@ -24,6 +24,8 @@ interface Line {
   /** 무엇을 하면 되는지 */
   todo?: string;
   topic?: Topic;
+  /** 여러 건을 합친 줄이면 그 건수 */
+  n?: number;
 }
 interface Message {
   icon: string;
@@ -160,6 +162,8 @@ const RULES: Rule[] = [
   [/^청약 일정 변경:\s*(.+)$/, (m) => ({ icon: '🟡', name: m[1]!, why: '청약 일정이 바뀌었어요', topic: T.home })],
   [/^청약 신규:\s*(.+)$/, (m) => ({ icon: '🏠', name: m[1]!, why: '새 청약 공고예요', topic: T.home })],
   [/^(?:목표 가격 도달|가격 내림|가격 오름|배송비 변경|재고 다시 있음|재고 품절|가격 감시):\s*.+$/, (m) => ({ icon: '💰', name: m[0], topic: T.price })],
+  // 상세를 가린 생활 정보(life/kakaoDetail.ts 가 만든다)
+  [/^(생활 마감|기념일|가격 알림) (\d+)건 — 랭에서 확인$/, (m) => ({ icon: m[1] === '가격 알림' ? '💰' : '🟡', name: m[0], n: Number(m[2]), topic: m[1] === '가격 알림' ? T.price : T.life })],
   // 할 일
   [/^승인 대기:\s*(.+?)(?: \(A\d\))?$/, (m) => ({ icon: '🟡', name: m[1]!, why: '승인을 기다리고 있어요', todo: '랭 작업함에서 승인 또는 거절', topic: T.approval })],
   [/^작업 “(.+?)”.*확인이 필요해요\.?$/, (m) => ({ icon: '🟡', name: `“${m[1]}”`, why: '확인을 기다리고 있어요', todo: '랭 작업함에서 답해 주세요', topic: T.taskWait })],
@@ -201,6 +205,8 @@ function arrange(lines: Line[]): Line[] {
   });
 }
 
+const countOf = (lines: Line[]): number => lines.reduce((sum, l) => sum + (l.n ?? 1), 0);
+
 /** 맨 아래 할 일 한 줄. 할 일이 서로 다르면 어느 항목 얘기인지 알 수 없으므로 어디서 볼지만 적는다 */
 function todoOf(lines: Line[]): string | undefined {
   const todos = [...new Set(lines.map((l) => l.todo).filter((t): t is string => !!t))];
@@ -214,7 +220,7 @@ function alertsMessage(all: Line[], title?: Topic): Message {
   const topic = lines[0]?.topic;
   const same = topic && lines.every((l) => l.topic === topic);
   const head = title ?? (same ? topic : { icon: '🔔', title: '알림' });
-  return { icon: head.icon, title: lines.length > 1 ? `${head.title} ${lines.length}건` : head.title, lines, todo: todoOf(lines), todoFirst: true };
+  return { icon: head.icon, title: countOf(lines) > 1 ? `${head.title} ${countOf(lines)}건` : head.title, lines, todo: todoOf(lines), todoFirst: true };
 }
 
 function headIcon(title: string): string {
@@ -252,10 +258,10 @@ function planMessage(raw: string): Message {
   }
   const list = arrange(lines);
   if (!list.length) return { icon: '📋', title, lines: [], text: [`✅ ${m ? m[2] || '따로 챙길 일은 없어요.' : first}`] };
-  const n = (f: (l: Line) => boolean) => list.filter(f).length;
+  const n = (f: (l: Line) => boolean) => countOf(list.filter(f));
   const red = n((l) => l.icon === '🔴');
   const cal = n((l) => l.icon === '📅');
-  const rest = list.length - red - cal;
+  const rest = countOf(list) - red - cal;
   const status = [red ? `🔴 급함 ${red}` : '', rest ? `🟡 챙기기 ${rest}` : '', cal ? `📅 일정 ${cal}` : ''].filter(Boolean).join(' · ');
   return { icon: headIcon(title), title, status: list.length > 3 ? status : undefined, lines: list, todo: todoOf(list) };
 }
@@ -337,7 +343,7 @@ function draw(m: Message, shown: number, withTodo: boolean, detailed: boolean): 
     if (!l.why || !detailed) return name;
     return only ? `${name}\n${clip(l.why, 70)}` : `${name}\n   └ ${clip(l.why, 34)}`;
   });
-  const hidden = m.lines.length - shown;
+  const hidden = countOf(m.lines.slice(shown));
   if (hidden > 0) items.push(MORE(hidden));
   return [`${m.icon} 랭 | ${clip(m.title, 30)}`, m.status && clip(m.status, 60), items.join('\n'), withTodo && m.todo ? `👉 ${m.todo}` : ''].filter(Boolean).join('\n\n');
 }
