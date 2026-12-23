@@ -50,8 +50,11 @@ describe('업그레이드', () => {
       before[t]!.forEach((r, i) => expect(after[t]![i]).toMatchObject(r));
     }
     for (const p of GETS) expect([p, (await h.request('GET', p)).status]).toEqual([p, 200]);
-    const fs = await data<{ items?: unknown } & Record<string, unknown>>(h.request('GET', '/api/features'));
-    expect(JSON.stringify(fs)).not.toContain('"on":false');
+    const off = async () => JSON.stringify(await data(h.request('GET', '/api/features'))).match(/"name":"\w+","label":"[^"]*","on":false/g) ?? [];
+    // 0015(개인 운영)만 아직 꺼져 있고, 마저 올리면 꺼진 기능이 없다
+    expect(await off()).toEqual([expect.stringContaining('"name":"ops"')]);
+    h.db.migrate();
+    expect(await off()).toEqual([]);
     expect(Object.keys(FEATURES).length).toBeGreaterThan(10);
     // 옛 자료로 새 기능을 바로 쓴다
     expect((await h.request('GET', `/api/inbox/${item.id}`)).status).toBe(200);

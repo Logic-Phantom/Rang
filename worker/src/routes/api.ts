@@ -62,6 +62,7 @@ import { agent3Routes } from './agent3';
 import { lifeRoutes } from './life';
 import { FRESH_POLICY, freshnessOf, type Freshness } from '../../../shared/freshness';
 import { rang41PublicRoutes, rang41Routes, WATCH_EXTERNAL_PATH } from './rang41';
+import { opsRoutes } from './ops';
 import { rang45Routes } from './rang45';
 import { rang60GoalRoutes, rang60RelationRoutes, rang60ReportRoutes } from './rang60';
 import { rang50AutomationRoutes, rang50PersonalRoutes, rang50ProjectRoutes, rang50Routes } from './rang50';
@@ -592,6 +593,7 @@ export function apiRoutes(deps: AppDeps) {
   lifeRoutes(app, deps);
   rang41Routes(app, deps);
   rang45Routes(app, deps);
+  opsRoutes(app, deps);
   rang50Routes(app, deps);
   rang50AutomationRoutes(app, deps);
   rang50PersonalRoutes(app, deps);

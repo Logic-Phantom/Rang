@@ -20,6 +20,7 @@ const MemoryPage = lazy(() => import('./MemoryPage').then((m) => ({ default: m.M
 const SettingsPage = lazy(() => import('./SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const LifePage = lazy(() => import('./LifePage').then((m) => ({ default: m.LifePage })));
 const TodayPage = lazy(() => import('./TodayPage').then((m) => ({ default: m.TodayPage })));
+const OpsPage = lazy(() => import('./OpsPage').then((m) => ({ default: m.OpsPage })));
 const HistoryPage = lazy(() => import('./HistoryPage').then((m) => ({ default: m.HistoryPage })));
 
 const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(inapp|Line\//i;
@@ -116,6 +117,12 @@ export function App() {
       ) : route === '/today' ? (
         <Suspense fallback={<div className="page" aria-busy="true" />}>
           <TodayPage />
+        </Suspense>
+      ) : route === '/ops' ? (
+        <Suspense fallback={<div className="page" aria-busy="true" />}>
+          <Masked>
+            <OpsPage />
+          </Masked>
         </Suspense>
       ) : route === '/history' ? (
         <Suspense fallback={<div className="page" aria-busy="true" />}>

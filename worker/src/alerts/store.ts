@@ -3,9 +3,10 @@ import { audit } from '../lib/kv';
 import { ALERT_PRIORITIES, type AlertAction, type AlertDto, type AlertKindPrefDto, type AlertPriority, type AlertSourceRef, type AlertStatus } from '../../../shared/alerts';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
+import { featureOn } from '../lib/features';
 import { fromKst, fmtKst, kstParts, newId } from '../lib/time';
 import { createTask } from '../agent/repo';
-import { DEFAULT_PRIORITY, higher, IGNORE_DEMOTE_AFTER, INCIDENT_WINDOW_MS, KIND_LABEL } from './policy';
+import { APP_ONLY_KINDS, DEFAULT_PRIORITY, higher, IGNORE_DEMOTE_AFTER, INCIDENT_WINDOW_MS, KIND_LABEL } from './policy';
 
 export interface AlertCandidate {
   kind: string;
@@ -18,6 +19,13 @@ export interface AlertCandidate {
   priority?: AlertPriority;
   /** 사건 제목(여러 원본이 묶일 때 쓰는 공통 제목) */
   incidentTitle?: string;
+}
+
+type StoredState = AlertStatus | 'in_progress';
+/** 상태가 바뀐 이력(D-67). 0015 적용 전에는 표가 없으므로 조용히 건너뛴다 */
+export async function logTransition(env: Env, now: Date, alertId: string, from: StoredState, to: StoredState, actor: 'user' | 'system', note: string | null = null): Promise<void> {
+  if (!(await featureOn(env.DB, 'ops').catch(() => false))) return;
+  await run(env.DB, `INSERT INTO alert_history (id, alert_id, at, actor, from_state, to_state, note) VALUES (?,?,?,?,?,?,?)`, newId('ah'), alertId, now.toISOString(), actor, from, to, note);
 }
 
 interface Row {
@@ -42,7 +50,7 @@ interface Row {
 
 /** 사용자가 시각을 정해 둔 종류(그 시각에 보낸다) */
 export const EXPLICIT_KINDS = new Set(['reminder', 'routine', 'evening_review']);
-const HREF: Record<string, string> = { life_due: '/life', price: '/life', evening_review: '/today', claude: '/tasks' };
+const HREF: Record<string, string> = { life_due: '/life', price: '/life', evening_review: '/today', claude: '/tasks', health: '/ops#health', commitment: '/ops#records', decision: '/ops#records' };
 
 export function toAlertDto(r: Row): AlertDto {
   return {
@@ -96,21 +104,27 @@ export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promis
   if (cur && now.getTime() - new Date(cur.last_at).getTime() > INCIDENT_WINDOW_MS) {
     // 오래 떨어진 같은 원인은 다른 사건: 앞 사건을 닫는다
     await run(env.DB, `UPDATE alert_items SET status = 'resolved' WHERE id = ?`, cur.id);
+    await logTransition(env, now, cur.id, cur.status, 'resolved', 'system', '오래 떨어진 같은 원인');
   } else if (cur) {
     const sources = JSON.parse(cur.source_refs) as AlertSourceRef[];
     const same = sources.findIndex((s) => s.kind === src.kind && s.ref === src.ref && s.title === src.title);
     if (same >= 0) sources[same] = src;
     else sources.push(src);
-    const merged = higher(cur.priority, pri);
-    const escalated = merged !== cur.priority;
+    // 앱 안 전용 종류(D-67)는 기존 알림의 중요도와 다시 보낼지를 바꾸지 않는다. 반대로 기존 종류가 앱 안 전용 카드에 붙으면 보통 알림이 된다
+    const appOnly = APP_ONLY_KINDS.has(c.kind);
+    const curAppOnly = APP_ONLY_KINDS.has(cur.kind);
+    const takeover = curAppOnly && !appOnly;
+    const merged = appOnly && !curAppOnly ? cur.priority : takeover ? pri : higher(cur.priority, pri);
+    const escalated = takeover || merged !== cur.priority;
     // 보냈는데 아무 조치 없이 같은 원인이 또 왔다 = 무시(발송 실패와 구분: delivery_error 가 있으면 세지 않는다)
-    const ignored = cur.delivered_at && !cur.delivery_error && same >= 0 ? cur.ignored_count + 1 : cur.ignored_count;
+    const ignored = !appOnly && cur.delivered_at && !cur.delivery_error && same >= 0 ? cur.ignored_count + 1 : cur.ignored_count;
     const final: AlertPriority = !escalated && ignored >= IGNORE_DEMOTE_AFTER && (merged === 'P2' || merged === 'P1') && !pref.priority ? 'P3' : merged;
     const multi = new Set(sources.map((s) => s.kind)).size > 1;
     const title = multi && c.incidentTitle ? c.incidentTitle : cur.title;
     await run(
       env.DB,
-      `UPDATE alert_items SET priority = ?, title = ?, detail = ?, source_refs = ?, last_at = ?, occurrences = occurrences + 1, ignored_count = ?, due_at = COALESCE(?, due_at), delivered_at = CASE WHEN ? THEN NULL ELSE delivered_at END WHERE id = ?`,
+      `UPDATE alert_items SET kind = ?, priority = ?, title = ?, detail = ?, source_refs = ?, last_at = ?, occurrences = occurrences + 1, ignored_count = ?, due_at = COALESCE(?, due_at), delivered_at = CASE WHEN ? THEN NULL ELSE delivered_at END WHERE id = ?`,
+      takeover ? c.kind : cur.kind,
       final,
       title,
       multi ? describe(sources) : (src.detail ?? cur.detail),
@@ -121,6 +135,8 @@ export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promis
       escalated ? 1 : 0,
       cur.id,
     );
+    // 새 근거가 왔으므로 인박스에서 다시 읽지 않은 것으로 둔다(D-67)
+    if (await featureOn(env.DB, 'ops').catch(() => false)) await run(env.DB, `UPDATE alert_items SET read_at = NULL WHERE id = ?`, cur.id);
     return { id: cur.id, created: false, needsDelivery: escalated };
   }
   const id = newId('alr');
@@ -143,8 +159,11 @@ export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promis
 
 /** 원인이 해결됐다(복구·성공): 열린 사건을 닫는다 */
 export async function resolveCause(env: Env, now: Date, causeKey: string): Promise<number> {
-  const r = await run(env.DB, `UPDATE alert_items SET status = 'resolved', last_at = ? WHERE cause_key = ? AND status IN ('open','snoozed')`, now.toISOString(), causeKey);
-  return r.meta?.changes ?? 0;
+  const cur = await first<{ id: string; status: AlertStatus }>(env.DB, `SELECT id, status FROM alert_items WHERE cause_key = ? AND status IN ('open','snoozed')`, causeKey);
+  if (!cur) return 0;
+  const r = await run(env.DB, `UPDATE alert_items SET status = 'resolved', last_at = ? WHERE id = ? AND status IN ('open','snoozed')`, now.toISOString(), cur.id);
+  if (r.meta.changes) await logTransition(env, now, cur.id, cur.status, 'resolved', 'system', '원인이 해결됨');
+  return r.meta.changes;
 }
 
 export async function getAlert(env: Env, id: string): Promise<AlertDto | null> {
@@ -213,7 +232,9 @@ export async function actOnAlert(env: Env, deps: AppDeps, id: string, action: Al
       break;
     }
   }
-  return (await getAlert(env, id))!;
+  const after = (await getAlert(env, id))!;
+  if (after.status !== r.status) await logTransition(env, now, id, r.status, after.status, 'user');
+  return after;
 }
 
 export async function listKindPrefs(env: Env): Promise<AlertKindPrefDto[]> {
@@ -236,4 +257,5 @@ export async function setKindPref(env: Env, now: Date, kind: string, p: { muted?
 
 export async function pruneAlertItems(env: Env, now: Date): Promise<void> {
   await run(env.DB, `DELETE FROM alert_items WHERE status IN ('resolved','dismissed','handled') AND last_at < ?`, new Date(now.getTime() - 90 * 86400_000).toISOString());
+  if (await featureOn(env.DB, 'ops').catch(() => false)) await run(env.DB, `DELETE FROM alert_history WHERE alert_id NOT IN (SELECT id FROM alert_items)`);
 }
