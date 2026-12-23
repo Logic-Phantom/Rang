@@ -15,6 +15,8 @@ export const HEALTH_INTERVAL_MS = 3 * 3600_000;
 const SNAPSHOT = 'ops_health';
 /** GitHub 예약 실행은 늦게 시작할 수 있다. 마지막 예비 시각에서 이만큼 더 기다린 뒤에만 누락으로 본다 */
 export const GRACE_MS = 2 * 3600_000;
+/** 외부 예약(HQ·디스패처)은 GitHub 예약보다 먼저 돌린다(예: 06:50 과 07:26). 이만큼 이른 실행까지 이번 주기로 본다 */
+export const EARLY_MS = 3 * 3600_000;
 /** 연속 실패가 이만큼이면 반복 실패 */
 export const REPEAT_FAILURES = 3;
 const MIN = 60_000;
@@ -30,6 +32,8 @@ export interface Target {
   key: string;
   label: string;
   schedule: Schedule;
+  /** 새로 만든 작업의 시작일(KST). 이보다 앞선 주기는 누락으로 보지 않는다 */
+  since?: string;
   /** 실행 이력을 볼 저장소와 워크플로. 없으면 볼 길이 없는 이유 */
   runs?: { repo: string; workflow: string };
   noRuns?: string;
@@ -44,7 +48,7 @@ export const TARGETS: Target[] = [
   { key: 'fixedcost', label: '고정비', schedule: { times: ['07:19', '08:43'] }, output: 'fixedcost' },
   { key: 'chiply', label: '칩플리', schedule: { times: ['07:13', '08:37'] }, output: 'chiply' },
   { key: 'cheongyak', label: '청약', schedule: { times: ['07:26', '08:49'] }, output: 'cheongyak' },
-  { key: 'benefits', label: '정부 혜택 수집', schedule: { times: ['19:23'], dow: 0 }, runs: { repo: 'Logic-Phantom/SubscriptionRadar', workflow: 'benefits.yml' } },
+  { key: 'benefits', label: '정부 혜택 수집', schedule: { times: ['19:23'], dow: 0 }, since: '2026-12-22', runs: { repo: 'Logic-Phantom/SubscriptionRadar', workflow: 'benefits.yml' } },
   { key: 'morningbrief', label: '아침 브리핑', schedule: { times: ['07:12', '09:10'] }, noRuns: '실행 이력 권한은 없고 결과물만 확인해요.', output: 'brief' },
   { key: 'issueflow', label: '이슈플로우', schedule: { times: ['07:00', '12:40', '19:40'] }, runs: { repo: 'Logic-Phantom/IssueFlow-', workflow: 'daily.yml' } },
   { key: 'haru', label: '하루발견', schedule: { times: ['06:35', '07:10', '12:40'] }, runs: { repo: 'Logic-Phantom/haru-discovery', workflow: 'daily-facebook.yml' } },
@@ -94,6 +98,7 @@ export interface OutputObs {
 export interface HealthInput {
   now: Date;
   schedule: Schedule;
+  since?: string;
   /** 최근 것부터. null = 볼 길이 없음 */
   runs: RunObs[] | null;
   runsReason?: string | null;
@@ -125,6 +130,8 @@ export function cycleOf(s: Schedule, now: Date): { start: Date; deadline: Date; 
   return { start, deadline: new Date(fromKst(k.y, k.m, k.d, last[0], last[1]).getTime() + GRACE_MS), day: kstDay(start) };
 }
 
+const beforeStart = (since: string | undefined, day: string) => !!since && day < since;
+
 export function judge(i: HealthInput): Verdict {
   const c = cycleOf(i.schedule, i.now);
   const latest = i.runs?.[0] ?? null;
@@ -141,8 +148,8 @@ export function judge(i: HealthInput): Verdict {
     return i.output.current ? v('empty_output', '결과물이 비어 있어요.') : v('stale', '마지막 결과물이 이번 주기 것이 아니에요.');
   }
 
-  // 조금 일찍 시작한 실행도 이번 주기로 본다
-  const mine = i.runs.filter((r) => Date.parse(r.at) >= c.start.getTime() - 15 * MIN);
+  // 일찍 시작한 실행도 이번 주기로 본다
+  const mine = i.runs.filter((r) => Date.parse(r.at) >= c.start.getTime() - EARLY_MS);
   const good = mine.find((r) => r.status === 'completed');
   if (!good) {
     if (mine.some((r) => r.status === 'running')) return v('waiting', '지금 실행 중이에요.');
@@ -155,6 +162,7 @@ export function judge(i: HealthInput): Verdict {
       if (!late) return { ...v('waiting', '실패했지만 예비 실행이나 기다리는 시간이 남았어요.'), sourceUrl: failed.url };
       return { ...v('failed', '이번 주기에 성공한 실행이 없어요.'), sourceUrl: failed.url };
     }
+    if (beforeStart(i.since, c.day)) return v('waiting', '새로 만든 작업이라 첫 예정 시각을 기다리고 있어요.');
     if (!late) return v('waiting', '예정 시각은 지났지만 아직 기다리는 시간 안이에요.');
     if (mine.length) return v('unknown', '이번 주기의 실행이 취소돼 판단하지 않았어요.');
     return v('missed', `예정 시각과 허용 지연 ${GRACE_MS / 3600_000}시간이 지났는데 실행 기록이 없어요.`);
@@ -256,7 +264,7 @@ export async function runHealthCheck(env: Env, deps: AppDeps): Promise<HealthVie
   const rows = await Promise.all(
     TARGETS.map(async (t) => {
       const obs = demo ? { runs: null, runsReason: t.noRuns, ...demoInput(t, now) } : await readRuns(env, deps, t);
-      const v = judge({ now, schedule: t.schedule, output: readOutput(t, brief, now), ...obs });
+      const v = judge({ now, schedule: t.schedule, since: t.since, output: readOutput(t, brief, now), ...obs });
       const row: HealthRow = {
         key: t.key,
         label: t.label,
@@ -278,7 +286,7 @@ export async function runHealthCheck(env: Env, deps: AppDeps): Promise<HealthVie
       if (raised[t.key] === mark || pref.muted) continue;
       await raiseAlert(env, now, { kind: 'health', causeKey: cause, title: `${t.label}: ${HEALTH_LABEL[v.state]}`, detail: [row.reason, row.suggestion].filter(Boolean).join(' '), ref: v.state, incidentTitle: `${t.label} 장애` });
       raised[t.key] = mark;
-    } else if (v.state === 'ok' || (v.state === 'ran' && /^(failed|failed_repeat|missed):/.test(raised[t.key] ?? ''))) {
+    } else if (v.state === 'ok' || (v.state === 'waiting' && beforeStart(t.since, v.cycle)) || (v.state === 'ran' && /^(failed|failed_repeat|missed):/.test(raised[t.key] ?? ''))) {
       // 회복을 직접 확인했을 때만 닫는다. 다른 원천이 함께 묶인 카드는 건드리지 않는다
       for (const r of await all<{ id: string; status: 'open' | 'snoozed'; kind: string }>(env.DB, `SELECT id, status, kind FROM alert_items WHERE cause_key = ? AND status IN ('open','snoozed')`, cause)) {
         if (!APP_ONLY_KINDS.has(r.kind)) continue;

@@ -34,6 +34,16 @@ describe('건강검진 규칙', () => {
     expect(state({ runs: [r('2026-12-23T07:05:00', 'running')] })).toBe('waiting');
     expect(state({ runs: [r('2026-12-23T07:05:00', 'cancelled')] })).toBe('unknown');
   });
+  it('외부 예약이 GitHub 예약보다 먼저 돌린 실행도 이번 주기다(2026-12-23 오탐: 06:50 실행을 07:26 예약의 누락으로 봄)', () => {
+    const s = { times: ['07:26', '08:49'] };
+    expect(state({ schedule: s, runs: [r('2026-12-23T06:50:00', 'completed')], output: good })).toBe('ok');
+    expect(state({ schedule: s, runs: [r('2026-12-22T08:50:00', 'completed')] })).toBe('missed');
+  });
+  it('새로 만든 작업은 첫 예정 시각 전까지 누락이 아니다', () => {
+    const weekly = { schedule: { times: ['19:23'], dow: 0 }, since: '2026-12-22', runs: [] };
+    expect(state(weekly)).toBe('waiting');
+    expect(state({ ...weekly, now: at('2026-12-27T21:24:00') })).toBe('missed');
+  });
   it('성공한 실행이라도 결과물이 비었거나 오래됐으면 문제다', () => {
     expect(state({ output: { ...good, empty: true } })).toBe('empty_output');
     expect(state({ output: { ...good, current: false } })).toBe('stale');

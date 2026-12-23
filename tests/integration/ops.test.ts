@@ -214,6 +214,13 @@ describe('건강검진', () => {
     expect((await inbox(h)).items).toHaveLength(1);
   });
 
+  it('첫 예정일 전에 잘못 만든 누락 카드는 다음 점검에서 닫힌다', async () => {
+    const { h } = await withGh(() => json({ workflow_runs: [] }));
+    await raiseAlert(h.env, h.clock.now, { kind: 'health', causeKey: 'health:benefits', title: '정부 혜택 수집: 실행 기록 없음', ref: 'missed' });
+    expect(row(await runHealthCheck(h.env, h.deps), 'benefits').state).toBe('waiting');
+    expect((await inbox(h)).items.some((i) => i.title.includes('정부 혜택'))).toBe(false);
+  });
+
   it('종류를 끄면 카드를 만들지 않는다', async () => {
     const { h } = await withGh(() => json({ workflow_runs: [] }));
     await run(h.db, `INSERT INTO alert_prefs (kind, muted, updated_at) VALUES ('health', 1, '2026-12-23')`);
