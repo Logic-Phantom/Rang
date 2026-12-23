@@ -12,11 +12,13 @@
 // - 웹 모드: WebSearch·WebFetch 만 허용(dontAsk: 나머지 도구는 묻지 않고 거부). 파일·명령 실행 없음.
 // - 크롬 모드: + 실제 크롬(Claude in Chrome). 자바스크립트 실행·파일 올리기는 막고, 읽기·찾기만 하라고 지시한다.
 // - 빈 작업 폴더에서 실행해 저장소·CLAUDE.md·개인 설정을 읽지 않는다. 동시에 두 일까지, 한 일이 10분 넘으면 끊는다.
+// - 유료 API 키(ANTHROPIC_API_KEY 등)는 Claude 에 넘기지 않는다. 구독 로그인만 쓴다(claude-env.mjs).
 // - 오류가 이어지면 30초 → 최대 5분으로 늦추고, 토큰이 3번 거부되면 멈춘다(무한 재시도 금지).
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { claudeEnv } from './claude-env.mjs';
 
 const POLL_MS = 30_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
@@ -115,7 +117,7 @@ export function sourcesOf(text) {
 
 function runClaude(bin, job) {
   return new Promise((resolve) => {
-    const child = spawn(bin, claudeArgs(job), { cwd: WORK, windowsHide: true, env: { ...process.env, RANG_RUNNER_TOKEN: '' } });
+    const child = spawn(bin, claudeArgs(job), { cwd: WORK, windowsHide: true, env: claudeEnv(process.env) });
     let out = '';
     let err = '';
     const timer = setTimeout(() => {
