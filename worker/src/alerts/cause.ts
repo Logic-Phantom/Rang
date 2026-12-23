@@ -66,7 +66,17 @@ function changeToAlertBase(c: ChangeLike, map: ServiceMap): { candidate: AlertCa
       if (c.kind === 'recovered') return { resolve: cause };
       return { candidate: { kind: 'automation_failed', causeKey: cause, title: c.title, detail: c.detail ?? null, ref: c.ref ?? null, incidentTitle: key ? incident(key) : undefined } };
     }
-    if (c.kind === 'incident') return { candidate: { kind: 'hq_incident', causeKey: `hq:incident:${c.ref ?? c.fingerprint}`, title: c.title, ref: c.ref ?? null, priority: c.severity === 'critical' ? 'P0' : 'P1' } };
+    if (c.kind === 'attention') {
+      const key = hqService(map, c.ref, c.title);
+      return { candidate: { kind: 'change', causeKey: key ? `svc:${key}` : `hq:project:${c.ref ?? c.title}`, title: c.title, detail: c.detail ?? null, ref: c.ref ?? null, incidentTitle: key ? incident(key) : undefined } };
+    }
+    if (c.kind === 'incident') {
+      // 어느 프로젝트의 장애인지 알면 프로젝트마다 알림 하나(복구 때 함께 닫힘). 치명이 아니면 묶어서 보낸다(잠깐 늦은 실행마다 울리지 않게)
+      const project = /:p(\d+)$/.exec(c.fingerprint)?.[1];
+      const key = project ? hqService(map, project, c.title.split(' — ')[0]!) : null;
+      const causeKey = key ? `svc:${key}` : project ? `hq:project:${project}` : `hq:incident:${c.ref ?? c.fingerprint}`;
+      return { candidate: { kind: 'hq_incident', causeKey, title: c.title, ref: c.ref ?? null, priority: c.severity === 'critical' ? 'P0' : 'P2', incidentTitle: key ? incident(key) : undefined } };
+    }
     if (c.kind === 'integration_error') return { candidate: { kind: 'integration_error', causeKey: 'hq:unavailable', title: c.title, detail: c.detail ?? null } };
     if (c.kind === 'token_expiring') return { candidate: { kind: 'auth_error', causeKey: `hq:token:${c.title}`, title: c.title, detail: c.detail ?? null } };
   }

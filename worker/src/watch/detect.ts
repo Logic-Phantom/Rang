@@ -59,13 +59,14 @@ export function detectHq(prev: HqObs | null, hq: HqSnapshot, now: Date): Detecte
       changes.push({ source: 'hq', category: 'automation', kind: before === 'ok' ? 'ok_to_failed' : 'failed', severity: 'critical', title: `${p.name} 자동화 실패 전환`, detail: before === 'ok' ? '정상이던 작업이 실패로 바뀌었어요.' : null, href, ref: id, fingerprint: `hq:project:${id}:failed:${now.toISOString().slice(0, 13)}`, previous: { status: before }, current: { status: p.status } });
     } else if (p.status === 'ok') {
       changes.push({ source: 'hq', category: 'automation', kind: 'recovered', severity: 'info', title: `${p.name} 정상 복구`, href, ref: id, fingerprint: `hq:project:${id}:ok:${now.toISOString().slice(0, 13)}`, previous: { status: before }, current: { status: p.status } });
-    } else {
+    } else if (!hq.openIncidents.some((i) => String(i.projectId ?? '') === id)) {
+      // 같은 프로젝트의 장애가 열려 있으면 장애 알림 하나로 충분하다
       changes.push({ source: 'hq', category: 'automation', kind: 'attention', severity: 'normal', title: `${p.name} 확인 필요 상태`, href, ref: id, fingerprint: `hq:project:${id}:attention:${now.toISOString().slice(0, 13)}`, previous: { status: before }, current: { status: p.status } });
     }
   }
   for (const inc of hq.openIncidents) {
     if (prev.incidents.includes(String(inc.id))) continue;
-    changes.push({ source: 'hq', category: 'automation', kind: 'incident', severity: /crit|error|high|major/i.test(inc.severity) ? 'critical' : 'normal', title: `새 장애: ${inc.title}`, ref: String(inc.id), fingerprint: `hq:incident:${inc.id}` });
+    changes.push({ source: 'hq', category: 'automation', kind: 'incident', severity: /crit|error|high|major/i.test(inc.severity) ? 'critical' : 'normal', title: `새 장애: ${inc.projectName ? `${inc.projectName} — ` : ''}${inc.title}`, href: inc.projectId ? (hq.projects.find((x) => x.id === inc.projectId)?.href ?? null) : null, ref: String(inc.projectId ?? inc.id), fingerprint: `hq:incident:${inc.id}${inc.projectId ? `:p${inc.projectId}` : ''}` });
   }
   for (const t of hq.expiringTokens) {
     changes.push({ source: 'hq', category: 'system', kind: 'token_expiring', severity: 'normal', title: `토큰 만료 임박: ${t.name}`, detail: t.expiresAt, fingerprint: `hq:token:${t.name}:${t.expiresAt}` });
