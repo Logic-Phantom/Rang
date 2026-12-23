@@ -368,6 +368,10 @@ export const CLAUDE_JOB_STATUS_LABEL: Record<ClaudeJobStatus, string> = {
   expired: '만료',
   cancelled: '취소됨',
 };
+/** 어디서 맡겼나: 대화·승인 카드 / 작업함의 맡기기 칸 */
+export type ClaudeJobOrigin = 'chat' | 'capture';
+/** 작업함에서 맡길 때 고르는 방식: 빠른 요약(클라우드) / 원문 정독(PC 러너) */
+export type CaptureMode = 'quick' | 'deep';
 export interface ClaudeJobDto {
   id: string;
   taskId: string | null;
@@ -382,6 +386,9 @@ export interface ClaudeJobDto {
   executor: ClaudeExecutor;
   /** 클라우드 세션 주소(claude.ai 만) */
   sessionUrl: string | null;
+  origin: ClaudeJobOrigin;
+  /** PC 를 기다리는 기한(작업함에서 맡긴 정독만) */
+  waitUntil: string | null;
   /** claude.ai 에서 다시 묻기. 개인 내용이 있으면 질문을 넣지 않은 새 대화 주소 */
   askUrl: string;
 }

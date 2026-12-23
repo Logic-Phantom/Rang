@@ -6,6 +6,7 @@ import { CHANGE_CATEGORY_LABEL, CLAUDE_JOB_STATUS_LABEL, EXECUTION_STATUS_LABEL,
 import { ApprovalCard } from '@/chat/Message';
 import { COPY } from '@/copy';
 import { api } from '@/lib/api';
+import { ClaudeCapture } from './ClaudeCapture';
 import { PageHead } from './PageHead';
 import { ActivitySection, AgentTaskSection, SuggestionSection } from './AgentTasks';
 import { refreshSession } from './session';
@@ -62,6 +63,14 @@ export function TasksPage() {
       setError((e as Error).message);
     }
   };
+  const cancelJob = async (id: string) => {
+    try {
+      const j = await api<ClaudeJobDto>(`/api/claude/jobs/${id}/cancel`, { method: 'POST' });
+      setJobs((js) => js?.map((x) => (x.id === id ? j : x)) ?? null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const ack = async (id?: string) => {
     try {
       await api(id ? `/api/changes/${id}/ack` : '/api/changes/ack-all', { method: 'POST' });
@@ -105,6 +114,7 @@ export function TasksPage() {
             </div>
           </section>
         )}
+        <ClaudeCapture onAdded={(j) => setJobs((js) => [j, ...(js ?? []).filter((x) => x.id !== j.id)])} />
         <AgentTaskSection key={agentKey} onError={setError} />
         <SuggestionSection onError={setError} onAccepted={() => setAgentKey((k) => k + 1)} />
         <Suspense fallback={null}>
@@ -125,7 +135,7 @@ export function TasksPage() {
             <TaskSection title={COPY.tasks.done} label={TASK_STATUS_LABEL.done} tasks={done} />
           </>
         )}
-        {jobs && jobs.length > 0 && <ClaudeSection jobs={jobs} />}
+        {jobs && jobs.length > 0 && <ClaudeSection jobs={jobs} onCancel={cancelJob} />}
         {execs && <ExecutionSection execs={execs} onRetry={retry} />}
         {changes && <ChangeSection changes={changes} onAck={ack} />}
         {runs && runs.length > 0 && <RoutineRunSection runs={runs} />}
@@ -290,7 +300,7 @@ function ChangeSection({ changes, onAck }: { changes: ChangeEventDto[]; onAck: (
 }
 
 /** Claude 에게 맡긴 조사: 결과 전문과 출처. 실패·만료면 claude.ai 에서 바로 다시 물을 수 있다 */
-function ClaudeSection({ jobs }: { jobs: ClaudeJobDto[] }) {
+function ClaudeSection({ jobs, onCancel }: { jobs: ClaudeJobDto[]; onCancel: (id: string) => void }) {
   return (
     <section className="section" aria-label={COPY.tasks.claudeLead}>
       <h2 className="section-title mono">
@@ -311,7 +321,13 @@ function ClaudeSection({ jobs }: { jobs: ClaudeJobDto[] }) {
               <div className="line-detail">
                 {j.result && <p className="note pre">{j.result}</p>}
                 {j.error && <p className="note">{j.error}</p>}
+                {j.waitUntil && <p className="note">{COPY.tasks.claudeWaiting(fmt(j.waitUntil))}</p>}
                 <div className="actions">
+                  {j.origin === 'capture' && (j.status === 'queued' || j.status === 'running') && (
+                    <button className="btn" type="button" onClick={() => onCancel(j.id)}>
+                      {COPY.tasks.claudeCancel}
+                    </button>
+                  )}
                   {j.sources.map((s) => (
                     <a key={s.href ?? s.label} className="btn" href={s.href ?? undefined} target="_blank" rel="noopener noreferrer">
                       {s.label} ↗

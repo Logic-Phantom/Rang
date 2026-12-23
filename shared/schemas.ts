@@ -66,6 +66,8 @@ export const routineInput = z
     schedule: routineScheduleInput,
   })
   .strict();
+/** 작업함에서 Claude 에게 맡기기(D-66) */
+export const claudeCapture = z.object({ prompt: z.string().trim().min(2).max(1500), how: z.enum(['quick', 'deep']) }).strict();
 export const routinePatchInput = z
   .object({
     title: z.string().trim().min(1).max(60),
