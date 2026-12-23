@@ -45,7 +45,7 @@ export const DUPLICATE_WINDOW_MS = 60 * 60_000;
 export const backoffMs = (checkCount: number) => (DELAYS_S[Math.min(checkCount, DELAYS_S.length - 1)] ?? 900) * 1000;
 
 // ---------------- GitHub ----------------
-const GH = 'https://api.github.com';
+export const GH = 'https://api.github.com';
 const ghHeaders = (env: Env) => ({
   authorization: `Bearer ${env.RANG_DISPATCH_TOKEN}`,
   accept: 'application/vnd.github+json',
@@ -314,7 +314,7 @@ export async function dispatchWorkflow(
 }
 
 // ---------------- 상태 확인(Agenda 알람) ----------------
-async function ghJson<T>(env: Env, deps: AppDeps, url: string): Promise<{ ok: boolean; status: number; body: T | null }> {
+export async function ghJson<T>(env: Env, deps: AppDeps, url: string): Promise<{ ok: boolean; status: number; body: T | null }> {
   const res = await deps.fetch(url, { headers: ghHeaders(env) });
   if (!res.ok) return { ok: false, status: res.status, body: null };
   return { ok: true, status: res.status, body: (await res.json()) as T };

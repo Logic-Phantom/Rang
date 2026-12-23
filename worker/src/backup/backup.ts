@@ -21,6 +21,7 @@ export const SCOPES = {
   goals: { label: '목표', tables: ['goals', 'goal_steps', 'goal_step_meta'] },
   routines: { label: '루틴', tables: ['routines'] },
   projects: { label: '프로젝트·관계', tables: ['projects', 'project_events', 'relations'] },
+  ops: { label: '결정과 약속', tables: ['decisions', 'commitments', 'record_history'] },
   reports: { label: '보고서 월별 집계', tables: ['monthly_rollups'] },
   settings: { label: '설정(비밀 제외)', tables: ['settings'] },
 } as const;
@@ -36,6 +37,9 @@ const SEALED: Record<string, { col: string; aad: string }> = {
   important_dates: { col: 'payload_enc', aad: 'rang-date' },
   price_watch_items: { col: 'payload_enc', aad: 'rang-price' },
   monthly_rollups: { col: 'payload_enc', aad: 'rang-rollup' },
+  decisions: { col: 'payload_enc', aad: 'rang-record' },
+  commitments: { col: 'payload_enc', aad: 'rang-record' },
+  record_history: { col: 'payload_enc', aad: 'rang-record' },
 };
 const PLAIN = '__plain';
 
@@ -308,6 +312,8 @@ export async function deleteScope(env: Env, scope: Scope | 'all', confirm: strin
     counts[t] = (await first<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM ${ident(t)}`))?.n ?? 0;
     statements.push(stmt(env.DB, `DELETE FROM ${ident(t)}`));
   }
+  // 결정·약속을 지우면 그 제목이 적힌 인박스 카드도 함께 지운다(D-67)
+  if (tables.includes('decisions') && (await tableExists(env.DB, 'alert_items'))) statements.push(stmt(env.DB, `DELETE FROM alert_items WHERE kind IN ('commitment','decision')`));
   if (statements.length) await env.DB.batch(statements);
   return counts;
 }

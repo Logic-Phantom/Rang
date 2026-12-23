@@ -11,6 +11,7 @@ import type { SessionDto } from './session';
 const LINKS = [
   { href: '/', label: COPY.nav.console },
   { href: '/today', label: COPY.nav.today },
+  { href: '/ops', label: COPY.nav.ops },
   { href: '/tasks', label: COPY.nav.tasks },
   { href: '/life', label: COPY.nav.life },
   { href: '/memory', label: COPY.nav.memory },

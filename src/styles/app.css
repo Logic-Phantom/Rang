@@ -340,6 +340,68 @@ fieldset.field legend {
   outline: 2px solid var(--white);
   outline-offset: -4px;
 }
+/* D-66 작업함에서 맡기기: 칸 사이 간격만 */
+.capture-form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  max-width: 640px;
+}
+.capture-form .field {
+  width: 100%;
+}
+.capture-form p,
+.capture-form .segmented {
+  margin: 0;
+}
+/* D-67 운영 화면 */
+.ops-gap,
+.ops-form {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin-top: 24px;
+}
+.ops-form {
+  max-width: 640px;
+  margin-bottom: 16px;
+}
+.ops-form .field {
+  width: 100%;
+}
+.ops-gap p,
+.ops-form p,
+.ops-gap .segmented,
+.ops-form .segmented {
+  margin: 0;
+}
+.ops-empty {
+  margin-top: 16px;
+}
+.ops-card summary {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding-bottom: 8px;
+}
+.ops-card .line-flat {
+  padding-bottom: 8px;
+}
+.ops-actions {
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+}
+.ops-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ops-inline .note {
+  white-space: nowrap;
+}
+.tag[data-warn='true'] {
+  background: var(--white);
+  color: var(--void);
+}
 /* 경고·오류: 색이 아니라 반전 + 기호(!) + 문구 */
 .alert-line {
   display: inline-flex;
@@ -1382,6 +1444,7 @@ a.readout:hover .r-value {
 .line-main {
   font-size: 15px;
   min-width: 0;
+  overflow-wrap: anywhere; /* 긴 주소가 화면 밖으로 나가지 않게 */
 }
 .line-meta {
   color: var(--mute);

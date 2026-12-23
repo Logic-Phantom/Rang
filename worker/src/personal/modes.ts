@@ -1,6 +1,7 @@
 // R50-04 모드: 집중·업무·외출·수면·회의(하나) + 절약·프라이버시(덧씌움). 합친 정책은 가장 제한적인 쪽.
 // 상태는 설정 한 줄(mode.state)에 두어 새로고침·재시작 뒤에도 유지된다. 모드 전환은 승인을 대신하지 않는다.
 import { ACTIVITY_MODES, MODE_LABEL, type ActiveMode, type Mode, type ModePolicy, type ModeStateDto, type ModeSummaryDto } from '../../../shared/personal';
+import { APP_ONLY_KINDS } from '../alerts/policy';
 import type { AppDeps, Env } from '../env';
 import { all, run } from '../lib/db';
 import { featureOn } from '../lib/features';
@@ -118,6 +119,7 @@ export async function nextModeEndAt(env: Env, now: Date): Promise<number> {
 interface HeldRow {
   id: string;
   title: string;
+  kind: string;
   priority: string;
   due_at: string | null;
   cause_key: string;
@@ -130,13 +132,16 @@ interface HeldRow {
 async function summarize(env: Env, deps: AppDeps, a: ActiveMode): Promise<ModeSummaryDto> {
   const now = deps.now();
   const { recheck } = await import('../alerts/deliver');
+  const { logTransition } = await import('../alerts/store');
   const rows = await all<HeldRow>(env.DB, `SELECT * FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND first_at >= ? ORDER BY priority, first_at`, a.since).catch(() => [] as HeldRow[]);
   const remaining: ModeSummaryDto['remaining'] = [];
   let closed = 0;
   for (const r of rows) {
+    if (APP_ONLY_KINDS.has(r.kind)) continue; // 앱 안 전용(D-67)은 요약으로도 보내지 않는다
     const st = await recheck(env, now, r as never);
     if (st !== 'open') {
       await run(env.DB, `UPDATE alert_items SET status = 'resolved', last_at = ? WHERE id = ?`, now.toISOString(), r.id);
+      await logTransition(env, now, r.id, 'open', 'resolved', 'system', '모드 동안 해결되거나 마감이 지남');
       closed++;
     } else {
       remaining.push({ id: r.id, title: r.title, priority: r.priority, dueAt: r.due_at });

@@ -13,6 +13,9 @@ const WIDTHS = [
 const LONG = '아주긴이름의프로젝트를띄어쓰기없이적었을때에도화면이옆으로밀리지않는지확인하는시험';
 const PAGES = [
   ['오늘', '/today'],
+  ['운영', '/ops'],
+  ['운영·건강검진', '/ops#health'],
+  ['운영·결정과 약속', '/ops#records'],
   ['작업함·인수인계', '/tasks?handoff=pj_demo_handoff#projects'],
   ['생활', '/life'],
   ['기억', '/memory'],

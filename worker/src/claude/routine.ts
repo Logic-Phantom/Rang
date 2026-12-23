@@ -3,6 +3,7 @@
 // - 호출에는 중복 방지 키가 없다 → 한 작업은 한 번만 부르고, 같은 질문이 진행 중이면 새로 부르지 않는다.
 // - 일반 내용만 보낸다(privacy/policy 의 claude_routine). 승인 카드를 거쳤어도 같다.
 // 공식 문서(2026-12-22 확인): https://platform.claude.com/docs/en/api/claude-code/routines-fire , https://code.claude.com/docs/en/routines
+import type { ClaudeJobOrigin } from '../../../shared/types';
 import type { AppDeps, Env, FetchFn } from '../env';
 import { first, run } from '../lib/db';
 import { fromKst, kstParts, newId } from '../lib/time';
@@ -82,7 +83,7 @@ export async function fireRoutine(fetchFn: FetchFn, url: string, token: string, 
 }
 
 /** 클라우드에 맡긴다. 돌려주는 값은 작업 id(시작에 실패했으면 작업은 failed 로 닫혀 있다) */
-export async function enqueueCloudJob(env: Env, deps: AppDeps, input: { taskId: string | null; prompt: string }): Promise<string> {
+export async function enqueueCloudJob(env: Env, deps: AppDeps, input: { taskId: string | null; prompt: string; origin?: ClaudeJobOrigin }): Promise<string> {
   const now = deps.now();
   if (!routineEnabled(env)) throw new RoutineUnavailable('Claude 클라우드가 설정되지 않았어요.');
   const e = egress('claude_routine', input.prompt);
@@ -95,8 +96,8 @@ export async function enqueueCloudJob(env: Env, deps: AppDeps, input: { taskId: 
   const made = (
     await run(
       env.DB,
-      `INSERT INTO claude_jobs (id, task_id, mode, prompt, status, created_at, claimed_at, executor, callback_token_hash, callback_expires_at)
-       SELECT ?, ?, 'web', ?, 'running', ?, ?, 'cloud', ?, ?
+      `INSERT INTO claude_jobs (id, task_id, mode, prompt, status, created_at, claimed_at, executor, callback_token_hash, callback_expires_at, origin)
+       SELECT ?, ?, 'web', ?, 'running', ?, ?, 'cloud', ?, ?, ?
        WHERE (SELECT COUNT(*) FROM claude_jobs WHERE executor = 'cloud' AND created_at >= ?) < ?
          AND NOT EXISTS (SELECT 1 FROM claude_jobs WHERE executor = 'cloud' AND status = 'running' AND prompt = ?)`,
       id,
@@ -106,6 +107,7 @@ export async function enqueueCloudJob(env: Env, deps: AppDeps, input: { taskId: 
       at,
       await sha256Hex(token),
       new Date(now.getTime() + CLOUD_TTL_MS).toISOString(),
+      input.origin ?? 'chat',
       kstDayStart(now).toISOString(),
       routineLimit(env),
       prompt,

@@ -71,6 +71,7 @@ Agenda(DO 알람 1개) ─► schedule/jobs(일마다 잠금·백오프·격리)
 | 다중 등록·기록·이어 말하기·알림 (4.5) | `life/multi.ts` `search/` `dialog/` `alerts/` `evening/` | `inbox_links` `dialog_drafts` `alert_items` `alert_prefs` `evening_reviews` |
 | 상황 판단·재계획·자동화·모드·프로젝트 (5.0) | `insight/` `replan/` `plan/slots.ts` `automation/` `personal/` `projects/engine.ts` | `insights` `insight_dismissals` `automations` `automation_runs` `observations` `projects` `project_events` |
 | 보고서·목표 추적·관계·인수인계 (6.0) | `report/` `goaltrack/` `relations/graph.ts` `projects/handoff.ts` `agent/tools/returns.ts` | `monthly_rollups` `goal_step_meta` `relations` |
+| 개인 운영 (D-67) | `ops/` `alerts/store.ts` | `alert_items`(열 추가) `alert_history` `decisions` `commitments` `record_history` |
 
 화면은 `/today`·`/history` 가 새로 생겼고, 작업함·생활·설정의 새 구역은 모두 열 때 불러온다. 기능마다 `lib/features.ts` 의 플래그와 자기 표가 있어야 켜진다(표가 없으면 그 기능만 이유와 함께 꺼짐).
 

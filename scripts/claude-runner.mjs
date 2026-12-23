@@ -36,6 +36,12 @@ const RULES = [
   '- 비밀번호·카드 번호·인증 번호 같은 값은 적지도 입력하지도 않는다.',
 ].join('\n');
 
+// 작업함에서 "원문 정독"으로 맡긴 일(D-66): 기다리는 사람이 없으니 원문을 끝까지 읽는다. 안전 규칙은 같다
+const DEEP_RULES = RULES.replace('- 사용자가 대화창에서 기다리고 있다. 검색은 꼭 필요한 만큼만(보통 1~3번) 하고 빨리 답한다.', '- 급하지 않다. 주소가 있으면 그 페이지의 원문을 끝까지 읽고, 없으면 원문을 찾아 읽는다. 8분 안에 끝낸다.\n- 원문을 열지 못했으면 다른 글로 대신한 척하지 말고 첫 줄에 "원문을 읽지 못했습니다"와 이유를 적는다.').replace(
+  '600자 안쪽',
+  '2500자 안쪽(요점, 근거, 원문이 말하지 않은 것 순서)',
+);
+
 const args = new Set(process.argv.slice(2));
 const log = (...m) => console.log(new Date().toISOString().slice(11, 19), ...m);
 
@@ -84,7 +90,7 @@ function findClaude() {
 }
 
 function claudeArgs(job) {
-  const common = ['-p', job.prompt, '--output-format', 'json', '--permission-mode', 'dontAsk', '--append-system-prompt', RULES, '--setting-sources', '', '--strict-mcp-config'];
+  const common = ['-p', job.prompt, '--output-format', 'json', '--permission-mode', 'dontAsk', '--append-system-prompt', job.deep ? DEEP_RULES : RULES, '--setting-sources', '', '--strict-mcp-config'];
   if (job.mode === 'chrome') {
     return [
       ...common,

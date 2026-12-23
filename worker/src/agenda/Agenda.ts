@@ -11,6 +11,8 @@ import { alertsOn, deliverAlerts, deliverExplicit, nextAlertAt, sendAlert } from
 import { pruneAlertItems } from '../alerts/store';
 import { generateEvening, nextEveningAt } from '../evening/review';
 import { featureOn } from '../lib/features';
+import { healthDue, runHealthCheck } from '../ops/health';
+import { scanRecords } from '../ops/records';
 import { reportTick } from '../report/rollup';
 import { logSafe } from '../privacy/policy';
 import { prunePairings } from '../routes/pair';
@@ -152,6 +154,11 @@ export async function runAgendaTick(env: Env, deps: AppDeps): Promise<Record<str
       await putSetting(env.DB, 'insight.last_tick', deps.now().toISOString(), deps.now());
       return { created: r.created, updated: r.updated, released: r.released };
     });
+  }
+  // D-67: 기한이 된 결정·약속을 인박스에 올리고, 3시간에 한 번 자동화를 점검한다. 알람은 다른 일로 깨어난 것을 함께 쓴다
+  if (await featureOn(env.DB, 'ops').catch(() => false)) {
+    await stepRun('records', () => scanRecords(env, deps.now()));
+    if (env.APP_MODE !== 'demo' && (await healthDue(env, deps.now()).catch(() => false))) await stepRun('health', async () => (await runHealthCheck(env, deps)).checkedAt);
   }
   if (await alertsOn(env).catch(() => false)) await stepRun('alerts', () => deliverAlerts(env, deps));
   // 랭 6.0(R60-01): 월별 최소 집계(하루 한 번). 아래 원문 정리보다 먼저

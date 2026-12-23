@@ -125,6 +125,17 @@ describe('HQ 장애 알림', () => {
     expect(await listChanges(h.env.DB, { unackedOnly: true })).toHaveLength(0);
   });
 
+  it('건강검진과 한 카드로 묶인 HQ 장애는 HQ 가 끝나면 건강검진 카드로 넘어가고, 닫을 때 이력을 남긴다', async () => {
+    const h = await createHarness({ now: NOW });
+    const src = (kind: string, ref: string, title: string) => ({ kind, ref, title, detail: null, at: '' });
+    const add = (id: string, cause: string, refs: object[]) => h.db.raw.prepare(`INSERT INTO alert_items (id, cause_key, kind, priority, title, source_refs, status, first_at, last_at) VALUES (?,?,'hq_incident','P1','t',?,'open',?,?)`).run(id, cause, JSON.stringify(refs), NOW.toISOString(), NOW.toISOString());
+    add('mix', 'svc:chiply', [src('hq_incident', '2', '새 장애'), src('health', 'missed', '칩리: 실행 없음')]);
+    add('only', 'svc:fixedcost', [src('hq_incident', '2', '새 장애')]);
+    expect(await reconcileHq(h.env, NOW, hq('NORMAL'))).toBe(1);
+    expect(h.db.get(`SELECT kind, priority, title, status FROM alert_items WHERE id = 'mix'`)).toMatchObject({ kind: 'health', priority: 'P3', title: '칩리: 실행 없음', status: 'open' });
+    expect(h.db.get(`SELECT actor, from_state, to_state FROM alert_history WHERE alert_id = 'only'`)).toMatchObject({ actor: 'system', from_state: 'open', to_state: 'resolved' });
+  });
+
   it('목록이 꽉 찼으면 없는 장애를 해결로 보지 않는다', () => {
     const many = Array.from({ length: 10 }, (_, i) => inc(i + 1));
     expect(hqCleared('hq:incident:99', hq('NORMAL', many))).toBe(false);

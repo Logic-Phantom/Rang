@@ -1,5 +1,8 @@
 // HQ 의 현재 상태와 랭에 남은 HQ 알림을 맞춘다. 전환(복구) 이벤트를 놓쳐도 지난 장애가 알림·오늘 계획에 남지 않게 한다.
 // HQ 를 읽지 못했을 때는 아무것도 닫지 않는다(모름 ≠ 해결).
+import type { AlertSourceRef } from '../../../shared/alerts';
+import { DEFAULT_PRIORITY } from '../alerts/policy';
+import { logTransition } from '../alerts/store';
 import type { HqSnapshot } from '../connectors/hq';
 import type { Env } from '../env';
 import { all, run } from '../lib/db';
@@ -26,16 +29,25 @@ export async function reconcileHq(env: Env, now: Date, hq: HqSnapshot): Promise<
   if (!hq.available) return 0;
   let closed = 0;
   if (await tableExists(env.DB, 'alert_items')) {
-    const rows = await all<{ id: string; cause_key: string; source_refs: string }>(env.DB, `SELECT id, cause_key, source_refs FROM alert_items WHERE status IN ('open','snoozed') AND (cause_key LIKE 'hq:%' OR cause_key LIKE 'chg:hq:%' OR cause_key LIKE 'svc:%')`);
+    const rows = await all<{ id: string; cause_key: string; source_refs: string; status: 'open' | 'snoozed' }>(env.DB, `SELECT id, cause_key, source_refs, status FROM alert_items WHERE status IN ('open','snoozed') AND (cause_key LIKE 'hq:%' OR cause_key LIKE 'chg:hq:%' OR cause_key LIKE 'svc:%')`);
     for (const r of rows) {
       let done = hqCleared(r.cause_key, hq);
       if (r.cause_key.startsWith('svc:')) {
         // 다른 원본(GitHub 실행·브리핑)이 섞인 사건은 그쪽 복구를 따른다
-        const src = JSON.parse(r.source_refs) as { kind: string; ref: string | null }[];
-        done = src.length > 0 && src.every((s) => HQ_KINDS.has(s.kind) && !!s.ref && hqCleared(`hq:project:${s.ref}`, hq));
+        const src = JSON.parse(r.source_refs) as AlertSourceRef[];
+        const health = src.filter((s) => s.kind === 'health');
+        const rest = src.filter((s) => s.kind !== 'health');
+        done = rest.length > 0 && rest.every((s) => HQ_KINDS.has(s.kind) && !!s.ref && hqCleared(`hq:project:${s.ref}`, hq));
+        if (done && health.length) {
+          // 건강검진(D-67)이 함께 묶인 카드: HQ 쪽만 끝났으므로 건강검진 카드로 넘긴다. 회복은 건강검진이 확인하고 닫는다
+          const h = health[health.length - 1]!;
+          await run(env.DB, `UPDATE alert_items SET kind = 'health', priority = ?, title = ?, detail = ?, source_refs = ? WHERE id = ?`, DEFAULT_PRIORITY.health, h.title, h.detail ?? null, JSON.stringify(health), r.id);
+          continue;
+        }
       }
       if (!done) continue;
       await run(env.DB, `UPDATE alert_items SET status = 'resolved', last_at = ? WHERE id = ?`, now.toISOString(), r.id);
+      await logTransition(env, now, r.id, r.status, 'resolved', 'system', 'HQ 에서 해결됨');
       closed++;
     }
   }
