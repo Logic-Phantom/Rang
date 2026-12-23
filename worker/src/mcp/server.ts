@@ -1,4 +1,4 @@
-// 랭 MCP 서버(DECISIONS D-63): /mcp(읽기 전용 도구) + OAuth 2.1 인가 서버. 둘 다 이 Worker 안에서 돈다.
+// 랭 MCP 서버(DECISIONS D-63): /mcp(읽기 도구와 확인 대기만 만드는 제안 도구) + OAuth 2.1 인가 서버. 둘 다 이 Worker 안에서 돈다.
 // - 토큰 발급·검증·철회·PKCE 는 Cloudflare 공식 라이브러리(@cloudflare/workers-oauth-provider)가 한다. 직접 만들지 않는다.
 // - 승인은 랭의 기존 관리자 로그인 세션으로만. 앱 등록 주소(DCR)는 열지 않고 CIMD 만 받는다(claude.ai·Claude Code 지원).
 // 공식 문서(2026-12-22 확인): https://developers.cloudflare.com/agents/model-context-protocol/ , https://claude.com/docs/connectors/building/authentication
@@ -11,9 +11,12 @@ import { tooMany } from '../lib/http';
 import { audit } from '../lib/kv';
 import { rateLimited } from '../routes/auth';
 import { allowedOrigins, clientKey, loadSession, SESSION_COOKIE, type AppContext } from '../security/session';
-import { allowedTools, createRangMcpServer, MCP_TOOL_LABEL, MCP_TOOL_NAMES } from './tools';
+import { allowedTools, createRangMcpServer, MCP_PROPOSE_TOOLS, MCP_READ_TOOLS, MCP_TOOL_LABEL, MCP_TOOL_NAMES, type McpToolName } from './tools';
 
 export const MCP_SCOPE = 'rang:read';
+/** 제안 도구를 고른 연결에만 준다. 이 권한이 없는 토큰에는 제안 도구가 보이지 않는다 */
+export const MCP_PROPOSE_SCOPE = 'rang:propose';
+const isPropose = (n: McpToolName) => (MCP_PROPOSE_TOOLS as readonly string[]).includes(n);
 /** 랭은 사용자가 한 명이다 */
 const USER = 'me';
 export const ACCESS_TTL_S = 3600;
@@ -43,7 +46,7 @@ function servers(env: Env): Servers | null {
       as: new OAuthAuthorizationServer<Env>({
         issuer: base,
         resources: [url],
-        scopesSupported: [MCP_SCOPE, 'offline_access'],
+        scopesSupported: [MCP_SCOPE, MCP_PROPOSE_SCOPE, 'offline_access'],
         clientIdMetadataDocumentEnabled: true,
         // 로그인 없이 부를 수 있는 토큰 주소가 KV 에 쓰지 않게 한다(무료 하루 1,000회)
         clientIdMetadataDocumentFallback: false,
@@ -76,13 +79,13 @@ export async function mcpFetch(c: AppContext, deps: AppDeps): Promise<Response> 
   }
   const host = new URL(s.url).hostname;
   // 연결마다 허용한 도구가 달라 서버도 그 연결의 목록으로 만든다
-  const handler = (tools: unknown) => createMcpHandler(() => createRangMcpServer(c.env, deps, allowedTools(tools)), { route: '/mcp', corsOptions: false, allowedHostnames: [host], allowedOriginHostnames: [host], onerror: (err) => console.error('mcp_handler_failed', err.name) });
+  const handler = (tools: unknown, scope: string[]) => createMcpHandler(() => createRangMcpServer(c.env, deps, allowedTools(tools).filter((n) => !isPropose(n) || scope.includes(MCP_PROPOSE_SCOPE))), { route: '/mcp', corsOptions: false, allowedHostnames: [host], allowedOriginHostnames: [host], onerror: (err) => console.error('mcp_handler_failed', err.name) });
   return new OAuthResourceServer<Env, { userId: string; tools?: string[] }>({
     resourceMetadata: s.resourceMetadata,
     requiredScopes: [MCP_SCOPE],
     validateToken: (env) => (resource, token) => s.as.validateToken(resource, token, env),
     handler: {
-      fetch: async (request, env, ctx) => (ctx.auth.scope.includes(MCP_SCOPE) ? handler(ctx.props.tools)(request, env, ctx as never) : insufficientScope(ctx.auth, [MCP_SCOPE])),
+      fetch: async (request, env, ctx) => (ctx.auth.scope.includes(MCP_SCOPE) ? handler(ctx.props.tools, ctx.auth.scope)(request, env, ctx as never) : insufficientScope(ctx.auth, [MCP_SCOPE])),
     },
   }).fetch(c.req.raw, c.env, executionCtx(c));
 }
@@ -107,13 +110,16 @@ fieldset{border:0;margin:0 0 12px;padding:0}legend{padding:0;margin-bottom:4px;c
   );
 }
 
+const boxes = (names: readonly McpToolName[]) => names.map((n) => `<label><input type="checkbox" name="tool" value="${n}">${MCP_TOOL_LABEL[n]}</label>`).join('');
 function consentBody(d: ConsentDescription, handle: string): string {
-  return `<h1>${esc(d.clientName)}에서 랭을 읽게 할까요?</h1>
+  return `<h1>${esc(d.clientName)}에 랭을 연결할까요?</h1>
 <p>${d.clientDomain ? `만든 곳: <b>${esc(d.clientDomain)}</b>` : '스스로 등록한 앱이라 이름을 확인할 수 없습니다.'}<br>연결 정보를 받을 곳: <b>${esc(d.redirectHost)}</b></p>
 ${d.redirectIsLoopback ? '<p class="box">이 컴퓨터에서 실행 중인 앱으로 연결됩니다. 방금 직접 시작한 연결일 때만 허용하세요.</p>' : ''}
 <form method="post" action="/authorize"><input type="hidden" name="handle" value="${esc(handle)}">
-<fieldset><legend>보여 줄 것을 고르세요</legend>${MCP_TOOL_NAMES.map((n) => `<label><input type="checkbox" name="tool" value="${n}">${MCP_TOOL_LABEL[n]}</label>`).join('')}</fieldset>
-<p>고른 자료는 이 앱을 만든 회사로 전송됩니다. 앱이 바꾸거나 지울 수는 없습니다. 설정에서 언제든 끊을 수 있고, 고른 것을 바꾸려면 끊고 다시 연결하세요.</p>
+<fieldset><legend>보여 줄 것을 고르세요</legend>${boxes(MCP_READ_TOOLS)}</fieldset>
+<fieldset><legend>제안을 받을 것을 고르세요</legend>${boxes(MCP_PROPOSE_TOOLS)}</fieldset>
+<p>제안은 확인 대기로만 들어옵니다. 랭에서 직접 확인하기 전에는 저장이 확정되거나 알림이 예약되지 않습니다. 앱이 기존 자료를 바꾸거나 지울 수는 없습니다.</p>
+<p>고른 자료는 이 앱을 만든 회사로 전송됩니다. 설정에서 언제든 끊을 수 있고, 고른 것을 바꾸려면 끊고 다시 연결하세요.</p>
 <div class="row"><button name="decision" value="deny">거절</button><button name="decision" value="approve">허용</button></div></form>`;
 }
 const problem = (text: string, status = 400) => page(`<h1>연결하지 못했습니다</h1><p>${esc(text)}</p><p><a href="/">랭으로 가기</a></p>`, status);
@@ -151,8 +157,8 @@ export async function authorize(c: AppContext, deps: AppDeps): Promise<Response>
     const picked = form.getAll('tool').map(String);
     const tools = MCP_TOOL_NAMES.filter((n) => picked.includes(n));
     // 승인 요청을 쓰기 전에 막아, 뒤로 가서 고르고 다시 허용할 수 있게 한다
-    if (tools.length === 0) return problem('보여 줄 것을 하나 이상 골라야 합니다. 뒤로 가서 고른 뒤 다시 허용하세요.');
-    const approved = await oauth.approveConsent(c.req.raw, handle, { scope: [MCP_SCOPE, 'offline_access'] });
+    if (tools.length === 0) return problem('하나 이상 골라야 합니다. 뒤로 가서 고른 뒤 다시 허용하세요.');
+    const approved = await oauth.approveConsent(c.req.raw, handle, { scope: [MCP_SCOPE, ...(tools.some(isPropose) ? [MCP_PROPOSE_SCOPE] : []), 'offline_access'] });
     const d = await oauth.describeConsent(approved.request);
     const { redirectTo } = await oauth.completeAuthorization({
       request: approved.request,

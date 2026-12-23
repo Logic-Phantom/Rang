@@ -262,7 +262,8 @@ const hqStatus: ToolDef = {
 };
 
 // ---------------- A1: 예약 알림(나에게만) ----------------
-const reminderArgs = z.object({ when: z.string().min(1).max(60), message: z.string().min(1).max(120) });
+/** at: 승인 카드가 확정한 시각. 있으면 when 을 다시 해석하지 않는다("내일 7시"가 승인한 날에 따라 달라지지 않게) */
+const reminderArgs = z.object({ when: z.string().min(1).max(60), message: z.string().min(1).max(120), at: z.iso.datetime().optional() });
 /** 시각 표현("금요일 오후 3시에", "내일", "30분 뒤")을 걷어 낸다. 알림 내용·일정 제목에 쓴다 */
 export function stripWhen(text: string): string {
   let m = text;
@@ -299,8 +300,15 @@ const reminder: ToolDef<z.infer<typeof reminderArgs>> = {
   external: false,
   input: reminderArgs,
   parameters: { type: 'object', properties: { when: { type: 'string', description: '예: 내일 7시, 30분 뒤' }, message: { type: 'string' } }, required: ['when', 'message'] },
+  async plan(ctx, args) {
+    const w = args.at ? { at: new Date(args.at) } : parseWhen(args.when, ctx.deps.now());
+    const plan = { title: `알림: ${args.message}`, what: '', where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능' };
+    if (!w) return { ...plan, refuse: say(ctx, '언제 알려 드릴지 정확히 알려 주세요. 예: 내일 7시, 30분 뒤', '언제 알려 줄지 정확히 말해 줘. 예: 내일 7시, 30분 뒤') };
+    return { ...plan, what: `${fmtKst(w.at)}에 “${args.message}” 알림`, resolvedArgs: { ...args, at: w.at.toISOString() } };
+  },
   async run(ctx, args): Promise<ToolOutput> {
-    const parsed = parseWhen(args.when, ctx.deps.now());
+    const parsed = args.at ? { at: new Date(args.at) } : parseWhen(args.when, ctx.deps.now());
+    if (args.at && parsed!.at <= ctx.deps.now()) return { facts: { ok: false, scheduled: false }, sensitive: [], text: say(ctx, '알림 시각이 이미 지나 예약하지 않았어요.', '알림 시각이 이미 지나서 예약 안 했어.'), sources: [] };
     if (!parsed) return { facts: { scheduled: false }, sensitive: [], text: say(ctx, '언제 알려 드릴지 정확히 알려 주세요. 예: 내일 7시, 30분 뒤', '언제 알려 줄지 정확히 말해 줘. 예: 내일 7시, 30분 뒤'), sources: [] };
     // 랭 4.1: 같은 시각·같은 내용의 예약 알림이 이미 있으면 하나만(두 번 말해도·재전송돼도 중복 알림 0)
     const dup = await first<{ id: string }>(ctx.env.DB, `SELECT id FROM tasks WHERE tool = 'reminder' AND status = 'planned' AND due_at = ? AND json_extract(plan_json, '$.message') = ?`, parsed.at.toISOString(), args.message);

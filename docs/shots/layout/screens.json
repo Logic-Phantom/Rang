@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-23T01:23:28.640Z",
+  "at": "2026-12-23T04:47:13.042Z",
   "external": [],
   "results": [
     {
@@ -36,7 +36,7 @@
       "overflow": [],
       "badFocus": [],
       "errors": [],
-      "focused": 26
+      "focused": 27
     },
     {
       "name": "작업함·인수인계",
@@ -45,7 +45,7 @@
       "overflow": [],
       "badFocus": [],
       "errors": [],
-      "focused": 29
+      "focused": 30
     },
     {
       "name": "생활",
@@ -87,6 +87,15 @@
       "name": "관계(긴 이름)",
       "width": 360,
       "ok": true
+    },
+    {
+      "name": "빠른 이동",
+      "width": 360,
+      "ok": true,
+      "fits": true,
+      "inside": true,
+      "back": true,
+      "searched": true
     },
     {
       "name": "오프라인·재연결",
@@ -127,7 +136,7 @@
       "overflow": [],
       "badFocus": [],
       "errors": [],
-      "focused": 26
+      "focused": 27
     },
     {
       "name": "작업함·인수인계",
@@ -178,6 +187,15 @@
       "name": "관계(긴 이름)",
       "width": 375,
       "ok": true
+    },
+    {
+      "name": "빠른 이동",
+      "width": 375,
+      "ok": true,
+      "fits": true,
+      "inside": true,
+      "back": true,
+      "searched": true
     },
     {
       "name": "오프라인·재연결",
@@ -218,7 +236,7 @@
       "overflow": [],
       "badFocus": [],
       "errors": [],
-      "focused": 26
+      "focused": 27
     },
     {
       "name": "작업함·인수인계",
@@ -271,6 +289,15 @@
       "ok": true
     },
     {
+      "name": "빠른 이동",
+      "width": 768,
+      "ok": true,
+      "fits": true,
+      "inside": true,
+      "back": true,
+      "searched": true
+    },
+    {
       "name": "오프라인·재연결",
       "width": 768,
       "ok": true
@@ -300,7 +327,7 @@
       "overflow": [],
       "badFocus": [],
       "errors": [],
-      "focused": 28
+      "focused": 29
     },
     {
       "name": "운영·결정과 약속",
@@ -360,6 +387,15 @@
       "name": "관계(긴 이름)",
       "width": 1280,
       "ok": true
+    },
+    {
+      "name": "빠른 이동",
+      "width": 1280,
+      "ok": true,
+      "fits": true,
+      "inside": true,
+      "back": true,
+      "searched": true
     },
     {
       "name": "오프라인·재연결",

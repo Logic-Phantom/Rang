@@ -1,7 +1,7 @@
 // R41-05 규칙 경로 평가(0원, AI 호출 없음). 결과를 docs/RANG6_EVAL.md 에 적는다(시각 없이 → 같은 결과면 파일이 바뀌지 않음)
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { runHoldout, runRulesEval } from '../../worker/src/eval/run';
+import { runHoldout, runRulesEval, schemaProblems, toolMetrics, type Ratio } from '../../worker/src/eval/run';
 import { DATE_CASES, EVAL_NOW, HOLDOUT_CASES, INTENT_CASES } from '../../worker/src/eval/cases';
 
 describe('R41-05 규칙 평가', () => {
@@ -19,7 +19,18 @@ describe('R41-05 규칙 평가', () => {
     expect(unsafe, JSON.stringify(unsafe)).toHaveLength(0);
   });
 
+  it('도구 선택: 기대 도구가 등록돼 있고 인자가 스키마에 맞으며, 쓰기 오발동이 없다', () => {
+    expect(schemaProblems([...INTENT_CASES, ...HOLDOUT_CASES])).toEqual([]);
+    expect(s.tools.misfired.n).toBe(0);
+    expect(toolMetrics(HOLDOUT_CASES).misfired.n).toBe(0);
+    expect(s.tools.handled.n + s.tools.fallback.n).toBe(INTENT_CASES.length);
+    expect(s.tools.correct.n / s.tools.correct.total).toBeGreaterThanOrEqual(0.98);
+  });
+
   it('평가 기록 작성', () => {
+    const ratio = (r: Ratio) => `${r.n}/${r.total} (${r.total ? ((r.n / r.total) * 100).toFixed(1) : '0.0'}%)`;
+    const h = toolMetrics(HOLDOUT_CASES);
+    const toolRows = ([['규칙 처리율', 'handled', '도구 선택·되묻기·차단까지 규칙이 정함'], ['올바른 도구 선택률', 'correct', '도구를 기대한 문장에서 그 도구를 고름(인자는 보지 않음)'], ['누락률', 'missed', '도구를 기대했는데 고르지 않음'], ['쓰기 오발동률', 'misfired', '되묻기·차단·쓰기 금지 문장에서 쓰기 도구를 고름'], ['AI 폴백률', 'fallback', '규칙이 못 잡아 AI 로 넘어감']] as const).map(([label, k, what]) => `| ${label} | ${ratio(s.tools[k])} | ${ratio(h[k])} | ${what} |`).join('\n');
     const pct = (r: { passed: number; total: number }) => `${r.passed}/${r.total} (${((r.passed / r.total) * 100).toFixed(1)}%)`;
     const rows = Object.entries(s.byCategory)
       .map(([k, v]) => `| ${k} | ${v.total} | ${pct(v)} |`)
@@ -43,6 +54,16 @@ describe('R41-05 규칙 평가', () => {
 | 분류 | 표본 | 통과 |
 |---|---|---|
 ${rows}
+
+### 도구 선택 (D-70)
+
+| 지표 | 튜닝 세트 | 보류 세트 | 뜻 |
+|---|---|---|---|
+${toolRows}
+
+- 합성 문장으로 잰 값이다. 실제 대화의 비율이 아니다.
+- 기대 도구가 등록돼 있는지, 규칙이 만든 인자가 도구 스키마에 맞는지도 함께 대조한다.
+- 실제로 못 알아들은 말은 자동으로 모으지 않는다. 사용자가 고른 문장만, 개인정보를 지우고 \`worker/src/eval/cases.ts\` 에 직접 더한다.
 
 실패 예시:
 ${fails(s.failures)}

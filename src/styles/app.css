@@ -562,6 +562,86 @@ fieldset.field legend {
   border-bottom: 1px solid var(--rule);
   padding: 8px 0;
 }
+.menu-sheet button {
+  min-height: 48px;
+  margin-top: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+/* D-72 빠른 이동 */
+.palette {
+  width: min(640px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(560px, calc(100dvh - 32px));
+  margin: 12dvh auto auto;
+  padding: 0;
+  border: 1px solid var(--rule-2);
+  border-radius: 0;
+  background: var(--plate);
+  color: var(--ink);
+  overflow: hidden;
+}
+.palette::backdrop {
+  background: rgb(0 0 0 / 0.72);
+}
+.palette-in {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  padding: 16px;
+}
+.palette-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+.palette-list {
+  flex: 1;
+  min-height: 0;
+  margin: 8px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.palette-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+.palette-list li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.palette-list li > .mono {
+  flex: none;
+}
+.palette-list li[aria-selected='true'] {
+  background: var(--ink);
+  color: var(--void);
+}
+.palette-list li[aria-selected='true'] .note {
+  color: var(--void);
+}
+.palette-msg {
+  margin: 0;
+}
+@media (max-width: 767px) {
+  .palette {
+    margin-top: 16px;
+  }
+}
 .menu-sheet a[aria-current='page'] {
   color: var(--ink);
 }

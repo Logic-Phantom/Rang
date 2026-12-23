@@ -97,6 +97,37 @@ try {
     await page.waitForSelector('#projects .rel-panel .line');
     record({ name: '관계(긴 이름)', width: w, ok: await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1) });
 
+    // 빠른 이동(D-72): 열기(휴대폰은 메뉴에서) → 긴 글에도 안 넘침 → 포커스가 안에 머묾 → ESC 로 닫고 포커스 돌아옴 → 검색어는 주소에 안 남음
+    await page.goto(`${BASE}/today`);
+    await page.waitForSelector('h1, h2');
+    const menu = page.locator('.menu-btn');
+    if (await menu.isVisible()) {
+      await menu.click();
+      await page.getByRole('button', { name: '빠른 이동' }).click();
+    } else {
+      await page.locator('.wordmark').focus();
+      await page.keyboard.press('Control+k');
+    }
+    await page.waitForSelector('dialog.palette[open]');
+    await page.keyboard.insertText(LONG);
+    const fits = await page.evaluate(() => {
+      const r = document.querySelector('.palette').getBoundingClientRect();
+      const list = document.querySelector('.palette-list');
+      return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && list.scrollWidth <= list.clientWidth + 1;
+    });
+    await page.keyboard.press('Tab');
+    const inside = await page.evaluate(() => !!document.activeElement?.closest('dialog.palette'));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog.palette', { state: 'detached' });
+    const back0 = w < 1024 || (await page.evaluate(() => document.activeElement?.classList.contains('wordmark') ?? false));
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('dialog.palette[open]');
+    await page.keyboard.insertText('없는낱말시험');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(`${BASE}/history`);
+    const searched = await page.waitForFunction(() => document.querySelector('form[role=search] input')?.value === '없는낱말시험', null, { timeout: 5000 }).then(() => true, () => false);
+    record({ name: '빠른 이동', width: w, ok: fits && inside && back0 && searched, fits, inside, back: back0, searched });
+
     // 오프라인 → 재연결
     await page.goto(`${BASE}/today`);
     await page.waitForSelector('h1, h2');

@@ -134,7 +134,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npx vite build` · `wrangler deploy --dry-run` | 통과(Worker 473.5KB gzip) |
 | `npm run check:screens` | 32건 통과, 외부 호출 0건. 작업함·설정 360·1280px 가로 넘침 0 |
 | 운영 반영 | 원격 D1 `0013` 적용(기존 맡기기 기록 유지), 배포 `eb25c24b`, 상태 점검 정상. 주소·토큰을 등록하기 전까지는 지금처럼 PC 러너만 쓴다 |
-| **미확인** | 실제 루틴 호출과 회신 |
+| 운영 확인 | 클라우드 작업 1건이 회신까지 끝난 기록 확인(2026-12-23) |
 
 ## 랭 MCP, 읽기 전용 (2026-12-22, 배포 `eb25c24b`)
 - **이유**: Claude 앱이나 Claude Code 에서 "이번 주 일정", "HQ 장애 있어?"를 랭 화면을 열지 않고 묻기 위해.
@@ -164,6 +164,14 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm audit` | 0건 |
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
 | 운영 배포 | 2026-12-22 `e1a287d4`, DB 변경 없음 |
+
+## 점검 근거, MCP 제안, 빠른 이동 (2026-12-23, 브랜치 `feat/rang-ops-and-personalization`, 배포 전)
+- **시스템 상태**: 항목마다 판단 근거와 마지막 성공 시각을 보인다. 24시간 안에 성공한 기록이 없으면 정상이라고 적지 않는다([D-69](docs/DECISIONS.md)).
+- **MCP**: 앱이 Inbox 항목, 결정 후보, 알림 승인 카드를 제안할 수 있다. 확인은 랭에서만 한다. 예전에 연결한 앱에 새 도구가 저절로 열리던 결함을 고쳤다(D-71).
+- **알림 승인**: 승인 카드로 만든 알림이 승인해도 예약되지 않던 결함을 고쳤다.
+- **빠른 이동**: Ctrl+K 또는 Cmd+K, 휴대폰은 메뉴 맨 아래(D-72).
+- **도구 선택 평가**: 처리율·누락률·쓰기 오발동률을 [평가 기록](docs/RANG6_EVAL.md)에 더했다(D-70).
+- DB 변경은 없다. 만들지 않은 것과 이유는 [NEXT_BACKLOG](docs/NEXT_BACKLOG.md).
 
 ## 운영 화면: 인박스·건강검진·결정과 약속 (2026-12-23, 브랜치 `feat/personal-ops-center`, 배포 완료)
 상단 메뉴의 "운영"에서 확인할 일, 자동화 상태, 내가 정한 일을 함께 본다([D-67](docs/DECISIONS.md)).
@@ -378,7 +386,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] **Rang 3.0 운영 반영**: 원격 D1 `0006_rang3.sql` → 배포 `382fc29c`(2026-12-17)
 - [x] `feat/rang-3.0` 을 main 에 병합(PR #3, 2026-12-17). 카톡 알림 문구 정리(`141ff1d`, 배포 `4deb460a`)
 - [x] **Rang 6.0 운영 반영**: 원격 D1 `0009`~`0012` → 배포 `e060cb8f`(2026-12-18), main 병합
-- [ ] **Claude 클라우드 맡기기**: 원격 D1 `0013`·배포 `eb25c24b` 완료(2026-12-22) → 루틴 만들기 → `CLAUDE_ROUTINE_FIRE_URL`, `CLAUDE_ROUTINE_TOKEN` 등록 → PC 러너를 끄고 질문 1건 확인([CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
+- [x] **Claude 클라우드 맡기기**: 원격 D1 `0013`·배포 `eb25c24b`(2026-12-22) → 비밀 2개 등록, 클라우드 작업 1건이 회신까지 끝난 기록 확인(2026-12-23, [CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
 - [x] **랭 MCP**: 배포 `0085fe6f`, claude.ai 커넥터 연결과 질문 1건 확인(2026-12-22, [MCP](docs/MCP.md))
 - [ ] **Rang 6.0 남은 운영 확인**(휴대폰 등): [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md) 순서대로
 - [ ] **Rang 2.0 운영 미확인 항목**(3.0 과 별개로 확인): 실제 GitHub run 추적, 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 알림 실제 수신

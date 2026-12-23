@@ -1,7 +1,7 @@
 import { useModes } from '@/lib/modes';
 import { stopSpeaking } from '@/voice/speech';
 import { Masked } from './Masked';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useSavingMode } from '@/chat/useChat';
 import { COPY } from '@/copy';
 import { face } from '@/face/controller';
@@ -10,6 +10,7 @@ import { Console } from './Console';
 import { Login } from './Login';
 import { PairApprovePage, PairClaimPage } from './PairPage';
 import { safeNext } from './pairing';
+import { isPaletteKey } from './palette';
 import { TopBar } from './TopBar';
 import { useSession } from './session';
 
@@ -22,6 +23,7 @@ const LifePage = lazy(() => import('./LifePage').then((m) => ({ default: m.LifeP
 const TodayPage = lazy(() => import('./TodayPage').then((m) => ({ default: m.TodayPage })));
 const OpsPage = lazy(() => import('./OpsPage').then((m) => ({ default: m.OpsPage })));
 const HistoryPage = lazy(() => import('./HistoryPage').then((m) => ({ default: m.HistoryPage })));
+const CommandPalette = lazy(() => import('./CommandPalette'));
 
 const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(inapp|Line\//i;
 
@@ -65,6 +67,21 @@ export function App() {
     face.glyphs(session.settings.glyphSet);
   }, [session]);
 
+  // 빠른 이동(Ctrl+K, Cmd+K). 로그인한 뒤에만, 다른 대화상자가 떠 있지 않을 때만
+  const [palette, setPalette] = useState(false);
+  const closePalette = useCallback(() => setPalette(false), []);
+  const signedIn = !!session?.authenticated && route !== '/login' && route !== '/pair/claim';
+  useEffect(() => {
+    if (!signedIn) return setPalette(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (!isPaletteKey(e)) return;
+      e.preventDefault();
+      if (!document.querySelector('dialog[open]')) setPalette(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [signedIn]);
+
   const inApp = IN_APP.test(navigator.userAgent);
 
   if (status.kind === 'loading') return <div className="page" aria-busy="true" />;
@@ -91,8 +108,11 @@ export function App() {
           {COPY.inApp}
         </div>
       )}
-      {session?.authenticated && route !== '/login' && route !== '/pair/claim' && (
-        <TopBar session={session} saving={saving} />
+      {session && signedIn && <TopBar session={session} saving={saving} onPalette={() => setPalette(true)} />}
+      {palette && (
+        <Suspense fallback={null}>
+          <CommandPalette onClose={closePalette} />
+        </Suspense>
       )}
       {route === '/pair/claim' ? (
         <PairClaimPage />

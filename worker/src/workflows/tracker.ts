@@ -8,6 +8,7 @@
 import { EXECUTION_ACTIVE, type ExecutionStatus, type WorkflowExecutionDto } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
+import { noteConnector } from '../hub/note';
 import { newId } from '../lib/time';
 import { redact } from '../security/redact';
 import { recordChange } from '../watch/store';
@@ -316,6 +317,9 @@ export async function dispatchWorkflow(
 // ---------------- 상태 확인(Agenda 알람) ----------------
 export async function ghJson<T>(env: Env, deps: AppDeps, url: string): Promise<{ ok: boolean; status: number; body: T | null }> {
   const res = await deps.fetch(url, { headers: ghHeaders(env) });
+  // 401 은 토큰 자체의 문제라 남긴다. 403·404 는 저장소마다 다를 수 있어 전체 점검이 따로 본다
+  if (res.ok) await noteConnector(env, deps.now(), 'github_actions', true);
+  else if (res.status === 401) await noteConnector(env, deps.now(), 'github_actions', false, '토큰이 거부됨(HTTP 401)');
   if (!res.ok) return { ok: false, status: res.status, body: null };
   return { ok: true, status: res.status, body: (await res.json()) as T };
 }
