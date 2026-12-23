@@ -3,7 +3,7 @@
 import { logSafe } from '../privacy/policy';
 import type { AppDeps, Env } from '../env';
 import { getSetting, putSetting } from '../lib/kv';
-import { formatKakaoText } from '../notify/kakaoText';
+import { formatKakaoAlerts, formatKakaoText, type KakaoItem } from '../notify/kakaoText';
 import { decryptSecret, encryptSecret, randomToken } from '../security/crypto';
 import { redact } from '../security/redact';
 
@@ -75,8 +75,8 @@ async function noteError(env: Env, deps: AppDeps, status: number, detail: string
   await putSetting(env.DB, ERROR_KEY, status === 0 && !detail ? null : { at: deps.now().toISOString(), status, detail: redact(detail).slice(0, 300) }, deps.now());
 }
 
-/** 나에게 보내기. 연결 안 됐으면 false(웹 푸시만 간다). */
-export async function sendKakaoToMe(env: Env, deps: AppDeps, text: string, url: string | null, hint?: string): Promise<boolean> {
+/** 나에게 보내기(문장 하나 또는 알림 목록). 연결 안 됐으면 false(웹 푸시만 간다). */
+export async function sendKakaoToMe(env: Env, deps: AppDeps, text: string | KakaoItem[], url: string | null, hint?: string): Promise<boolean> {
   if (env.APP_MODE === 'demo') return false;
   const enc = await getSetting<string | null>(env.DB, TOKEN_KEY, null);
   if (!enc || !env.KAKAO_REST_API_KEY) return false;
@@ -95,7 +95,7 @@ export async function sendKakaoToMe(env: Env, deps: AppDeps, text: string, url: 
       await saveTokens(env, deps, t);
     }
     const link = url ?? env.PUBLIC_BASE_URL ?? '';
-    const template = { object_type: 'text', text: formatKakaoText(text, hint), link: { web_url: link, mobile_web_url: link }, button_title: '랭 열기' };
+    const template = { object_type: 'text', text: typeof text === 'string' ? formatKakaoText(text, hint) : formatKakaoAlerts(text), link: { web_url: link, mobile_web_url: link }, button_title: '랭 열기' };
     const res = await deps.fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
       method: 'POST',
       headers: { authorization: `Bearer ${t.access}`, 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },

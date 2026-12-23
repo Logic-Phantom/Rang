@@ -5,6 +5,7 @@ import { logSafe } from '../privacy/policy';
 import { DEFAULT_NOTIFY_PREFS, type NotifyPrefsDto } from '../../../shared/types';
 import { sendPushAll } from '../agenda/webpush';
 import { sendKakaoToMe } from '../connectors/kakao';
+import type { KakaoItem } from './kakaoText';
 import type { AppDeps, Env } from '../env';
 import { run } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
@@ -43,12 +44,15 @@ export interface Delivery {
   id?: string;
 }
 
-/** 나에게 한 건 보낸다. 실패해도 예외를 던지지 않는다(다른 기능으로 장애가 번지지 않게). */
-export async function notifyMe(env: Env, deps: AppDeps, body: string, path = '/tasks'): Promise<Delivery> {
+/** 나에게 한 건 보낸다. 실패해도 예외를 던지지 않는다(다른 기능으로 장애가 번지지 않게). kakaoBody: 카톡에는 body 대신 이것으로 보낸다 */
+export async function notifyMe(env: Env, deps: AppDeps, body: string, path = '/tasks', kakaoBody?: string | KakaoItem[]): Promise<Delivery> {
   const now = deps.now();
   const id = newId('ntf');
   // 랭 5.0(R50-04): 프라이버시 모드면 잠금 화면·카톡에 내용이 보이지 않게 가린다(내용은 랭 안에서 확인)
-  if ((await modePolicy(env, now)).maskNotify) body = '새 알림이 있어요(프라이버시 모드 — 랭에서 확인)';
+  if ((await modePolicy(env, now)).maskNotify) {
+    body = '새 알림이 있어요(프라이버시 모드 — 랭에서 확인)';
+    kakaoBody = undefined;
+  }
   try {
     await run(env.DB, `INSERT INTO notifications (id, body, url, created_at) VALUES (?,?,?,?)`, id, body.slice(0, 500), path, now.toISOString());
   } catch (err) {
@@ -60,7 +64,7 @@ export async function notifyMe(env: Env, deps: AppDeps, body: string, path = '/t
     return 0;
   });
   let kakaoErr = '';
-  const kakao = await sendKakaoToMe(env, deps, body, env.PUBLIC_BASE_URL ? `${env.PUBLIC_BASE_URL}${path}` : null).catch((e) => {
+  const kakao = await sendKakaoToMe(env, deps, kakaoBody ?? body, env.PUBLIC_BASE_URL ? `${env.PUBLIC_BASE_URL}${path}` : null).catch((e) => {
     kakaoErr = `kakao: ${(e as Error).message}`;
     return false;
   });

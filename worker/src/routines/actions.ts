@@ -1,6 +1,6 @@
 // 루틴 행동 실행기: 읽기 전용 정리만 한다(외부 변경·재실행·남에게 보내기 없음). 결과 문장은 engine 이 나에게만 보낸다.
 import type { RoutineDto } from '../../../shared/types';
-import { DEFAULT_SETTINGS } from '../../../shared/types';
+import { DEFAULT_SETTINGS, EXECUTION_STATUS_LABEL, type ExecutionStatus } from '../../../shared/types';
 import { getTool } from '../agent/tools/registry';
 import { CalendarNotConnected, calendarStatus, listEvents, notConnectedText } from '../connectors/gcal';
 import type { AppDeps, Env } from '../env';
@@ -53,11 +53,11 @@ export const executeRoutine: RoutineExecutor = async (env, deps, r: RoutineDto) 
     }
     case 'automation_report': {
       const since = new Date(now.getTime() - 7 * 86400_000).toISOString();
-      const rows = await all<{ workflow_name: string; status: string; n: number }>(env.DB, `SELECT workflow_name, status, COUNT(*) AS n FROM workflow_executions WHERE requested_at >= ? GROUP BY workflow_name, status ORDER BY workflow_name`, since);
+      const rows = await all<{ workflow_name: string; status: ExecutionStatus; n: number }>(env.DB, `SELECT workflow_name, status, COUNT(*) AS n FROM workflow_executions WHERE requested_at >= ? GROUP BY workflow_name, status ORDER BY workflow_name`, since);
       const changes = await all<{ title: string }>(env.DB, `SELECT title FROM change_events WHERE category IN ('automation','workflow') AND severity = 'critical' AND detected_at >= ? ORDER BY detected_at DESC LIMIT 5`, since);
       if (!rows.length && !changes.length) return { ok: true, text: '지난 7일 동안 랭이 실행한 자동화와 감지된 자동화 장애가 없어요.', path: '/tasks' };
       const by = new Map<string, string[]>();
-      for (const x of rows) by.set(x.workflow_name, [...(by.get(x.workflow_name) ?? []), `${x.status} ${x.n}`]);
+      for (const x of rows) by.set(x.workflow_name, [...(by.get(x.workflow_name) ?? []), `${EXECUTION_STATUS_LABEL[x.status] ?? x.status} ${x.n}`]);
       return { ok: true, text: [`지난 7일 자동화 결과`, ...[...by].map(([k, v]) => `— ${k}: ${v.join(', ')}`), ...changes.map((c) => `— 장애: ${c.title}`)].join('\n'), path: '/tasks' };
     }
     case 'reminders_review': {
