@@ -32,18 +32,34 @@ import { expireStaleTasks, nextAgentTaskAt, runDueAgentTasks } from '../taskengi
 import { pruneAgentTasks } from '../taskengine/store';
 import { generateSuggestions, nextProactiveAt, pruneSuggestions } from '../proactive/suggestions';
 import { nextDiagnosticsAt, runDiagnostics } from '../diag/selfcheck';
-import { pruneActivity } from '../activity/log';
+import { pruneActivity, recordActivity } from '../activity/log';
 import { nextLifeScanAt, runLifeTick } from '../life/due';
-import { nextJobRetryAt, runJob } from '../schedule/jobs';
+import { blockedJobs, nextJobRetryAt, runJob } from '../schedule/jobs';
 import { pruneWatch, runWatch, type WatchResult, type WatchSource } from '../schedule/watch';
 
 interface AlarmStateLike {
-  storage: { getAlarm(): Promise<number | null>; setAlarm(t: number): Promise<void>; deleteAlarm(): Promise<void> };
+  storage: {
+    getAlarm(): Promise<number | null>;
+    setAlarm(t: number): Promise<void>;
+    deleteAlarm(): Promise<void>;
+    get?<T>(key: string): Promise<T | undefined>;
+    put?<T>(key: string, value: T): Promise<void>;
+  };
 }
 
 /** 하루 한 번은 깨어나 오래된 대화 원문을 접는다 */
 const HOUSEKEEPING_MS = 6 * 3600_000;
 const HOUSEKEEPING_KEY = 'agenda.last_housekeeping';
+
+/** 알람이 이보다 짧은 간격으로 이만큼 연달아 울리면 헛도는 것으로 보고 간격을 늘린다(여러 단계 작업은 5초 간격이라 여유를 둔다) */
+export const QUICK_WAKE_MS = 30_000;
+export const QUICK_WAKE_LIMIT = 20;
+export const SPIN_MAX_DELAY_MS = 5 * 60_000;
+const SPIN_KEY = 'quickWakes';
+/** 연속 n번째 짧은 알람에 둘 최소 간격(0 이면 그대로) */
+export function spinDelayMs(n: number): number {
+  return n <= QUICK_WAKE_LIMIT ? 0 : Math.min(60_000 * 2 ** (n - QUICK_WAKE_LIMIT - 1), SPIN_MAX_DELAY_MS);
+}
 
 /** 다음에 깨어날 시각: 각 일정 중 가장 이른 것. 과거면 1초 뒤 */
 export async function nextWakeAt(env: Env, now: Date): Promise<number> {
@@ -66,14 +82,33 @@ export async function nextWakeAt(env: Env, now: Date): Promise<number> {
   // 랭 4.0: 생활 점검(하루 1회)·가격 확인. 마이그레이션 0008 전이면 건너뛴다
   const life = await nextLifeScanAt(env, now).catch(() => Infinity);
   // 랭 4.1: 실패한 일의 재시도 시각
-  const jobRetry = await nextJobRetryAt(env).catch(() => null);
+  const jobRetry = await nextJobRetryAt(env, now).catch(() => null);
   // 랭 4.5: 통합 알림(미룸·조용한 시간 끝·묶음)·저녁 정리 시각
   const alertsAt = await nextAlertAt(env, now).catch(() => Infinity);
   const autoNext = (await featureOn(env.DB, 'automation').catch(() => false)) ? await nextAutomationAt(env, now).catch(() => Infinity) : Infinity;
   const eveningNext = (await featureOn(env.DB, 'evening').catch(() => false)) ? await nextEveningAt(env, now).catch(() => Infinity) : Infinity;
   const modeEnd = await nextModeEndAt(env, now).catch(() => Infinity);
   const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Infinity);
-  const target = Math.min(alertsAt, eveningNext, autoNext, modeEnd, ms(reminder), ms(routine), ms(exec), ms(delivery), detect, claudeJob, knowledge, ms(agentTask), proactive, diag, life, ms(jobRetry), nowMs + HOUSEKEEPING_MS);
+  // 격리·백오프·잠금 중인 일은 풀리는 시각까지 알람을 깨우지 않는다
+  const blocked = await blockedJobs(env, now).catch(() => new Map<string, number>());
+  const own: [string, number][] = [
+    ['alerts', alertsAt],
+    ['evening', eveningNext],
+    ['automations', autoNext],
+    ['modes', modeEnd],
+    ['reminders', ms(reminder)],
+    ['routines', ms(routine)],
+    ['executions', ms(exec)],
+    ['delivery', ms(delivery)],
+    ['detection', detect],
+    ['claudeJobs', claudeJob],
+    ['knowledge', knowledge],
+    ['agentTasks', ms(agentTask)],
+    ['proactive', proactive],
+    ['diagnostics', diag],
+    ['life', life],
+  ];
+  const target = Math.min(...own.map(([job, t]) => Math.max(t, blocked.get(job) ?? 0)), ms(jobRetry), nowMs + HOUSEKEEPING_MS);
   return Math.max(target, nowMs + 1000);
 }
 
@@ -232,7 +267,33 @@ export class Agenda {
     } catch (err) {
       console.error('agenda_alarm_failed', logSafe((err as Error)?.message ?? String(err)));
     } finally {
-      await this.reschedule();
+      await this.guardSpin(await this.reschedule());
+    }
+  }
+
+  /**
+   * 마지막 안전장치: 원인이 무엇이든(다음 시각 계산 오류, D1 쓰기 한도 소진으로 완료 기록 실패 등) 알람이 끝없이 짧게 울리지 않게 한다.
+   * 횟수는 D1 이 아니라 DO 저장소에 둔다. 사용자가 정한 시각(리마인더·루틴)은 늦추지 않는다.
+   */
+  private async guardSpin(target: number): Promise<void> {
+    const { storage } = this.state;
+    if (!storage.get || !storage.put) return;
+    try {
+      const now = this.deps.now();
+      const prev = (await storage.get<number>(SPIN_KEY)) ?? 0;
+      const n = target - now.getTime() < QUICK_WAKE_MS ? prev + 1 : 0;
+      const delay = spinDelayMs(n);
+      if (delay) {
+        const exact = (await Promise.all([nextReminderAt(this.env.DB), nextRoutineAt(this.env.DB)]).catch(() => [] as (string | null)[])).filter((x): x is string => !!x).map((x) => new Date(x).getTime());
+        await storage.setAlarm(Math.min(now.getTime() + delay, ...exact.filter((t) => t > now.getTime())));
+        if (n === QUICK_WAKE_LIMIT + 1) {
+          console.error('agenda_spin_guard', n);
+          await recordActivity(this.env.DB, now, { kind: 'alarm_spin', actor: 'system', summary: `알람이 ${n}번 연달아 짧게 울려 간격을 늘림(헛돌기 방지)` }).catch(() => undefined);
+        }
+      }
+      if (n !== prev) await storage.put(SPIN_KEY, n);
+    } catch (err) {
+      console.error('agenda_spin_guard_failed', logSafe((err as Error)?.message ?? String(err)));
     }
   }
 }

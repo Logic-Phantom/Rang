@@ -13,6 +13,7 @@ import { getSetting, putSetting } from '../lib/kv';
 import { kstParts } from '../lib/time';
 import { getNotifyPrefs } from '../notify/notify';
 import { detectBriefMissing, detectCheongyak, detectFixedcost, detectHoldings, detectHq, detectLongRunning, detectMarket, detectSystem, fnv, type CheongyakObs, type FixedObs, type HoldingObs, type HqObs } from './detect';
+import { reconcileHq } from './hqReconcile';
 import { recordChange, type ChangeInput } from './store';
 
 const LAST_RUN_KEY = 'watch.last_run_at';
@@ -77,6 +78,7 @@ export async function runDetection(env: Env, deps: AppDeps, opts: { force?: bool
   const brief = await loadBrief(env, deps).catch(() => null);
   await step('hq', async () => {
     const hq = await loadHq(env, deps);
+    await reconcileHq(env, now, hq);
     const r = detectHq(await snapshot<HqObs>(env, 'hq'), hq, now);
     changes.push(...r.changes);
     if (r.snapshot) await saveSnapshot(env, now, 'hq', r.snapshot);

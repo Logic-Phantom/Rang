@@ -8,7 +8,7 @@ export interface HqSnapshot {
   reason: string | null;
   generatedAt: string | null;
   projects: { id: number; name: string; status: string; href: string | null }[];
-  openIncidents: { id: number; title: string; severity: string; since: string }[];
+  openIncidents: { id: number; title: string; severity: string; since: string; projectId?: number | null; projectName?: string | null }[];
   recentPublications: { id: number; channel: string; title: string; status: string; at: string; href: string | null }[];
   expiringTokens: { name: string; expiresAt: string }[];
 }

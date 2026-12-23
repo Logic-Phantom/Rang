@@ -65,7 +65,7 @@ export function planRange(range: 'today' | 'week', now: Date) {
 
 interface Collected {
   brief: BriefSnapshot | null;
-  hqIncidents: { title: string }[] | null;
+  hqIncidents: { title: string; projectName?: string | null }[] | null;
   hqAt: string | null;
   executions: { id: string; name: string; status: string; at: string; href: string | null; error: string | null; key: string }[];
   changes: { id: string; title: string; severity: string; detail: string | null; href: string | null; at: string; category: string }[];
@@ -144,7 +144,7 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
     else if (m.importance === 'high' && (m.category === 'schedule' || m.category === 'project')) add('easy_to_miss', 'memory', `기억: ${m.text}`, rules.memoryHigh, { href: '/memory' });
   }
   // HQ 열린 장애(변화로 이미 잡히지 않았을 때)
-  for (const i of c.hqIncidents ?? []) if (!items.some((x) => x.title.includes(i.title))) add('check', 'hq_incident', `HQ 장애: ${i.title}`, rules.criticalChange - 5);
+  for (const i of c.hqIncidents ?? []) if (!items.some((x) => x.title.includes(i.title))) add('check', 'hq_incident', `HQ 장애: ${i.projectName ? `${i.projectName} — ` : ''}${i.title}`, rules.criticalChange - 5);
   // 데이터 누락
   const sources: DailyPlanDto['sources'] = [];
   const LABEL = { jarvis: '날씨', fixedcost: '고정비', chiply: '증시', cheongyak: '청약' } as const;
@@ -239,7 +239,8 @@ export async function collectPlan(env: Env, deps: AppDeps, range: 'today' | 'wee
     hqIncidents: hq?.available ? hq.openIncidents : null,
     hqAt: hq?.generatedAt ?? null,
     executions: executions.map((e) => ({ ...e, key: allowed.has(e.key) ? e.key : `_${e.key}` })),
-    changes: changes.map((c) => ({ id: c.id, title: c.title, severity: c.severity, detail: c.detail, href: c.href, at: c.detectedAt, category: c.category })),
+    // 복구 소식은 할 일이 아니다
+    changes: changes.filter((c) => c.kind !== 'recovered').map((c) => ({ id: c.id, title: c.title, severity: c.severity, detail: c.detail, href: c.href, at: c.detectedAt, category: c.category })),
     reminders,
     approvals,
     events,

@@ -88,10 +88,30 @@ export async function runJob(env: Env, now: () => Date, job: string, fn: () => P
   }
 }
 
-/** 재시도 대기 중인 일 중 가장 이른 시각(알람 계산용) */
-export async function nextJobRetryAt(env: Env): Promise<string | null> {
+/**
+ * 지금은 돌 수 없는 일(격리·백오프·잠금)과 풀리는 시각. 알람은 그 전에 이 일 때문에 깨어나지 않는다
+ * (깨어나도 건너뛰기만 해서 1초마다 헛돈다).
+ */
+export async function blockedJobs(env: Env, now: Date): Promise<Map<string, number>> {
+  if (!(await featureOn(env.DB, 'jobs'))) return new Map();
+  const at = now.toISOString();
+  const out = new Map<string, number>();
+  for (const r of await all<JobRow>(env.DB, `SELECT * FROM agenda_jobs WHERE quarantined_until > ? OR lease_until > ? OR (attempt > 0 AND due_at > ?)`, at, at, at)) {
+    const ts = [r.quarantined_until, r.lease_until, r.attempt > 0 ? r.due_at : null].filter((x): x is string => !!x && x > at).map((x) => new Date(x).getTime());
+    if (ts.length) out.set(r.job, Math.max(...ts));
+  }
+  return out;
+}
+
+/**
+ * 재시도 대기 중인 일 중 가장 이른 시각(알람 계산용). 이미 지난 재시도 시각은 세지 않는다:
+ * 시간 초과로 실패 처리된 일이 뒤에서 끝나면 자기 일정은 몇 시간 뒤로 가고 지난 due_at 만 남는다.
+ * 2026-12-22: 이 값 때문에 알람이 6시간 동안 헛돌아 D1 하루 쓰기 한도(계정 공용)를 다 썼고, 랭과 HQ 가 아침까지 멈췄다.
+ * 아직 할 일이 남았으면 그 일 자신의 다음 시각이 알람을 깨운다.
+ */
+export async function nextJobRetryAt(env: Env, now: Date): Promise<string | null> {
   if (!(await featureOn(env.DB, 'jobs'))) return null;
-  const r = await first<{ t: string | null }>(env.DB, `SELECT MIN(due_at) AS t FROM agenda_jobs WHERE attempt > 0 AND due_at IS NOT NULL AND (quarantined_until IS NULL OR quarantined_until < due_at)`);
+  const r = await first<{ t: string | null }>(env.DB, `SELECT MIN(due_at) AS t FROM agenda_jobs WHERE attempt > 0 AND due_at > ? AND (quarantined_until IS NULL OR quarantined_until < due_at)`, now.toISOString());
   return r?.t ?? null;
 }
 

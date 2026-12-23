@@ -12,6 +12,7 @@ export type ActivityKind =
   | 'step_blocked'
   | 'job_failed'
   | 'job_recovered'
+  | 'alarm_spin'
   | 'backup'
   | 'restore'
   | 'data_deleted'
