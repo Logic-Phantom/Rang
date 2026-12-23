@@ -36,6 +36,9 @@ export const KIND_LABEL: Record<string, string> = {
   reminder: '리마인더',
   evening_review: '저녁 정리',
   info: '참고',
+  health: '자동화 건강검진',
+  commitment: '약속 확인',
+  decision: '결정 재검토',
 };
 
 export const DEFAULT_PRIORITY: Record<string, AlertPriority> = {
@@ -62,7 +65,13 @@ export const DEFAULT_PRIORITY: Record<string, AlertPriority> = {
   reminder: 'P1',
   evening_review: 'P1',
   info: 'P4',
+  health: 'P3',
+  commitment: 'P3',
+  decision: 'P3',
 };
+
+/** 앱 안에만 보이는 종류(D-67). 중요도를 올려도 푸시·카카오로 보내지 않는다 */
+export const APP_ONLY_KINDS: ReadonlySet<string> = new Set(['health', 'commitment', 'decision']);
 
 export const RANK: Record<AlertPriority, number> = { P0: 0, P1: 1, P2: 2, P3: 3, P4: 4 };
 export const higher = (a: AlertPriority, b: AlertPriority): AlertPriority => (RANK[a] <= RANK[b] ? a : b);

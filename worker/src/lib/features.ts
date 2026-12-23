@@ -22,6 +22,7 @@ export const FEATURES = {
   reports: { label: '월간·연간 보고서', table: 'monthly_rollups', migration: '0012_rang60.sql' },
   goaltrack: { label: '목표 추적과 반복 문제', table: 'goal_step_meta', migration: '0012_rang60.sql' },
   relations: { label: '관계 조회', table: 'relations', migration: '0012_rang60.sql' },
+  ops: { label: '개인 운영(인박스·건강검진·결정과 약속)', table: 'record_history', migration: '0015_personal_ops.sql' },
 } as const;
 export type FeatureName = keyof typeof FEATURES;
 export const FEATURES_KEY = 'rang6.features';
