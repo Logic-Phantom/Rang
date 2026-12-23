@@ -28,7 +28,7 @@ export const POLICY: Record<Destination, Partial<Record<DataClass, Decision>>> =
   url_query: { general: 'allow' },
   log: { general: 'allow', conversation: 'mask', memory: 'mask', life: 'mask', financial: 'mask', identifier: 'mask', credential: 'mask' },
   analytics: { general: 'allow' },
-  // 카카오 나에게 보내기: 요약만(생활 상세는 설정으로 켤 때만 — life/kakaoText 가 판단)
+  // 카카오 나에게 보내기: 요약만(생활 상세는 설정으로 켤 때만 — life/kakaoDetail 이 판단)
   kakao: { general: 'allow', conversation: 'mask', life: 'mask', financial: 'mask' },
   // 서비스 워커 캐시: API 응답은 어떤 것도 넣지 않는다(정적 껍데기만)
   sw_cache: {},

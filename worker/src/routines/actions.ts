@@ -8,6 +8,7 @@ import { all } from '../lib/db';
 import { getSetting } from '../lib/kv';
 import { SETTINGS_KEY } from '../routes/auth';
 import { fromKst, kstParts } from '../lib/time';
+import { lifeForKakao } from '../life/kakaoDetail';
 import { dailyPlan, planText } from '../plan/dailyPlan';
 import type { RoutineExecutor } from './engine';
 
@@ -23,15 +24,20 @@ async function runTool(env: Env, deps: AppDeps, name: string): Promise<string> {
   return (await tool.run({ env, deps, settings, userText: '' }, {})).text;
 }
 
+async function planResult(env: Env, deps: AppDeps, range: 'today' | 'week') {
+  const plan = await dailyPlan(env, deps, range);
+  return { ok: true, text: planText(plan), kakao: planText({ ...plan, items: await lifeForKakao(env, plan.items) }), path: '/' };
+}
+
 export const executeRoutine: RoutineExecutor = async (env, deps, r: RoutineDto) => {
   const now = deps.now();
   switch (r.action) {
     case 'message':
       return { ok: true, text: r.message ?? r.title, path: '/' };
     case 'daily_plan':
-      return { ok: true, text: planText(await dailyPlan(env, deps, 'today')), path: '/' };
+      return planResult(env, deps, 'today');
     case 'week_plan':
-      return { ok: true, text: planText(await dailyPlan(env, deps, 'week')), path: '/' };
+      return planResult(env, deps, 'week');
     case 'briefing':
       return { ok: true, text: await runTool(env, deps, 'briefing_today'), path: '/' };
     case 'fixedcost_check':

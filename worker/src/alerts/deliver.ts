@@ -6,6 +6,7 @@ import { all, first, run } from '../lib/db';
 import { featureOn } from '../lib/features';
 import { getSetting, putSetting } from '../lib/kv';
 import { fromKst, kstParts } from '../lib/time';
+import { lifeForKakao } from '../life/kakaoDetail';
 import type { AlertSourceRef } from '../../../shared/alerts';
 import type { KakaoItem } from '../notify/kakaoText';
 import { getNotifyPrefs, isQuietHour, notifyMe } from '../notify/notify';
@@ -38,15 +39,28 @@ async function sentToday(env: Env, now: Date): Promise<number> {
 /** 문장 그대로 보내는 종류(사용자가 정한 문구·답변). 나머지는 "무슨 일 · 할 일"로 풀어 보낸다 */
 const TEXT_KINDS = new Set(['reminder', 'routine', 'evening_review', 'claude', 'automation']);
 const kakaoItem = (r: Row): KakaoItem => ({ title: r.title, detail: r.detail, causes: (JSON.parse(r.source_refs) as AlertSourceRef[]).map((s) => ({ title: s.title, detail: s.detail })) });
-const kakaoOne = (r: Row): string | KakaoItem[] => (TEXT_KINDS.has(r.kind) ? [r.title, ...(r.detail?.split('\n') ?? [])].join(' · ') : [kakaoItem(r)]);
+const kakaoList = async (env: Env, rows: Row[]): Promise<KakaoItem[]> => (await lifeForKakao(env, rows)).map(kakaoItem);
+const kakaoOne = async (env: Env, r: Row): Promise<string | KakaoItem[]> => (TEXT_KINDS.has(r.kind) ? [r.title, ...(r.detail?.split('\n') ?? [])].join(' · ') : kakaoList(env, [r]));
 
 async function deliverOne(env: Env, deps: AppDeps, r: Row, path: string): Promise<void> {
   const now = deps.now();
   const body = r.detail && !r.detail.includes('\n') ? `${r.title} · ${r.detail}` : r.title;
-  const d = await notifyMe(env, deps, body.slice(0, 200), path, kakaoOne(r));
-  // 발송 실패(어느 채널도 받지 않음)는 사용자가 무시한 것과 다르게 남긴다
+  const d = await notifyMe(env, deps, body.slice(0, 200), path, await kakaoOne(env, r));
+  await markDelivered(env, now, [r], d);
+}
+
+/** 여러 건을 한 통으로 보낸다 */
+async function deliverMany(env: Env, deps: AppDeps, rows: Row[], label: string, path: string): Promise<void> {
+  const now = deps.now();
+  const titles = rows.slice(0, 3).map((r) => r.title);
+  const d = await notifyMe(env, deps, `${label} ${rows.length}건: ${titles.join(' / ')}${rows.length > 3 ? ' …' : ''}`.slice(0, 200), path, await kakaoList(env, rows));
+  await markDelivered(env, now, rows, d);
+}
+
+/** 발송 실패(어느 채널도 받지 않음)는 사용자가 무시한 것과 다르게 남긴다 */
+async function markDelivered(env: Env, now: Date, rows: Row[], d: { pushed: number; kakao: boolean }): Promise<void> {
   const err = d.pushed === 0 && !d.kakao ? '어느 채널도 받지 않았어요(앱 안 알림만 남음)' : null;
-  await run(env.DB, `UPDATE alert_items SET delivered_at = ?, delivery_error = ? WHERE id = ?`, now.toISOString(), err, r.id);
+  for (const r of rows) await run(env.DB, `UPDATE alert_items SET delivered_at = ?, delivery_error = ? WHERE id = ?`, now.toISOString(), err, r.id);
 }
 
 const PATH: Record<string, string> = { life_due: '/life', price: '/life', evening_review: '/today' };
@@ -94,6 +108,8 @@ export async function deliverAlerts(env: Env, deps: AppDeps): Promise<AlertDeliv
   const prefs = await getNotifyPrefs(env);
   const quiet = isQuietHour(now, prefs);
   const bundle: Row[] = [];
+  // 같은 때 나가는 생활 마감은 한 통으로(D-45). 상세를 가리면 똑같은 카톡이 여러 번 가게 된다
+  const life: Row[] = [];
   let count = await sentToday(env, now);
   // 랭 5.0(R50-04): 집중·수면·회의·업무 모드 동안 보류(끝날 때 유효한 것만 요약)
   const policy = await modePolicy(env, now);
@@ -112,22 +128,22 @@ export async function deliverAlerts(env: Env, deps: AppDeps): Promise<AlertDeliv
         rep.closed++;
         continue;
       }
-      await deliverOne(env, deps, r, PATH[r.kind] ?? '/today');
+      if (r.kind === 'life_due') life.push(r);
+      else await deliverOne(env, deps, r, PATH[r.kind] ?? '/today');
       count++;
       rep.sent++;
     } else if (d === 'bundle') bundle.push(r);
     else if (d === 'hold_quiet') rep.held++;
   }
+  if (life.length === 1) await deliverOne(env, deps, life[0]!, PATH.life_due!);
+  else if (life.length) await deliverMany(env, deps, life, '생활 정보', PATH.life_due!);
   // ③ 묶음: 3시간에 한 번, 조용한 시간 밖에서
   if (bundle.length) {
     const last = await getSetting<string | null>(env.DB, BUNDLE_KEY, null);
     const due = !last || now.getTime() - new Date(last).getTime() >= BUNDLE_INTERVAL_MS;
     if (!due || quiet) rep.held += bundle.length;
     else {
-      const titles = bundle.slice(0, 3).map((r) => r.title);
-      const d = await notifyMe(env, deps, `알림 ${bundle.length}건: ${titles.join(' / ')}${bundle.length > 3 ? ' …' : ''}`.slice(0, 200), '/today', bundle.map(kakaoItem));
-      const err = d.pushed === 0 && !d.kakao ? '어느 채널도 받지 않았어요(앱 안 알림만 남음)' : null;
-      for (const r of bundle) await run(env.DB, `UPDATE alert_items SET delivered_at = ?, delivery_error = ? WHERE id = ?`, now.toISOString(), err, r.id);
+      await deliverMany(env, deps, bundle, '알림', '/today');
       await putSetting(env.DB, BUNDLE_KEY, now.toISOString(), now);
       rep.bundled += bundle.length;
     }

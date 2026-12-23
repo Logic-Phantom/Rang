@@ -7,6 +7,7 @@ import { all, run } from '../lib/db';
 import { featureOn } from '../lib/features';
 import { getSetting, putSetting } from '../lib/kv';
 import { fmtKst, fromKst, hmKst, kstParts } from '../lib/time';
+import { lifeForKakao } from '../life/kakaoDetail';
 
 const STATE_KEY = 'mode.state';
 const SUMMARY_KEY = 'mode.lastSummary';
@@ -106,7 +107,7 @@ export async function expireModes(env: Env, deps: AppDeps): Promise<number> {
   const { notifyMe } = await import('../notify/notify');
   for (const a of done) {
     const s = await summarize(env, deps, a);
-    if (s.remaining.length) await notifyMe(env, deps, s.text.slice(0, 400), '/today');
+    if (s.remaining.length) await notifyMe(env, deps, s.text.slice(0, 400), '/today', summaryText(s, (await lifeForKakao(env, s.remaining)).map((r) => ({ ...r, dueAt: null }))));
   }
   return done.length;
 }
@@ -125,6 +126,14 @@ interface HeldRow {
   cause_key: string;
   last_at: string;
 }
+/** list: 보여 줄 목록(카톡은 생활 정보를 가린 목록) */
+function summaryText(s: Omit<ModeSummaryDto, 'text'>, list = s.remaining): string {
+  const head = `${MODE_LABEL[s.mode]} 모드 끝(${hmKst(new Date(s.since))}~${hmKst(new Date(s.endedAt))})`;
+  if (!s.remaining.length) return `${head} — 남은 알림 없음${s.closed ? `(그사이 해결·마감 지남 ${s.closed}개)` : ''}`;
+  const rows = list.slice(0, 6).map((r) => `— ${r.title}${r.dueAt ? ` · 마감 ${fmtKst(new Date(r.dueAt))}` : ''}`);
+  return `${head} — 아직 유효한 알림 ${s.remaining.length}개${s.closed ? `(그사이 해결·마감 지남 ${s.closed}개는 뺐어요)` : ''}\n${rows.join('\n')}`;
+}
+
 /**
  * 모드 동안 보류된 알림을 다시 확인: 해결·마감 지남 → 닫고, 아직 유효한 것만 요약에 남긴다.
  * 요약에 담은 것은 따로 또 보내지 않는다(delivered_at 기록).
@@ -144,18 +153,12 @@ async function summarize(env: Env, deps: AppDeps, a: ActiveMode): Promise<ModeSu
       await logTransition(env, now, r.id, 'open', 'resolved', 'system', '모드 동안 해결되거나 마감이 지남');
       closed++;
     } else {
-      remaining.push({ id: r.id, title: r.title, priority: r.priority, dueAt: r.due_at });
+      remaining.push({ id: r.id, kind: r.kind, title: r.title, priority: r.priority, dueAt: r.due_at });
       await run(env.DB, `UPDATE alert_items SET delivered_at = ? WHERE id = ?`, now.toISOString(), r.id);
     }
   }
-  const head = `${MODE_LABEL[a.mode]} 모드 끝(${hmKst(new Date(a.since))}~${hmKst(now)})`;
-  const text = remaining.length
-    ? `${head} — 아직 유효한 알림 ${remaining.length}개${closed ? `(그사이 해결·마감 지남 ${closed}개는 뺐어요)` : ''}\n${remaining
-        .slice(0, 6)
-        .map((r) => `— ${r.title}${r.dueAt ? ` · 마감 ${fmtKst(new Date(r.dueAt))}` : ''}`)
-        .join('\n')}`
-    : `${head} — 남은 알림 없음${closed ? `(그사이 해결·마감 지남 ${closed}개)` : ''}`;
-  const s: ModeSummaryDto = { mode: a.mode, since: a.since, endedAt: now.toISOString(), remaining, closed, text };
+  const base = { mode: a.mode, since: a.since, endedAt: now.toISOString(), remaining, closed };
+  const s: ModeSummaryDto = { ...base, text: summaryText(base) };
   await putSetting(env.DB, SUMMARY_KEY, s, now);
   return s;
 }
