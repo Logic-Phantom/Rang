@@ -20,15 +20,20 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Cache-Control': 'no-store',
 };
 
+/** 서버가 답하는 주소. wrangler.jsonc 의 run_worker_first 와 같아야 한다(시험이 확인한다) */
+export const SERVER_PATH = /^\/(api\/|share-target$|mcp$|authorize$|oauth\/|\.well-known\/oauth-)/;
+
 export function createApp(deps: AppDeps = defaultDeps) {
   const app = new Hono<{ Bindings: Env; Variables: AppVars }>();
 
-  // 없는 화면 파일은 404. 그냥 두면 앱 껍데기(HTML)가 "1년 저장" 표시로 나가, 배포 직후 연 기기가 검은 화면에 갇힌다(D-80)
-  // 아래 공통 헤더(저장 금지)보다 앞에 둔다. 있는 파일은 _headers 의 저장 표시를 그대로 쓴다
-  app.get('/assets/*', async (c) => {
-    const res = await c.env.ASSETS?.fetch(c.req.raw);
-    if (res && !(res.headers.get('content-type') ?? '').includes('text/html')) return res;
-    return c.text('', 404, { 'cache-control': 'no-store' });
+  // 있는 파일은 여기까지 오지 않는다. 화면 주소(/settings 등)면 앱 껍데기를, 없는 파일이면 저장하지 않는 404 를 준다(D-80).
+  // 스크립트 자리에 껍데기(HTML)가 "1년 저장" 표시로 나가면 배포 직후 연 기기가 검은 화면에 갇힌다
+  // 아래 공통 헤더(저장 금지)보다 앞에 둔다
+  app.get('*', async (c, next) => {
+    const { pathname } = new URL(c.req.url);
+    if (SERVER_PATH.test(pathname) || !c.env.ASSETS) return next();
+    if (pathname.startsWith('/assets/') || /\.[a-z0-9]+$/i.test(pathname)) return c.text('', 404, { 'cache-control': 'no-store' });
+    return c.env.ASSETS.fetch(new Request(new URL('/', c.req.url), { method: c.req.method, headers: c.req.raw.headers }));
   });
 
   app.use('*', async (c, next) => {

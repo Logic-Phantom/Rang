@@ -18,8 +18,9 @@
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/assets/*", "/api/*", "/share-target", "/mcp", "/authorize", "/oauth/*", "/.well-known/oauth-*"]
+    // 있는 파일은 Worker 를 거치지 않고 바로 나간다. 없는 주소만 Worker 로 와서 화면 주소면 앱 껍데기, 파일이면 404 를 준다(app.ts, D-80)
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*", "/share-target", "/mcp", "/authorize", "/oauth/*", "/.well-known/oauth-*"]
   },
   "triggers": { "crons": [] },
   "ai": { "binding": "AI" },

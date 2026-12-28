@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { SERVER_PATH } from '../../worker/src/app';
 import { createHarness } from '../helpers/harness';
 
 const JS = () => new Response('ok()', { headers: { 'content-type': 'text/javascript', 'cache-control': 'immutable' } });
@@ -48,12 +49,31 @@ describe('서비스 워커: 화면 파일', () => {
   });
 });
 
-describe('서버: 없는 화면 파일', () => {
-  it('앱 껍데기 대신 저장하지 않는 404 를 주고, 있는 파일은 그대로 준다', async () => {
-    const h = await createHarness({ env: { ASSETS: { fetch: async (r: Request) => (r.url.includes('index-a') ? JS() : HTML()) } } });
-    const missing = await h.request('GET', '/assets/none.js');
-    expect([missing.status, missing.headers.get('cache-control')]).toEqual([404, 'no-store']);
-    const real = await h.request('GET', '/assets/index-a.js');
-    expect([real.status, real.headers.get('cache-control'), await real.text()]).toEqual([200, 'immutable', 'ok()']);
+describe('서버: 파일이 아닌 주소', () => {
+  const setup = async () => {
+    const asked: string[] = [];
+    const h = await createHarness({ env: { ASSETS: { fetch: async (r: Request) => (asked.push(new URL(r.url).pathname), HTML()) } } });
+    return { h, asked };
+  };
+  it('없는 파일은 앱 껍데기 대신 저장하지 않는 404', async () => {
+    const { h, asked } = await setup();
+    for (const p of ['/assets/none.js', '/assets/none', '/fonts/none.woff2', '/none.png']) {
+      const r = await h.request('GET', p);
+      expect([p, r.status, r.headers.get('cache-control')]).toEqual([p, 404, 'no-store']);
+    }
+    expect(asked).toEqual([]);
+  });
+  it('화면 주소는 앱 껍데기, API 는 그대로 서버가 답한다', async () => {
+    const { h, asked } = await setup();
+    for (const p of ['/settings', '/tasks?x=1', '/life']) expect(await (await h.request('GET', p)).text()).toBe('<html>');
+    expect(asked).toEqual(['/', '/', '/']);
+    const api = await h.request('GET', '/api/none');
+    expect(api.headers.get('content-type')).toContain('json');
+    expect(asked).toHaveLength(3);
+  });
+  it('서버가 답하는 주소 목록이 배포 설정과 같다', () => {
+    const list = JSON.parse(/"run_worker_first": (\[[^\]]*\])/.exec(readFileSync('wrangler.jsonc', 'utf8'))![1]!) as string[];
+    for (const p of list) expect([p, SERVER_PATH.test(p.replace('*', 'x'))]).toEqual([p, true]);
+    for (const p of ['/', '/settings', '/assets/a.js', '/apiary', '/mcp-guide']) expect([p, SERVER_PATH.test(p)]).toEqual([p, false]);
   });
 });
