@@ -1,0 +1,17 @@
+// 랭 위젯(안드로이드). 웹 앱과 따로 빌드한다: scripts/android-build.ps1
+pluginManagement {
+  repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+  }
+}
+dependencyResolutionManagement {
+  repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+  repositories {
+    google()
+    mavenCentral()
+  }
+}
+rootProject.name = 'rang-widget'
+include ':app'

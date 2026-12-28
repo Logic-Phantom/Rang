@@ -167,6 +167,7 @@ src/app       화면(App, FaceStage, Console, Tasks, Memory, Settings, Login)
 src/chat      SSE → 메시지/얼굴 상태, 승인·기억 카드
 src/voice     웨이크워드 · STT · TTS(입 모양 시뮬레이션)
 src/pwa       푸시 구독
+android       홈 화면 위젯 앱(D-82). /api/auth/pair 로 연결, /api/chat(SSE)으로 묻기, 앱 열기는 폰 안에서
 shared        프론트·워커 공용 타입(zod 없음) / schemas.ts(워커 전용 zod)
 worker/src    app · routes · agent · agenda(DO) · connectors · security · migrations
               + workflows · watch · notify · plan · routines · memory · research · lib/zone(2.0)

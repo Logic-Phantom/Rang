@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">랭 위젯</string>
+    <string name="widget_name">랭에게 물어보기</string>
+    <string name="widget_about">말이나 글로 묻고 답을 바로 봅니다. “배민 앱 열어줘”도 됩니다.</string>
+
+    <!-- 막대·묻는 창 -->
+    <string name="hint">랭에게 물어보세요</string>
+    <string name="listening">듣고 있어요</string>
+    <string name="waiting">답을 찾는 중</string>
+    <string name="answer_ready">답변이 왔어요 · 눌러서 보기</string>
+    <string name="talk">말로 묻기</string>
+    <string name="finish_talking">다 말했어요</string>
+    <string name="send">보내기</string>
+    <string name="stop">그만 기다리기</string>
+    <string name="clear">답 지우기</string>
+    <string name="sample_open">“배민 앱 열어줘”</string>
+    <string name="sample_today">오늘 뭐 챙겨?</string>
+    <string name="sample_plan">오늘 일정 알려줘</string>
+    <string name="hidden_question">랭의 답</string>
+    <string name="hidden_answer">답변이 왔어요. 눌러서 보세요.</string>
+    <string name="no_text">답을 받지 못했어요. 다시 물어봐 주세요.</string>
+    <string name="needs_approval">승인이 필요해요. 눌러서 확인하세요.</string>
+    <string name="needs_memory">기억할지 정해 주세요. 눌러서 확인하세요.</string>
+
+    <!-- 앱 열기 -->
+    <string name="choose_app">어떤 앱을 열까요?</string>
+    <string name="app_missing">이 폰에서 “%1$s” 앱을 찾지 못했어요.</string>
+    <string name="find_in_store">Play 스토어에서 찾기</string>
+    <string name="open_failed">열지 못했어요.</string>
+    <string name="ask_rang">앱 말고 랭에게 물어보기</string>
+
+    <!-- 기억 -->
+    <string name="memory_save">기억하기</string>
+    <string name="memory_replace">바꾸기(지금: %1$s)</string>
+    <string name="memory_both">둘 다 기억하기</string>
+
+    <!-- 말하기 -->
+    <string name="not_heard">말을 듣지 못했어요. 마이크를 눌러 다시 말해 주세요.</string>
+    <string name="mic_blocked">마이크가 막혀 있어요. 폰 설정 → 앱 → 랭 위젯 → 권한에서 마이크를 허용해 주세요.</string>
+    <string name="voice_offline">인터넷이 없어 말을 알아듣지 못했어요. 글로 물어봐 주세요.</string>
+    <string name="voice_failed">음성 인식이 멈췄어요. 마이크를 다시 눌러 주세요.</string>
+    <string name="no_korean">이 폰의 음성 인식이 한국어를 지원하지 않아요. 글로 물어봐 주세요.</string>
+    <string name="no_recognizer">이 폰에 음성 인식 앱이 없어요. 키보드의 마이크로 말해 주세요.</string>
+
+    <!-- 기다림 알림 -->
+    <string name="channel_asking">답 기다리기</string>
+    <string name="asking">랭이 답을 찾고 있어요</string>
+
+    <!-- 설정 화면 -->
+    <string name="setup_lead">홈 화면에서 랭에게 바로 묻고, 폰의 앱을 말로 엽니다.</string>
+    <string name="step_link">1. 랭에 연결</string>
+    <string name="link_why">로그인된 랭이 열리면 “승인”을 눌러 주세요. 비밀번호는 여기에 넣지 않아요.</string>
+    <string name="link_now">랭에 연결하기</string>
+    <string name="linking">연결을 준비하고 있어요.</string>
+    <string name="approve_in_rang">랭 화면에서 “승인”을 누르고 돌아오세요(2분 안).</string>
+    <string name="linked">연결됐어요.</string>
+    <string name="unlink">연결 끊기</string>
+    <string name="unlinked">연결을 끊고 위젯의 답도 지웠어요.</string>
+    <string name="link_denied">랭에서 거절했어요.</string>
+    <string name="link_expired">2분이 지났어요. 다시 연결해 주세요.</string>
+    <string name="need_link">랭에 연결해야 물어볼 수 있어요. 앱 열기는 연결하지 않아도 돼요.</string>
+    <string name="offline">랭에 연결하지 못했어요. 인터넷을 확인해 주세요.</string>
+    <string name="step_mic">2. 마이크 허용</string>
+    <string name="mic_why">말로 물을 때만 들어요. 글로만 쓰면 건너뛰어도 돼요.</string>
+    <string name="mic_ok">허용했어요.</string>
+    <string name="mic_allow">마이크 허용하기</string>
+    <string name="step_pin">3. 홈 화면에 놓기</string>
+    <string name="pin_why">놓은 뒤 길게 눌러 크기를 바꾸면 한 줄 막대로도 쓸 수 있어요.</string>
+    <string name="pin">위젯 놓기</string>
+    <string name="pin_by_hand">홈 화면 빈 곳을 길게 누르고 위젯 → 랭 위젯을 골라 주세요.</string>
+    <string name="show_answer">위젯에 답 보이기</string>
+    <string name="show_answer_why">끄면 홈 화면에는 “답변이 왔어요”만 보여요.</string>
+</resources>

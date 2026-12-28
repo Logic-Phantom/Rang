@@ -80,6 +80,7 @@ export function publicOrigin(env: Env, requestUrl: string): string {
 /** UA 원문 대신 저장하는 기기 요약("Chrome · Windows"). 승인 화면에 보여 준다 */
 export function uaSummary(ua: string | undefined | null): string {
   if (!ua) return '';
+  if (/^RangWidget\//.test(ua)) return '랭 위젯 · Android'; // 홈 화면 위젯 앱(D-82)
   const browser = /KAKAOTALK/i.test(ua)
     ? 'KakaoTalk'
     : /SamsungBrowser/i.test(ua)
