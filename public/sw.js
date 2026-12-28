@@ -1,8 +1,26 @@
 // 랭 서비스 워커: 앱 껍데기만 캐시한다. /api 응답(개인 데이터)은 절대 캐시하지 않는다.
-const SHELL = 'rang-shell-v3';
+const SHELL = 'rang-shell-v4';
 // 공유 받기(랭 4.0): 다른 앱에서 공유한 글자·링크를 잠깐 보관했다가 생활 화면이 한 번 읽고 지운다(파일은 받지 않음)
 const SHARE = 'rang-share';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/favicon.svg', '/favicon.ico', '/icons/icon-192.png', '/fonts/Pretendard-Light.subset.woff2', '/fonts/Pretendard-Medium.subset.woff2'];
+
+// 배포 직후에는 새 파일이 아직 퍼지지 않아 스크립트 자리에 HTML(앱 껍데기)이 오기도 한다. 그것을 저장하면 검은 화면이 계속된다(D-80)
+const isReal = (res) => res.ok && !(res.headers.get('content-type') || '').includes('text/html');
+const RETRY_MS = [0, 1000, 3000];
+async function hashed(request) {
+  const hit = await caches.match(request);
+  if (hit && isReal(hit)) return hit;
+  let res = await fetch(request);
+  for (const ms of RETRY_MS) {
+    if (isReal(res)) break;
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    res = await fetch(request.url, { cache: 'reload' }); // 브라우저에 잘못 저장된 것도 새로 받은 것으로 바꾼다
+  }
+  if (!isReal(res)) return new Response('', { status: 503, headers: { 'cache-control': 'no-store' } });
+  const copy = res.clone();
+  caches.open(SHELL).then((c) => c.put(request, copy));
+  return res;
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_URLS)).then(() => self.skipWaiting()));
@@ -47,19 +65,7 @@ self.addEventListener('fetch', (e) => {
   }
   // 해시가 붙은 정적 파일: 캐시 우선
   if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/fonts/') || url.pathname.startsWith('/icons/')) {
-    e.respondWith(
-      caches.match(e.request).then(
-        (hit) =>
-          hit ||
-          fetch(e.request).then((res) => {
-            if (res.ok) {
-              const copy = res.clone();
-              caches.open(SHELL).then((c) => c.put(e.request, copy));
-            }
-            return res;
-          }),
-      ),
-    );
+    e.respondWith(hashed(e.request));
   }
 });
 
