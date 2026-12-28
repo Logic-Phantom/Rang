@@ -31,6 +31,7 @@
 - **글 답변**: 한 글자씩 이어서 나온다. 누르면 바로 다 보인다(D-81).
 - **음성**: 두상 길게 누르기(누르는 동안 받아쓰기, 답은 글로), 앱이 열려 있을 때 웨이크워드 “랭”으로 물으면 음성으로 답(TTS 입 모양 연동). 답한 뒤 8초 동안은 “랭” 없이 이어 말하기, 음성으로 만든 승인 카드는 “승인”/“거절”로 처리(A1~A3, 2분 안, D-26).
 - **PWA**: 홈 화면 설치, 앱 셸 오프라인.
+- **홈 화면 위젯**(안드로이드 앱, 실기기 미확인): 구글 검색 막대처럼 홈 화면에서 말이나 글로 묻고 답을 본다. "배민 앱 열어줘"라고 하면 폰의 앱을 연다. 설치는 [아래](#홈-화면-위젯-안드로이드)(D-82).
 
 ## Rang 4.1~6.0
 2026-12-18 원격 D1 에 `0009`~`0012` 를 적용하고 배포했다. 로그인한 운영 화면에서 시험하며 찾은 문제를 고쳐 다시 배포했다(`e060cb8f`). ID 별 상태와 시험은 [RANG6_PROGRESS](docs/RANG6_PROGRESS.md), 운영에서 확인할 것은 [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md), 결정은 [DECISIONS](docs/DECISIONS.md) D-47~D-61.
@@ -104,6 +105,24 @@ npm run dev:demo
 ```
 `http://localhost:5173` → 비밀번호 `demo`. 외부 호출 없이 픽스처로 동작한다. 얼굴만 보고 싶으면 `?debug=face`(키 1~6으로 상태 전환).
 
+## 홈 화면 위젯 (안드로이드)
+안드로이드 12 이상. 웹앱과 따로 설치하는 작은 앱이고, 같은 랭 서버를 쓴다. 왜 이렇게 했는지는 [D-82](docs/DECISIONS.md), 폰 밖으로 나가는 것은 [PRIVACY](docs/PRIVACY.md).
+
+| 위젯(밝게) | 위젯(어둡게) | 묻는 창 |
+|---|---|---|
+| ![](docs/shots/widget/light.png) | ![](docs/shots/widget/dark.png) | ![](docs/shots/widget/ask.png) |
+
+그림은 시험이 가짜 답으로 그린 것이다. 실제 폰의 배치는 조금 다를 수 있다.
+
+1. **설치**: 폰을 USB 로 연결하고 USB 디버깅을 켠 뒤 `npm run android:install`. 또는 `npm run android` 로 만든 `android/app/build/outputs/apk/release/app-release.apk` 를 폰으로 옮겨 연다. 갤럭시가 막으면 설정 → 보안 및 개인정보 보호 → 보안 위험 자동 차단을 잠시 끄고, 설치한 뒤 다시 켠다.
+2. **연결**: 랭 위젯 앱을 열어 "랭에 연결하기" → 로그인된 랭에서 "승인".
+3. **마이크 허용** → **위젯 놓기**. 길게 눌러 크기를 줄이면 한 줄 막대가 된다.
+
+- 막대를 누르면 글로, 마이크를 누르면 말로 묻는다. 창을 닫아도 약 3분까지는 답을 받아 위젯에 보인다.
+- 앱 이름이 다르게 불리면 [shared/appNames.json](shared/appNames.json) 에 별명을 더한다(웹과 위젯이 같이 쓴다).
+- 다른 서버로 시험할 때: `powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 "assembleRelease -PrangUrl=https://…"`
+- 명령: `npm run android`(APK), `npm run android:test`(시험), `npm run android:install`(설치). JDK 17·Android SDK 자리는 [scripts/android-build.ps1](scripts/android-build.ps1).
+
 ## 구조
 ```
 src/face      얼굴 엔진(three.js 크롬 재질·스튜디오·합성 패스), 상태·품질·글리프 아틀라스
@@ -112,6 +131,7 @@ src/copy.ts   화면 문구 전부
 src/app       화면: 콘솔 · 작업함 · 기억 · 설정 · 로그인
 src/chat      SSE 스트림 → 메시지·얼굴 상태, 승인·기억 카드
 src/voice     웨이크워드 · STT · TTS
+android       홈 화면 위젯 앱(Kotlin) — 묻기 · 답 보기 · 앱 열기
 worker/src    Hono API · 에이전트 루프 · 정책 · 볼트 · 근거 검사 · Agenda(DO) · 커넥터
 shared        프론트·워커 공용 타입
 tests         단위 · 한국어 발화 40개 + 2.0 발화 31개 + 3.0 발화 38개 회귀 · D1 통합
@@ -399,6 +419,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 - [x] **Rang 6.0 운영 반영**: 원격 D1 `0009`~`0012` → 배포 `e060cb8f`(2026-12-18), main 병합
 - [x] **Claude 클라우드 맡기기**: 원격 D1 `0013`·배포 `eb25c24b`(2026-12-22) → 비밀 2개 등록, 클라우드 작업 1건이 회신까지 끝난 기록 확인(2026-12-23, [CLAUDE_ROUTINE](docs/CLAUDE_ROUTINE.md))
 - [x] **랭 MCP**: 배포 `0085fe6f`, claude.ai 커넥터 연결과 질문 1건 확인(2026-12-22, [MCP](docs/MCP.md))
+- [ ] **홈 화면 위젯**: 폰에 설치 → 연결 → 위젯 놓기 → "배민 앱 열어줘"와 질문 하나 확인([설치 방법](#홈-화면-위젯-안드로이드))
 - [ ] **Rang 6.0 남은 운영 확인**(휴대폰 등): [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md) 순서대로
 - [ ] **Rang 2.0 운영 미확인 항목**(3.0 과 별개로 확인): 실제 GitHub run 추적, 일정 만들기·바꾸기·지우기, 실제 웹 읽기, 변화 알림 실제 수신
 

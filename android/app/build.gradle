@@ -1,0 +1,56 @@
+apply plugin: 'com.android.application'
+
+android {
+  namespace 'com.logicphantom.rang'
+  compileSdk 37
+  buildToolsVersion '37.0.0'
+
+  defaultConfig {
+    applicationId 'com.logicphantom.rang'
+    // 크기에 맞춰 바뀌는 위젯과 위젯 안 스크롤이 Android 12 부터 된다
+    minSdk 31
+    targetSdk 36
+    versionCode 1
+    versionName '1.0'
+    // 다른 서버로 시험할 때: gradlew assembleDebug -PrangUrl=https://...
+    buildConfigField 'String', 'BASE_URL', "\"${findProperty('rangUrl') ?: 'https://rang.dlacoaud96.workers.dev'}\""
+  }
+  buildFeatures {
+    buildConfig true
+  }
+  buildTypes {
+    release {
+      // 스토어에 올리지 않고 내 폰에만 설치한다 → 이 PC 의 기본 서명 키(~/.android/debug.keystore)를 쓴다.
+      // 키가 바뀌면 덮어 설치가 안 되고 지웠다가 다시 설치해야 한다
+      signingConfig signingConfigs.debug
+      minifyEnabled false
+    }
+  }
+  // 앱 이름표(shared/appNames.json)는 웹과 하나를 나눠 쓴다
+  sourceSets {
+    main.assets.srcDir file('build/shared-assets')
+  }
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
+  lint {
+    abortOnError true
+    checkReleaseBuilds false
+  }
+}
+
+def copyShared = tasks.register('copySharedAssets', Copy) {
+  from rootProject.file('../shared/appNames.json')
+  into file('build/shared-assets')
+}
+tasks.named('preBuild').configure { dependsOn copyShared }
+
+dependencies {
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.18.1'
+}
+
+tasks.withType(Test).configureEach {
+  systemProperty 'rang.fixtures', rootProject.file('../tests/fixtures').absolutePath
+  systemProperty 'rang.shots', layout.buildDirectory.dir('shots').get().asFile.absolutePath
+}

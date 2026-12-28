@@ -26,7 +26,10 @@
     "secret:keygen": "node scripts/gen-key.mjs",
     "secret:vapid": "node scripts/gen-vapid.mjs",
     "deploy": "npm run build && wrangler d1 migrations apply rang --remote && wrangler deploy",
-    "runner": "node scripts/claude-runner.mjs"
+    "runner": "node scripts/claude-runner.mjs",
+    "android": "powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1",
+    "android:test": "powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 testDebugUnitTest",
+    "android:install": "powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 installRelease"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.5.0",

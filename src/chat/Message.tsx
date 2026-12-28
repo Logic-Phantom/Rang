@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { COPY } from '@/copy';
 import { kstHm } from '@/lib/time';
 import { MEMORY_CATEGORIES, MEMORY_CATEGORY_LABEL, MEMORY_IMPORTANCE, MEMORY_IMPORTANCE_LABEL, MEMORY_KIND_LABEL, RISK_LABEL, type MemoryCategory, type MemoryImportance, type SourceChip, type TaskDto } from '@shared/types';
+import { linkFor } from '@shared/openApp';
 import { api, ApiError } from '@/lib/api';
 import { linkHandler } from '@/lib/router';
 import { refreshSession } from '@/app/session';
@@ -78,15 +79,23 @@ export function Message({
           <div className="actions">
             {m.handoff.links.map((l) =>
               l.href ? (
-                <a key={l.label} className="btn" href={l.href} target="_blank" rel="noopener noreferrer">
-                  {l.label}
-                </a>
+                <HandoffLink key={l.label} label={l.label} href={l.href} />
               ) : null,
             )}
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/** 앱 열기 링크(intent:)는 새 탭으로 열면 빈 탭만 남는다 */
+function HandoffLink({ label, href }: { label: string; href: string }) {
+  const to = linkFor(href, navigator.userAgent);
+  return (
+    <a className="btn" href={to.href} target={to.newTab ? '_blank' : undefined} rel="noopener noreferrer">
+      {label}
+    </a>
   );
 }
 
