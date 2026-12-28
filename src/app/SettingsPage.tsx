@@ -366,7 +366,7 @@ function ClaudeSection() {
       <p className="mono">{T.claudeState(label)}</p>
       <p className="note">{T.claudeLead}</p>
       {st?.seenAt && <p className="mono note">{T.claudeSeen(kstDate(st.seenAt, true))}</p>}
-      {st && !st.online && <p className="note">{T.claudeHowTo}</p>}
+      {st && !st.online && <p className="note">{st.problem === 'login' ? T.claudeLogin : T.claudeHowTo}</p>}
       {st && <p className="note">{st.cloud.enabled ? T.claudeCloudOn(st.cloud.left, st.cloud.limit) : T.claudeCloudOff}</p>}
     </Section>
   );

@@ -1,17 +1,20 @@
-// 랭 → Claude 클라우드(루틴) 맡기기: PC 러너가 꺼져 있고 웹 조사일 때만 쓴다(DECISIONS D-28 보완).
+// 랭 → Claude 클라우드(루틴) 맡기기: PC 의 Claude 를 쓸 수 없을 때 질문과 웹 조사를 대신 한다(DECISIONS D-62, D-76).
 // - 루틴 호출은 시작만 알려 주고 끝났는지는 알려 주지 않는다 → 작업마다 1회용 토큰을 만들어 회신 주소와 함께 보낸다(해시만 저장).
 // - 호출에는 중복 방지 키가 없다 → 한 작업은 한 번만 부르고, 같은 질문이 진행 중이면 새로 부르지 않는다.
-// - 일반 내용만 보낸다(privacy/policy 의 claude_routine). 승인 카드를 거쳤어도 같다.
+// - 기억·생활·금액·식별 번호는 보내지 않는다(privacy/policy 의 claude_routine). 승인 카드를 거쳤어도 같다.
+// - 모델과 강도는 호출로 정할 수 없다. 루틴 설정에서 정한다(docs/CLAUDE_ROUTINE.md).
 // 공식 문서(2026-12-22 확인): https://platform.claude.com/docs/en/api/claude-code/routines-fire , https://code.claude.com/docs/en/routines
 import type { ClaudeJobOrigin } from '../../../shared/types';
 import type { AppDeps, Env, FetchFn } from '../env';
 import { first, run } from '../lib/db';
 import { fromKst, kstParts, newId } from '../lib/time';
 import { egress } from '../privacy/policy';
+import { withContext, type Turn } from '../agent/ask';
 import { randomToken, sha256Hex, timingSafeEqual } from '../security/crypto';
 import { CLOUD_TTL_MS, runnerOnline, RunnerPrivacyBlocked, type ClaudeMode } from './jobs';
 
-export const ROUTINE_DAILY_LIMIT = 5;
+/** 랭이 스스로 두는 하루 상한. 공식 한도는 루틴마다 시간당 30회이고, 구독 사용량을 함께 쓴다 */
+export const ROUTINE_DAILY_LIMIT = 30;
 /** 회신 본문 상한(결과 6000자 + 출처 8개면 충분) */
 export const CALLBACK_MAX_BYTES = 64 * 1024;
 const FIRE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]+\/fire$/;
@@ -51,6 +54,15 @@ export async function claudeTarget(env: Env, now: Date, mode: ClaudeMode): Promi
   return null;
 }
 
+/** 이 질문을 맡길 수 있는 곳(앞에서부터 차례로). 막혔으면 이유 */
+export async function claudeTargets(env: Env, now: Date, prompt: string): Promise<{ list: ('pc' | 'cloud')[]; blocked: string | null }> {
+  const up: ('pc' | 'cloud')[] = [];
+  if ((await runnerOnline(env, now)).online) up.push('pc');
+  if ((await routineStatus(env, now)).left > 0) up.push('cloud');
+  const checked = up.map((t) => ({ t, e: egress(t === 'pc' ? 'pc_runner' : 'claude_routine', prompt) }));
+  return { list: checked.filter((x) => x.e.allowed).map((x) => x.t), blocked: checked.find((x) => !x.e.allowed)?.e.reason ?? null };
+}
+
 /** 루틴에 보내는 글. 저장된 프롬프트(docs/CLAUDE_ROUTINE.md)가 이 형식을 읽는다 */
 export function routineText(input: { prompt: string; callbackUrl: string; token: string }): string {
   return JSON.stringify({ question: input.prompt, callback_url: input.callbackUrl, callback_token: input.token });
@@ -83,7 +95,7 @@ export async function fireRoutine(fetchFn: FetchFn, url: string, token: string, 
 }
 
 /** 클라우드에 맡긴다. 돌려주는 값은 작업 id(시작에 실패했으면 작업은 failed 로 닫혀 있다) */
-export async function enqueueCloudJob(env: Env, deps: AppDeps, input: { taskId: string | null; prompt: string; origin?: ClaudeJobOrigin }): Promise<string> {
+export async function enqueueCloudJob(env: Env, deps: AppDeps, input: { taskId: string | null; prompt: string; origin?: ClaudeJobOrigin; /** 대화에서 물었으면 최근 대화(지금 말 포함) */ recent?: Turn[] }): Promise<string> {
   const now = deps.now();
   if (!routineEnabled(env)) throw new RoutineUnavailable('Claude 클라우드가 설정되지 않았어요.');
   const e = egress('claude_routine', input.prompt);
@@ -119,7 +131,7 @@ export async function enqueueCloudJob(env: Env, deps: AppDeps, input: { taskId: 
     if (same && !input.taskId) return same.id;
     throw new RoutineUnavailable(same ? '같은 질문을 Claude 클라우드가 이미 찾고 있어요.' : `오늘 Claude 클라우드에 맡길 수 있는 ${routineLimit(env)}번을 다 썼어요.`);
   }
-  const text = routineText({ prompt, callbackUrl: `${callbackBase(env)}/api/claude/routine/${id}/result`, token });
+  const text = routineText({ prompt: withContext(now, input.recent ?? [], 'claude_routine', prompt), callbackUrl: `${callbackBase(env)}/api/claude/routine/${id}/result`, token });
   const fired = await fireRoutine(deps.fetch, env.CLAUDE_ROUTINE_FIRE_URL!, env.CLAUDE_ROUTINE_TOKEN!, text);
   // 작업(승인 카드)과 알림은 부른 쪽이 이 결과를 보고 닫는다(여기서 닫으면 두 번 알린다)
   if (fired.state === 'failed') await run(env.DB, `UPDATE claude_jobs SET status = 'failed', error = ?, finished_at = ?, callback_token_hash = NULL WHERE id = ? AND status = 'running'`, fired.error, deps.now().toISOString(), id);

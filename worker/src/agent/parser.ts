@@ -8,6 +8,7 @@ import { reportPeriodKo } from './tools/report';
 import { wantsChrome } from '../claude/jobs';
 import { agentIntent } from './intents3';
 import { lifeIntent } from './intentsLife';
+import { parseRoute } from './route';
 
 export type ToolParsed = { kind: 'tool'; tool: string; args: Record<string, unknown>; intent: string };
 export type Parsed =
@@ -80,7 +81,7 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
     args: (t) => ({ url: /https?:\/\/\S+/.exec(t)![0].replace(/[)>.,]+$/, ''), question: t.replace(/https?:\/\/\S+/, '').trim() }),
   },
   { intent: 'hq', tool: 'hq_status', re: /(HQ|에이치큐|자동화\s*(상태|현황)|쇼츠|릴스|게시\s*(기록|됐|잘)|업로드\s*(됐|잘)|올라갔|운영\s*상태|장애)/i },
-  { intent: 'holdings', tool: 'holdings', re: /(평단|보유\s*(종목|주식)|내\s*주식|수익률|손익|물렸|하이닉스|삼성전자|주가)/ },
+  { intent: 'holdings', tool: 'holdings', re: /(평단|보유\s*(종목|주식)|내\s*주식|수익률|손익|물렸|하이닉스(?!역)|삼성전자(?!역)|주가)/ },
   { intent: 'fixedcost', tool: 'fixed_cost', re: /(고정비|구독료|결제\s*예정|카드\s*값|카드값|나갈\s*돈|이번\s*달\s*(지출|돈))/ },
   { intent: 'cheongyak', tool: 'cheongyak', re: /청약/ },
   { intent: 'market', tool: 'market', re: /(SOX|반도체\s*(지수|어때)|나스닥|증시|미장|미국\s*시장|S&P)/i },
@@ -226,6 +227,9 @@ function parseOne(text: string, now: Date): Parsed {
   if (HISTORY_FIND.test(text) && HISTORY_MINE.test(text) && !/(https?:\/\/|클로드|claude|뉴스|리뷰|최저가|최신|인터넷|웹에서|구글)/i.test(text)) {
     return { kind: 'tool', tool: 'history_search', args: { query: text }, intent: 'history_search' };
   }
+
+  // 길 찾기(D-76): "석촌역까지 3시까지 가려면 언제 출발하는지 알려줘"는 알림이 아니라 질문이다. 알림·일정·생활 규칙보다 먼저
+  if (parseRoute(text)) return { kind: 'tool', tool: 'claude_ask', args: { prompt: text }, intent: 'route' };
 
   // 랭 4.0: 생활 정보 수집·조회(좁은 규칙. 기억해:·루틴은 위에서 이미 처리)
   const life = lifeIntent(text);

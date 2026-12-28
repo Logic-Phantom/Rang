@@ -9,7 +9,7 @@ import { addTaskEvent, setTaskStatus } from '../agent/repo';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
-import { newId } from '../lib/time';
+import { kstDay, newId } from '../lib/time';
 import { notifyMe } from '../notify/notify';
 import { sendAlert } from '../alerts/deliver';
 import { timingSafeEqual } from '../security/crypto';
@@ -26,6 +26,17 @@ export const RUN_TTL_MS = 15 * 60_000;
 /** 클라우드에 맡긴 뒤 이 안에 회신이 없으면 실패. 루틴은 시작이 늦을 수 있어 PC 보다 길게. 회신 토큰도 이때 만료된다 */
 export const CLOUD_TTL_MS = 30 * 60_000;
 export const RESULT_MAX = 6000;
+/** PC 의 Claude 로그인이 만료됨: 러너가 살아 있어도 일을 맡기지 않는다(D-77) */
+export const RUNNER_PROBLEM_KEY = 'claude.runner_problem';
+/** 러너가 직접 알린 게 아니라 실패한 결과로 알았을 때, 이만큼 지나면 다시 맡겨 본다 */
+const PROBLEM_RETRY_MS = 6 * 3600_000;
+export const LOGIN_ERROR = /(failed to authenticate|oauth\s*(session|token)|please run \/login|not logged in|invalid authentication|authentication_error|로그인이? (만료|필요))/i;
+interface RunnerProblem {
+  why: 'login';
+  at: string;
+  /** report: 러너가 알림(풀렸다고 할 때까지). result: 실패한 결과로 짐작 */
+  by: 'report' | 'result';
+}
 const KEEP_DAYS = 30;
 
 export interface ClaudeJobRow {
@@ -89,11 +100,28 @@ export function runnerAuthorized(env: Env, header: string | null | undefined): b
   return timingSafeEqual(header.slice(7).trim(), token);
 }
 
-export async function runnerOnline(env: Env, now: Date): Promise<{ online: boolean; seenAt: string | null; enabled: boolean }> {
+export async function runnerOnline(env: Env, now: Date): Promise<{ online: boolean; seenAt: string | null; enabled: boolean; problem: 'login' | null }> {
   const enabled = !!env.RANG_RUNNER_TOKEN;
   const seenAt = await getSetting<string | null>(env.DB, RUNNER_SEEN_KEY, null);
-  const online = enabled && !!seenAt && now.getTime() - new Date(seenAt).getTime() < RUNNER_ONLINE_MS;
-  return { online, seenAt, enabled };
+  const p = await getSetting<RunnerProblem | null>(env.DB, RUNNER_PROBLEM_KEY, null);
+  const problem = p && (p.by === 'report' || now.getTime() - Date.parse(p.at) < PROBLEM_RETRY_MS) ? p.why : null;
+  const online = enabled && !problem && !!seenAt && now.getTime() - new Date(seenAt).getTime() < RUNNER_ONLINE_MS;
+  return { online, seenAt, enabled, problem };
+}
+
+/** PC 의 Claude 로그인 상태를 적는다. 만료는 한 번만 알리고, 풀리면 기록을 지운다 */
+export async function setRunnerProblem(env: Env, deps: AppDeps, by: RunnerProblem['by'] | null): Promise<void> {
+  const prev = await getSetting<RunnerProblem | null>(env.DB, RUNNER_PROBLEM_KEY, null);
+  const now = deps.now();
+  if (!by) {
+    if (prev) await run(env.DB, `DELETE FROM settings WHERE key = ?`, RUNNER_PROBLEM_KEY);
+    return;
+  }
+  if (prev?.by === 'report' && by === 'report') return;
+  await putSetting(env.DB, RUNNER_PROBLEM_KEY, { why: 'login', at: now.toISOString(), by } satisfies RunnerProblem, now);
+  if (prev) return;
+  const body = 'PC 의 Claude 로그인이 만료됐어요. 그동안은 클라우드의 Claude 가 대신 답해요. PC 에서 다시 로그인하면 돼요.';
+  await sendAlert(env, deps, { kind: 'claude', causeKey: `claude:login:${kstDay(now)}`, title: body }, () => notifyMe(env, deps, body, '/settings'));
 }
 
 /** 랭 4.1: PC 러너로 보내면 안 되는 내용(생활 자료·기억·금액·식별 번호) */
@@ -117,6 +145,11 @@ export const RUNNER_WAIT_MAX_S = 20;
 export async function getJob(env: Env, id: string): Promise<ClaudeJobDto | null> {
   const r = await first<ClaudeJobRow>(env.DB, `SELECT * FROM claude_jobs WHERE id = ?`, id);
   return r ? jobDto(r) : null;
+}
+
+/** PC 가 가져가지 않은 대화 질문을 줄에서 뺀다(클라우드로 넘기려고). 그새 가져갔으면 false */
+export async function withdrawJob(env: Env, now: Date, id: string): Promise<boolean> {
+  return (await run(env.DB, `UPDATE claude_jobs SET status = 'cancelled', error = 'PC 가 가져가지 않아 클라우드로 넘김', finished_at = ? WHERE id = ? AND status = 'queued'`, now.toISOString(), id)).meta.changes > 0;
 }
 
 /** 지금 가져갈 수 있는 일. 작업함에서 맡긴 정독은 한 번에 하나씩만 → 쌓인 일이 많아도 대화 질문이 들어갈 자리가 남는다 */
@@ -202,6 +235,10 @@ export async function finishJob(
     )
   ).meta.changes;
   if (!changed) return 'conflict';
+  if (executor === 'pc') {
+    if (ok) await setRunnerProblem(env, deps, null);
+    else if (LOGIN_ERROR.test(error ?? '')) await setRunnerProblem(env, deps, 'result');
+  }
   const head = firstLine(text);
   if (row.task_id) {
     await setTaskStatus(env.DB, now, row.task_id, ok ? 'done' : 'failed', { jobId: id, sources: sources.length });
@@ -214,6 +251,17 @@ export async function finishJob(
     await sendAlert(env, deps, { kind: 'claude', causeKey: `claude:${id}`, title: body.slice(0, 160) }, () => notifyMe(env, deps, body, '/tasks'));
   }
   return 'ok';
+}
+
+/** 대화창이 답을 받지 못한 채 끊겼으면(휴대폰 화면이 꺼짐 등) 알림으로 보낸다. 결과가 온 지 몇 초 뒤에 부른다 */
+export async function notifyIfUnread(env: Env, deps: AppDeps, id: string): Promise<boolean> {
+  const job = await first<ClaudeJobRow>(env.DB, `SELECT * FROM claude_jobs WHERE id = ? AND status = 'done' AND task_id IS NULL AND origin = 'chat'`, id);
+  if (!job?.result_text || Date.parse(job.finished_at ?? '') - Date.parse(job.created_at) > INLINE_WAIT_MS) return false;
+  const shown = await first(env.DB, `SELECT 1 AS x FROM conversation_turns WHERE role = 'rang' AND intent = 'claude' AND created_at >= ? AND instr(text, ?) > 0 LIMIT 1`, job.created_at, job.result_text.slice(0, 40));
+  if (shown) return false;
+  const body = `Claude 가 찾았어요: ${firstLine(job.result_text)}`;
+  await sendAlert(env, deps, { kind: 'claude', causeKey: `claude:${id}`, title: body.slice(0, 160) }, () => notifyMe(env, deps, body, '/tasks'));
+  return true;
 }
 
 export function firstLine(text: string): string {

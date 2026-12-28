@@ -395,8 +395,10 @@ export interface ClaudeJobDto {
 export interface ClaudeRunnerStatusDto {
   /** 러너 토큰이 설정돼 있는가(없으면 claude.ai 링크만) */
   enabled: boolean;
-  /** 최근 90초 안에 PC 러너가 물어왔는가 */
+  /** 최근 90초 안에 PC 러너가 물어왔고 Claude 로그인도 살아 있는가 */
   online: boolean;
+  /** 러너는 켜졌지만 일을 못 하는 까닭(login: Claude 로그인 만료) */
+  problem: 'login' | null;
   seenAt: string | null;
   /** PC 가 꺼져 있을 때 대신 쓰는 Claude 클라우드(루틴): 설정 여부와 오늘 남은 횟수 */
   cloud: { enabled: boolean; left: number; limit: number };

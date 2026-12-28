@@ -48,7 +48,7 @@ describe('작업함에서 맡기기', () => {
     await t.send('https://example.com/b', 'deep');
     expect((await t.next())!.deep).toBe(true);
     await t.h.chat('최신 맥북 에어 리뷰 찾아줘');
-    expect(await t.next()).toMatchObject({ prompt: '최신 맥북 에어 리뷰 찾아줘', deep: false });
+    expect(await t.next()).toMatchObject({ prompt: expect.stringMatching(/질문: 최신 맥북 에어 리뷰 찾아줘$/), deep: false });
   });
 
   it('기다린 시간이 짧아도 작업함에서 맡긴 일은 끝나면 알린다', async () => {

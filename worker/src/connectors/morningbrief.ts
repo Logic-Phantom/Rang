@@ -32,6 +32,9 @@ export interface ServiceSnapshot {
   fetchedAt: string | null;
   /** 오늘(KST) 것이고 state 가 ok/partial 인지 */
   fresh: boolean;
+  /** 원래 자료의 날짜와 내용 유무. digest 는 오늘 것이 아니면 비우므로, 지난 주기를 볼 때는 이것을 쓴다 */
+  digestDate?: string | null;
+  digestEmpty?: boolean;
 }
 export interface BriefSnapshot {
   available: boolean;
@@ -64,6 +67,8 @@ export function normalize(file: ExportFile, today: string): BriefSnapshot {
       report: isToday ? (s.report ?? null) : null,
       fetchedAt: s.fetched_at ?? null,
       fresh,
+      digestDate: s.digest?.date ?? null,
+      digestEmpty: !!s.digest && !s.digest.headline && !s.digest.lines?.length,
     };
   }
   return { available: true, reason: null, generatedAt: file.generated_at ?? null, services };
@@ -87,14 +92,14 @@ function demo(now: Date): BriefSnapshot {
 
 const cache = new Map<string, { at: number; value: BriefSnapshot }>();
 
-export async function loadBrief(env: Env, deps: AppDeps): Promise<BriefSnapshot> {
+export async function loadBrief(env: Env, deps: AppDeps, opts: { /** 5분 캐시를 쓰지 않는다 */ fresh?: boolean } = {}): Promise<BriefSnapshot> {
   const now = deps.now();
   if (env.APP_MODE === 'demo') return demo(now);
   if (!env.RANG_READ_TOKEN || !env.RANG_SHARE_KEY) {
     return { available: false, reason: '아침 브리핑 연결이 아직 설정되지 않았어요(RANG_READ_TOKEN·RANG_SHARE_KEY).', generatedAt: null, services: {} };
   }
   const hit = cache.get('brief');
-  if (hit && now.getTime() - hit.at < 5 * 60_000) return hit.value;
+  if (!opts.fresh && hit && now.getTime() - hit.at < 5 * 60_000) return hit.value;
   const repo = env.MORNINGBRIEF_REPO ?? 'Logic-Phantom/MorningBrief';
   const path = env.MORNINGBRIEF_PATH ?? 'rang/latest.json.enc';
   try {
