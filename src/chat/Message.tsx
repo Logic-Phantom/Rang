@@ -1,7 +1,7 @@
 // 대화 한 줄 + 출처 칩 + 승인/기억/넘겨받기 카드.
 // 랭의 말: 카드 없이 본문만, 위에 `RANG · 07:12`. 내 말: 오른쪽, 패널 면. 승인 카드: 1px 테두리 + 반전 띠 `APPROVAL REQUIRED · A3`.
 import { face } from '@/face/controller';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { COPY } from '@/copy';
 import { kstHm } from '@/lib/time';
 import { MEMORY_CATEGORIES, MEMORY_CATEGORY_LABEL, MEMORY_IMPORTANCE, MEMORY_IMPORTANCE_LABEL, MEMORY_KIND_LABEL, RISK_LABEL, type MemoryCategory, type MemoryImportance, type SourceChip, type TaskDto } from '@shared/types';
@@ -10,7 +10,9 @@ import { linkHandler } from '@/lib/router';
 import { refreshSession } from '@/app/session';
 import type { ChatMessage } from './useChat';
 import { AgentTaskCard } from '@/app/AgentTasks';
+import { useTyping } from './typing';
 import { messageUrls } from './urls';
+import { publicLabel } from '@/live/draft';
 
 export function Message({
   m,
@@ -18,6 +20,7 @@ export function Message({
   onEdit,
   onUpdate,
   onQr,
+  onGrow,
 }: {
   m: ChatMessage;
   latest?: boolean;
@@ -25,8 +28,16 @@ export function Message({
   onUpdate: (fn: (m: ChatMessage) => ChatMessage) => void;
   /** 링크를 얼굴 QR 로 띄운다(없으면 QR 버튼을 그리지 않는다) */
   onQr?: (url: string) => void;
+  /** 글자가 늘어날 때마다(대화창이 따라 내려가게) */
+  onGrow?: () => void;
 }) {
   const at = kstHm(new Date(m.at));
+  const { shown, typing, skip } = useTyping(m.text, !!m.pending);
+  useLayoutEffect(() => {
+    if (m.role === 'rang') onGrow?.();
+    // 보이는 글이나 카드가 바뀔 때만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, typing, m]);
   if (m.role === 'user') {
     return (
       <div className="msg msg-user" data-latest={latest}>
@@ -41,11 +52,15 @@ export function Message({
     <div className="msg msg-rang" data-latest={latest}>
       <span className="msg-who mono">
         {COPY.chat.rang} · {at}
-        {m.pending ? ` · ${COPY.chat.pending}` : ''}
+        {m.pending || typing ? ` · ${(!m.text && m.doing && publicLabel(m.doing)) || COPY.chat.pending}` : ''}
       </span>
-      <div className="msg-body">{m.text || (m.pending ? <span className="caret" aria-hidden="true" /> : '')}</div>
-      {m.sources.length > 0 && <Chips sources={m.sources} />}
-      {onQr && !m.pending && <QrButton urls={messageUrls(m.text, m.sources)} onQr={onQr} />}
+      {/* 치는 중에는 화면 낭독기가 글자마다 읽지 않게 aria-busy. 누르면 바로 다 보인다 */}
+      <div className="msg-body" aria-busy={typing} onClick={typing ? skip : undefined}>
+        {shown}
+        {(m.pending || typing) && <span className="caret" aria-hidden="true" />}
+      </div>
+      {!typing && m.sources.length > 0 && <Chips sources={m.sources} />}
+      {onQr && !m.pending && !typing && <QrButton urls={messageUrls(m.text, m.sources)} onQr={onQr} />}
       {m.agentTask && <AgentTaskCard task={m.agentTask} />}
       {m.approval && <ApprovalCard task={m.approval} onEdit={onEdit} onDone={(task) => onUpdate((x) => ({ ...x, approval: task }))} />}
       {m.memory && <MemoryCard memory={m.memory} onDone={() => onUpdate((x) => ({ ...x, memory: undefined }))} />}
