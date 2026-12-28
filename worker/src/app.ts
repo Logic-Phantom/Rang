@@ -23,6 +23,14 @@ const SECURITY_HEADERS: Record<string, string> = {
 export function createApp(deps: AppDeps = defaultDeps) {
   const app = new Hono<{ Bindings: Env; Variables: AppVars }>();
 
+  // 없는 화면 파일은 404. 그냥 두면 앱 껍데기(HTML)가 "1년 저장" 표시로 나가, 배포 직후 연 기기가 검은 화면에 갇힌다(D-80)
+  // 아래 공통 헤더(저장 금지)보다 앞에 둔다. 있는 파일은 _headers 의 저장 표시를 그대로 쓴다
+  app.get('/assets/*', async (c) => {
+    const res = await c.env.ASSETS?.fetch(c.req.raw);
+    if (res && !(res.headers.get('content-type') ?? '').includes('text/html')) return res;
+    return c.text('', 404, { 'cache-control': 'no-store' });
+  });
+
   app.use('*', async (c, next) => {
     await next();
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
