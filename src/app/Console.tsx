@@ -52,7 +52,7 @@ export function Console({ session }: { session: SessionDto }) {
   const logRef = useRef<HTMLDivElement>(null);
   const dictRef = useRef<Dictation | null>(null);
   const talkSeq = useRef(0);
-  // 실시간 음성: 켜 두면 듣기 → 소리 내어 답하기 → 다시 듣기. 끄면 글로만
+  // 실시간 음성(마이크 버튼): 켜 두면 듣기 → 소리 내어 답하기 → 다시 듣기. 끄면 글로만
   const [talk, setTalk] = useState<{ phase: TalkPhase; heard: string } | null>(null);
   const talkRef = useRef<Talk | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -93,9 +93,15 @@ export function Console({ session }: { session: SessionDto }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 새 말이 오면 맨 아래로. 답이 한 글자씩 늘어날 때도 따라가되, 위로 올려 읽는 중이면 그대로 둔다
+  const follow = useRef(true);
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages]);
+    follow.current = true;
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+  }, [messages.length]);
+  const onGrow = () => {
+    if (follow.current) logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
+  };
 
   // 호출어: 설정에서 켰을 때만 상시 듣는다
   useEffect(() => {
@@ -210,13 +216,14 @@ export function Console({ session }: { session: SessionDto }) {
     }
   };
   const endTalk = () => {
+    if (!dictRef.current) return; // 실시간 음성이 듣는 중이면 건드리지 않는다
     setListening(false);
-    dictRef.current?.stop();
+    dictRef.current.stop();
     dictRef.current = null;
     if (!busy) setTimeout(() => face.current() === 'listening' && face.rest(), 600);
   };
 
-  // R50-06 두상 조작: 탭 = 말하기 시작/끝(말하는 중이면 음성 중단), 이중 탭 = 작업 요약, 길게 누르기 = 누르는 동안 말하기, 아래로 당기기 = 브리핑
+  // R50-06 두상 조작: 탭 = 마이크 버튼과 같음(답하는 중이면 멈춤), 이중 탭 = 작업 요약, 길게 누르기 = 누르는 동안 받아쓰기, 아래로 당기기 = 브리핑
   // 화면을 떠나면 받아쓰기(마이크)를 놓는다
   useEffect(
     () => () => {
@@ -226,15 +233,13 @@ export function Console({ session }: { session: SessionDto }) {
     [],
   );
   const faceTap = () => {
-    // 음성 대화 중에는 끼어들기. 듣는 중이면 그대로 둔다(끝내기는 버튼으로)
-    if (talkRef.current) return talkRef.current.interrupt();
+    if (talkRef.current) return talk?.phase === 'answering' ? talkRef.current.interrupt() : closeTalk();
     if (face.current() === 'speaking' || (typeof speechSynthesis !== 'undefined' && speechSynthesis.speaking)) {
       stopSpeaking();
       face.rest();
       return;
     }
-    if (dictRef.current) endTalk();
-    else beginTalk();
+    openTalk();
   };
   const askSummary = () => ask(COPY.gesture.summaryAsk);
   const askBriefing = () => ask(COPY.gesture.briefingAsk);
@@ -324,10 +329,6 @@ export function Console({ session }: { session: SessionDto }) {
           qrCaption={handoff ? COPY.pair.handoffLeft(fmtLeft(handoffLeft)) : undefined}
         />
         <div className="face-actions mono" role="group" aria-label={COPY.gesture.label}>
-
-          <button type="button" aria-pressed={listening} onClick={faceTap} title={COPY.gesture.tapTip}>
-            {listening ? COPY.gesture.stopTalk : COPY.gesture.talk}
-          </button>
           {speechSupport.stt() && (
             <button type="button" aria-pressed={settings.wakeWord && !wakeStalled} onClick={() => void toggleWake()} title={COPY.voice.toggleTip}>
               {COPY.voice.toggle[!settings.wakeWord ? 'off' : wakeStalled ? 'stalled' : 'on']}
@@ -386,7 +387,16 @@ export function Console({ session }: { session: SessionDto }) {
         <Suspense fallback={null}>
           <TodayPeek />
         </Suspense>
-        <div className="log" ref={logRef} aria-live="polite" aria-label={COPY.chat.log}>
+        <div
+          className="log"
+          ref={logRef}
+          aria-live="polite"
+          aria-label={COPY.chat.log}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+          }}
+        >
           {messages.length === 0 && (
             <div className="examples">
               <p className="mono label">{COPY.chat.examplesTitle}</p>
@@ -404,6 +414,7 @@ export function Console({ session }: { session: SessionDto }) {
               latest={m.id === latest}
               onUpdate={(fn) => updateMessage(m.id, fn)}
               onQr={showMessageQr}
+              onGrow={onGrow}
               onEdit={(t) => {
                 setText(t);
                 inputRef.current?.focus();
@@ -417,19 +428,15 @@ export function Console({ session }: { session: SessionDto }) {
           </p>
         )}
         {dialog && <DialogBar state={dialog} onDrop={dropDialog} />}
-        {talkSupported() && (
-          <div className="dialog-bar talk-bar" data-phase={talk?.phase ?? 'off'}>
-            <button type="button" className="switch" role="switch" aria-checked={!!talk} title={COPY.voice.talk.tip} onClick={talk ? closeTalk : openTalk}>
-              <span className="switch-track" aria-hidden="true" />
-              {COPY.voice.talk.name}
-            </button>
+        {talk && (
+          <div className="dialog-bar talk-bar" data-phase={talk.phase}>
             <span className="dialog-line">
-              <span className={talk?.heard ? 'sr-only' : undefined} role="status">
-                {COPY.voice.talk[talk?.phase ?? 'off']}
+              <span className={talk.heard ? 'sr-only' : undefined} role="status">
+                {COPY.voice.talk[talk.phase]}
               </span>
-              {talk?.heard && <span>{talk.heard}</span>}
+              {talk.heard && <span>{talk.heard}</span>}
             </span>
-            {talk?.phase === 'answering' && (
+            {talk.phase === 'answering' && (
               <button type="button" className="btn btn-text btn-sm" onClick={() => talkRef.current?.interrupt()}>
                 {COPY.voice.talk.interrupt}
               </button>
@@ -440,25 +447,11 @@ export function Console({ session }: { session: SessionDto }) {
           <button
             className="mic"
             type="button"
-            aria-label={COPY.chat.mic}
-            aria-pressed={listening}
-            disabled={!!talk || (!speechSupport.stt() && !speechSupport.record())}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              beginTalk();
-            }}
-            onPointerUp={endTalk}
-            onPointerCancel={endTalk}
-            onKeyDown={(e) => {
-              if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-                e.preventDefault();
-                beginTalk();
-              }
-            }}
-            onKeyUp={(e) => {
-              if (e.key === ' ' || e.key === 'Enter') endTalk();
-            }}
-            onContextMenu={(e) => e.preventDefault()}
+            aria-label={COPY.voice.talk.name}
+            aria-pressed={!!talk || listening}
+            title={COPY.voice.talk.tip}
+            disabled={!talkSupported()}
+            onClick={talk ? closeTalk : openTalk}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
               <rect x="9" y="3" width="6" height="11" />
@@ -468,7 +461,7 @@ export function Console({ session }: { session: SessionDto }) {
           <label className="sr-only" htmlFor="ask">
             {COPY.chat.ask}
           </label>
-          <input id="ask" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? COPY.chat.askListening : wake === 'listening' || wake === 'armed' || wake === 'followUp' ? COPY.voice.placeholder[wake] : COPY.chat.ask} autoComplete="off" enterKeyHint="send" />
+          <input id="ask" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? COPY.chat.askListening : talk ? COPY.chat.ask : wake === 'listening' || wake === 'armed' || wake === 'followUp' ? COPY.voice.placeholder[wake] : talkSupported() ? COPY.chat.askHint : COPY.chat.ask} autoComplete="off" enterKeyHint="send" />
           <button className="send mono" type="submit" aria-label={COPY.chat.send} disabled={!text.trim() || busy}>
             ↵
           </button>

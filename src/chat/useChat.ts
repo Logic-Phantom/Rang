@@ -23,6 +23,8 @@ export interface ChatMessage {
   /** 랭 3.0: 여러 단계 작업 카드 */
   agentTask?: AgentTaskDto;
   pending?: boolean;
+  /** 답을 기다리는 동안 하는 일("Claude 클라우드 · 찾는 중") */
+  doing?: string;
   /** 만든 시각(ms) — 메시지 위 `RANG · 07:12` */
   at: number;
 }
@@ -132,6 +134,7 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
               case 'state':
                 face.set(e.state, e.tool ?? null);
                 asking = e.state === 'working' && !!e.tool?.startsWith('Claude');
+                patch(rid, (m) => (m.doing === e.tool ? m : { ...m, doing: e.tool }));
                 // 음성 대화에서는 화면을 안 보므로, 오래 걸릴 것을 한 번 말해 준다
                 if (asking && !told && opt.talk?.()) {
                   told = true;

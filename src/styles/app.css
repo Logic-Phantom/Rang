@@ -1197,9 +1197,10 @@ a.readout:hover .r-value {
 .dialog-bar .btn {
   flex: none;
 }
-/* 실시간 음성 스위치와 상태 한 줄(45px). 들은 말이 길어도 스위치가 밀려나지 않게 두 줄까지 */
+/* 실시간 음성이 켜져 있을 때만 보이는 상태 한 줄(45px). 들은 말은 두 줄까지 */
 .talk-bar {
   padding: 0;
+  min-height: 45px;
 }
 .talk-bar .dialog-line {
   max-height: 3em;
@@ -1208,52 +1209,6 @@ a.readout:hover .r-value {
 }
 .talk-bar[data-phase='hearing'] .dialog-line {
   color: var(--ink);
-}
-.switch {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink-2);
-  font-size: 13px;
-  cursor: pointer;
-}
-.switch-track {
-  position: relative;
-  width: 40px;
-  height: 22px;
-  border: 1px solid var(--rule-2);
-  border-radius: 2px;
-}
-.switch-track::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 14px;
-  height: 14px;
-  background: var(--mute);
-  transition: transform 0.16s var(--ease);
-}
-.switch[aria-checked='true'] {
-  color: var(--ink);
-}
-.switch[aria-checked='true'] .switch-track {
-  background: var(--white);
-  border-color: var(--white);
-}
-.switch[aria-checked='true'] .switch-track::after {
-  background: var(--void);
-  transform: translateX(18px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .switch-track::after {
-    transition: none;
-  }
 }
 .composer {
   display: flex;
@@ -1278,7 +1233,7 @@ a.readout:hover .r-value {
 .composer input::placeholder {
   color: var(--mute);
 }
-/* 마이크: 이 앱에서 유일한 원형. 누르는 동안 바깥 1px 링이 퍼진다 */
+/* 마이크: 이 앱에서 유일한 원형. 듣는 동안 바깥 1px 링이 퍼진다 */
 .mic {
   flex: none;
   width: 56px;
@@ -1290,7 +1245,7 @@ a.readout:hover .r-value {
   place-items: center;
   cursor: pointer;
   position: relative;
-  touch-action: none;
+  touch-action: manipulation;
 }
 .mic svg {
   width: 22px;
@@ -1398,7 +1353,11 @@ a.readout:hover .r-value {
     margin: 0;
     padding: 0 var(--margin);
     background: var(--void);
-    max-height: calc(34dvh + 45px); /* 45px 는 실시간 음성 줄 */
+    max-height: 34dvh;
+  }
+  /* 실시간 음성을 켜면 상태 줄만큼 늘려 대화가 가려지지 않게 */
+  .panel:has(.talk-bar) {
+    max-height: calc(34dvh + 45px);
   }
   .grabber {
     display: block;
