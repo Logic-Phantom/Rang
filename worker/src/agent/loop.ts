@@ -313,7 +313,7 @@ async function* askClaude(ctx: ToolContext, prompt: string, recent: Turn[], extr
     const chips = extra.chips ?? [];
     if (job?.status === 'done' && job.result) {
       const text = job.result.replace(/\n*출처\s*:[\s\S]*$/, '').trim() || job.result;
-      yield* finish(ctx, (extra.lead ?? '') + text, [...chips, ...(job.sources.length ? job.sources : [{ label: 'Claude · 웹 검색', href: null }])], 'claude', 'claude');
+      yield* finish(ctx, (extra.lead ?? '') + text, [...chips, ...(job.sources.length ? job.sources : [{ label: 'Claude · 출처 없음', href: null }])], 'claude', 'claude');
       return { ok: true };
     }
     if (job && (job.status === 'queued' || job.status === 'running')) {
