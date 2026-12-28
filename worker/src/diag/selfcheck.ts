@@ -11,6 +11,8 @@ import { CalendarNotConnected, calendarStatus, listEvents } from '../connectors/
 import { kakaoConnected } from '../connectors/kakao';
 import { loadHq } from '../connectors/hq';
 import { loadBrief } from '../connectors/morningbrief';
+import { GEMINI_LAST_KEY, type GeminiLast } from '../agent/providers/gemini';
+import { runnerOnline } from '../claude/jobs';
 import { routineStatus } from '../claude/routine';
 import { fmtKst, kstDay } from '../lib/time';
 import { GH, ghJson, workflowList } from '../workflows/tracker';
@@ -74,8 +76,22 @@ export async function runDiagnostics(env: Env, deps: AppDeps, mode: 'quick' | 'f
   // 공급자의 실제 한도는 읽을 길이 없다. 랭이 센 값만으로는 남은 양을 확정하지 않는다
   const COUNTED = '랭이 직접 센 추정치. 공급자의 실제 한도와 남은 양은 확인 불가';
   add({ key: 'workers_ai', label: 'Workers AI', state: !env.AI ? 'disconnected' : u.neurons >= neuronLimit * 0.8 ? 'degraded' : u.neurons > 0 ? 'healthy' : 'unknown', detail: env.AI ? `오늘 추정 ${Math.round(u.neurons)}/${neuronLimit} 뉴런${u.neurons > 0 ? '' : '. 오늘 쓴 적이 없어 동작은 확인 못 함'}` : 'AI 바인딩 없음', fix: env.AI && u.neurons >= neuronLimit * 0.8 ? '절약 모드: 규칙 기반으로 계속 동작합니다. 내일(KST) 초기화.' : null, basis: COUNTED });
-  // 실패한 호출도 세므로 횟수만으로 정상이라고 하지 않는다
-  add({ key: 'gemini', label: 'Gemini', state: !env.GEMINI_API_KEY ? 'disconnected' : u.gemini_requests >= geminiLimit * 0.8 ? 'degraded' : 'unknown', detail: env.GEMINI_API_KEY ? `키 설정됨. 오늘 추정 ${u.gemini_requests}/${geminiLimit}회(실패한 호출 포함)` : '키 없음(일반 질문은 Workers AI·규칙으로)', fix: null, basis: COUNTED });
+  // 실패한 호출도 세므로 횟수만으로 정상이라고 하지 않는다. 마지막 호출의 결과로 판단하고, 지금 점검이면 키로 모델 정보를 한 번 읽는다(글은 만들지 않음)
+  await guard('gemini', 'Gemini', async () => {
+    const base = { key: 'gemini', label: 'Gemini' };
+    if (!env.GEMINI_API_KEY) return { ...base, state: 'disconnected', detail: '키 없음(일반 질문은 Claude·Workers AI 로)', fix: null, basis: '저장된 설정' };
+    const count = `오늘 추정 ${u.gemini_requests}/${geminiLimit}회(실패한 호출 포함)`;
+    if (u.gemini_requests >= geminiLimit * 0.8) return { ...base, state: 'degraded', detail: count, fix: null, basis: COUNTED };
+    const FIX = 'Google AI Studio 에서 키가 살아 있는지 확인하고, 막혔으면 새 키를 만들어 npx wrangler secret put GEMINI_API_KEY 로 바꾸세요.';
+    if (mode === 'full' && !demo) {
+      const status = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL ?? 'gemini-flash-lite-latest'}`, { headers: { 'x-goog-api-key': env.GEMINI_API_KEY } }).then((r) => r.status, () => 0);
+      if (status === 200) return { ...base, state: 'healthy', detail: `키와 모델 확인됨. ${count}`, fix: null, basis: '방금 모델 정보 조회', lastOkAt: now.toISOString() };
+      return { ...base, state: status ? 'degraded' : 'unknown', detail: status ? `키로 모델을 읽지 못함(HTTP ${status})` : '연결 오류로 확인하지 못함', fix: status ? FIX : '잠시 뒤 다시 점검하세요.', basis: '방금 모델 정보 조회' };
+    }
+    const last = await getSetting<GeminiLast | null>(env.DB, GEMINI_LAST_KEY, null);
+    if (last && !last.ok) return { ...base, state: 'degraded', detail: `마지막 호출(${fmtKst(new Date(last.at))}) 실패: ${last.why ?? '이유 모름'}`, fix: FIX, basis: '마지막 호출 결과' };
+    return fresh(last?.at) ? { ...base, state: 'healthy', detail: `최근 호출 성공. ${count}`, fix: null, basis: '24시간 안의 호출 성공', lastOkAt: last!.at } : { ...base, state: 'unknown', detail: `키 설정됨. ${count}`, fix: null, basis: COUNTED };
+  });
 
   await guard('calendar', 'Google 캘린더', async () => {
     const base = { key: 'calendar', label: 'Google 캘린더' };
@@ -121,6 +137,14 @@ export async function runDiagnostics(env: Env, deps: AppDeps, mode: 'quick' | 'f
     return fresh(c?.last_connected_at)
       ? { ...base, state: 'healthy', detail: `재실행 대상 ${list.length}개, 최근 조회 성공`, fix: null, basis: '24시간 안의 호출 성공. 저장소별 권한은 지금 점검에서 확인', lastOkAt: c!.last_connected_at }
       : { ...base, state: 'unknown', detail: '토큰은 있지만 24시간 안에 성공한 조회가 없음', fix: '지금 점검을 누르면 실행 이력을 읽어 확인합니다.', basis: '저장된 설정', lastOkAt: c?.last_connected_at };
+  });
+  await guard('claude_runner', 'Claude(PC)', async () => {
+    const base = { key: 'claude_runner', label: 'Claude(PC)', basis: '러너가 물어 온 시각과 마지막 결과' };
+    const r = await runnerOnline(env, now);
+    if (!r.enabled) return { ...base, state: 'disconnected', detail: '미설정', fix: '선택 기능입니다. docs/SETUP.md 3-2.' };
+    if (r.problem === 'login') return { ...base, state: 'degraded', detail: 'PC 의 Claude 로그인이 만료됨. 질문은 클라우드의 Claude 가 대신 답함', fix: 'PC 의 저장소 폴더에서 npm run runner -- --login 을 실행하세요.', lastOkAt: null };
+    // 꺼져 있는 것은 고장이 아니다(클라우드가 대신 한다)
+    return r.online ? { ...base, state: 'healthy', detail: '켜져 있음', fix: null, lastOkAt: r.seenAt } : { ...base, state: 'unknown', detail: 'PC 또는 러너가 꺼져 있음. 질문은 클라우드의 Claude 가 대신 답함', fix: null, lastOkAt: r.seenAt };
   });
   await guard('claude_routine', 'Claude 클라우드(루틴)', async () => {
     const base = { key: 'claude_routine', label: 'Claude 클라우드(루틴)' };

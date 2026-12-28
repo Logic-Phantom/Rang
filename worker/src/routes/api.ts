@@ -55,7 +55,8 @@ async function sessionKey(c: AppContext): Promise<string | null> {
 import { mcpDisconnect, mcpStatus } from '../mcp/server';
 import { callbackAuthorized, readLimited, routineStatus } from '../claude/routine';
 import { cancelCapture, captureJob, CaptureRejected, RoutineUnavailable, RunnerPrivacyBlocked } from '../claude/capture';
-import { cancelJobForTask, claimNextJobWaiting, finishJob, getJob, listJobs, runnerAuthorized, runnerOnline } from '../claude/jobs';
+import { cancelJobForTask, claimNextJobWaiting, finishJob, getJob, listJobs, notifyIfUnread, runnerAuthorized, runnerOnline, setRunnerProblem } from '../claude/jobs';
+import { recentTurns, withContext } from '../agent/ask';
 import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowledge';
 import { SETTINGS_KEY, logoutAll } from './auth';
 import { agent3Routes } from './agent3';
@@ -112,6 +113,8 @@ export function apiRoutes(deps: AppDeps) {
         for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings, session: origin })) {
           if (ev.type === 'approval') await stamp();
           await stream.writeSSE({ data: JSON.stringify(ev) });
+          // 화면이 끊기면 멈춘다. 답을 보여 준 것으로 적지 않아야 결과가 알림으로 간다
+          if (stream.aborted) break;
         }
         await stamp();
       } catch (err) {
@@ -269,13 +272,35 @@ export function apiRoutes(deps: AppDeps) {
   });
 
   // ---------------- Claude 맡기기(D-28) ----------------
+  /** 결과가 온 뒤 대화창이 답을 보여 줬는지 잠시 뒤 확인하고, 끊겼으면 알림으로 보낸다 */
+  const checkRead = (c: { env: Env; executionCtx: unknown }, id: string) => {
+    let ctx: { waitUntil(p: Promise<unknown>): void };
+    try {
+      ctx = c.executionCtx as typeof ctx; // 시험처럼 실행 컨텍스트가 없으면 던진다
+    } catch {
+      return;
+    }
+    ctx.waitUntil(
+      new Promise((r) => setTimeout(r, 10_000)).then(() => notifyIfUnread(c.env, deps, id)).catch((err) => console.error('claude_unread_failed', logSafe((err as Error).message))),
+    );
+  };
   // 러너(PC)가 다음 일을 가져간다. 30초마다 묻는 것이 곧 "켜져 있음" 신호
   app.post('/api/claude/runner/next', async (c) => {
     if (!runnerAuthorized(c.env, c.req.header('authorization'))) return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: '러너 토큰이 맞지 않습니다.' } }, 401);
-    const body = (await c.req.json().catch(() => ({}))) as { wait?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as { wait?: unknown; ready?: unknown };
+    // 러너가 로그인 만료를 알리면 일을 주지 않고 "꺼짐"으로 본다 → 질문은 클라우드로 간다(D-77)
+    if (body.ready === false) {
+      await setRunnerProblem(c.env, deps, 'report');
+      return c.json({ ok: true, data: null });
+    }
+    if (body.ready === true) await setRunnerProblem(c.env, deps, null);
     const wait = typeof body.wait === 'number' && Number.isFinite(body.wait) ? body.wait : 0;
     const job = await claimNextJobWaiting(c.env, deps, wait, (ms) => new Promise((r) => setTimeout(r, ms)));
-    return c.json({ ok: true, data: job ? { id: job.id, mode: job.mode, prompt: job.prompt, deep: job.origin === 'capture' } : null });
+    if (!job) return c.json({ ok: true, data: null });
+    // 대화에서 바로 물은 것에는 지금 시각과 앞 대화를 붙인다
+    const chat = job.origin === 'chat' && !job.task_id;
+    const prompt = chat ? withContext(deps.now(), await recentTurns(c.env.DB, new Date(job.created_at)), 'pc_runner', job.prompt) : job.prompt;
+    return c.json({ ok: true, data: { id: job.id, mode: job.mode, prompt, deep: job.origin === 'capture' } });
   });
   app.post('/api/claude/runner/:id/result', async (c) => {
     if (!runnerAuthorized(c.env, c.req.header('authorization'))) return c.json({ ok: false, error: { code: 'UNAUTHORIZED', message: '러너 토큰이 맞지 않습니다.' } }, 401);
@@ -283,6 +308,7 @@ export function apiRoutes(deps: AppDeps) {
     const r = await finishJob(c.env, deps, c.req.param('id'), body);
     if (r === 'not_found') throw notFound();
     if (r === 'conflict') throw conflict('이미 끝났거나 취소된 작업입니다.');
+    checkRead(c, c.req.param('id'));
     return c.json({ ok: true, data: null });
   });
   // 루틴(클라우드)의 결과 회신. 본문은 신뢰할 수 없는 자료로만 저장한다(finishJob·cleanSources)
@@ -299,6 +325,7 @@ export function apiRoutes(deps: AppDeps) {
     }
     const r = await finishJob(c.env, deps, id, runnerResult.parse(parsed), 'cloud');
     if (r !== 'ok') throw conflict('이미 끝났거나 취소된 작업입니다.');
+    checkRead(c, id);
     await audit(c.env.DB, deps.now(), 'claude.routine_result', id);
     return c.json({ ok: true, data: null });
   });

@@ -2,6 +2,7 @@
 import { modePolicyNow } from '@/lib/modes';
 import { face } from '@/face/controller';
 import { getCsrf } from '@/lib/api';
+import { speechParts } from './spoken';
 import { joinResults, matchWakeAny } from './wake';
 
 interface RecognitionResultLike {
@@ -9,7 +10,7 @@ interface RecognitionResultLike {
   readonly length: number;
   [i: number]: { transcript: string };
 }
-interface RecognitionLike {
+export interface RecognitionLike {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
@@ -23,7 +24,7 @@ interface RecognitionLike {
 }
 type RecognitionCtor = new () => RecognitionLike;
 
-function recognitionCtor(): RecognitionCtor | null {
+export function recognitionCtor(): RecognitionCtor | null {
   const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
@@ -479,18 +480,45 @@ function skipSpeaking(r: SpeakResult, followUpMs = 0): SpeakResult {
   return r;
 }
 
+/** 누른 순간에 소리 없는 한 마디를 읽어, 나중에 답을 읽을 때 브라우저가 막지 않게 한다(iOS) */
+export function primeSpeech() {
+  if (!speechSupport.tts() || speechSynthesis.speaking) return;
+  const u = new SpeechSynthesisUtterance(' ');
+  u.volume = 0;
+  speechSynthesis.speak(u);
+}
+
+/** 지금 읽는 차례. 멈추거나 새로 읽기 시작하면 앞 차례는 남은 문장과 얼굴을 건드리지 않는다 */
+let speakSeq = 0;
+
 export async function speak(text: string, opt: { followUpMs?: number } = {}): Promise<SpeakResult> {
   if (!speechSupport.tts()) return skipSpeaking('no-voice', opt.followUpMs);
   // 랭 5.0(R50-04): 회의·수면·프라이버시 모드면 읽지 않는다(글만)
   if (!text.trim() || !modePolicyNow().tts) return skipSpeaking('muted', opt.followUpMs);
   const voice = await voiceReady();
   if (!voice) return skipSpeaking('no-voice', opt.followUpMs); // 한국어 음성이 없으면 글만 보여 준다
+  const turn = ++speakSeq;
   // 실제로 읽기 시작할 때만 적는다(읽지도 않은 말을 에코로 보고 다음 명령을 버리지 않게)
   lastSpoken = { text, endedAt: Number.POSITIVE_INFINITY };
-  let result: SpeakResult = 'spoken';
   speechSynthesis.cancel();
   pauseWake();
-  await new Promise<void>((resolve) => {
+  let result: SpeakResult = 'spoken';
+  for (const part of speechParts(text)) {
+    result = await utter(part, voice, () => turn === speakSeq);
+    if (result !== 'spoken' || turn !== speakSeq) break;
+  }
+  if (turn === speakSeq) {
+    face.rest();
+    lastSpoken = result === 'spoken' ? { text, endedAt: Date.now() } : null;
+  }
+  resumeWake(turn === speakSeq ? (opt.followUpMs ?? 0) : 0);
+  return result;
+}
+
+/** 한 문장을 읽는다 */
+function utter(text: string, voice: SpeechSynthesisVoice, current: () => boolean): Promise<SpeakResult> {
+  return new Promise((resolve) => {
+    let result: SpeakResult = 'spoken';
     const u = new SpeechSynthesisUtterance(text);
     u.voice = voice;
     u.lang = voice.lang;
@@ -504,6 +532,7 @@ export async function speak(text: string, opt: { followUpMs?: number } = {}): Pr
       raf = requestAnimationFrame(decay);
     };
     u.onstart = () => {
+      if (!current() || ended) return;
       face.set('speaking');
       decay();
     };
@@ -517,24 +546,23 @@ export async function speak(text: string, opt: { followUpMs?: number } = {}): Pr
       ended = true;
       clearTimeout(guard);
       cancelAnimationFrame(raf);
-      face.level(0);
-      face.rest();
-      lastSpoken = { text, endedAt: Date.now() };
-      resolve();
+      if (current()) face.level(0);
+      resolve(result);
     };
     u.onend = end;
     u.onerror = (e) => {
       // 멈춤 버튼·새 답으로 끊긴 것은 실패가 아니다
       if (e.error !== 'interrupted' && e.error !== 'canceled') result = e.error === 'not-allowed' ? 'not-allowed' : 'failed';
       end();
-      if (result !== 'spoken') lastSpoken = null;
     };
     speechSynthesis.speak(u);
   });
-  resumeWake(opt.followUpMs ?? 0);
-  return result;
 }
 
 export function stopSpeaking() {
-  if (speechSupport.tts()) speechSynthesis.cancel();
+  speakSeq++;
+  if (lastSpoken?.endedAt === Number.POSITIVE_INFINITY) lastSpoken = { text: lastSpoken.text, endedAt: Date.now() };
+  if (!speechSupport.tts()) return;
+  speechSynthesis.cancel();
+  if (face.current() === 'speaking') face.rest();
 }

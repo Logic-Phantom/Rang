@@ -15,6 +15,9 @@ import { api } from '@/lib/api';
 import { takeHandoff } from '@/lib/composeHandoff';
 import { linkHandler } from '@/lib/router';
 import { pauseWake, resumeWake, reviveWake, speechSupport, startDictation, startWakeWord, stopSpeaking, stopWakeWord, type Dictation, type WakeStatus } from '@/voice/speech';
+import { startTalk, talkSupported, type Talk, type TalkPhase } from '@/voice/talk';
+import { isTalkStart } from '@/voice/wake';
+import { modePolicyNow } from '@/lib/modes';
 import { FaceStage } from './FaceStage';
 import { fmtLeft, usePoll, useSecondsLeft } from './pairing';
 import { patchSettings, type SessionDto } from './session';
@@ -32,7 +35,7 @@ const todayKst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul'
 export function Console({ session }: { session: SessionDto }) {
   const { settings } = session;
   const [hint, setHint] = useState('');
-  const { messages, send, handleVoice, busy, updateMessage, dialog, dropDialog } = useChat({ tts: settings.tts, onNotice: setHint });
+  const { messages, send, cancel, handleVoice, busy, updateMessage, dialog, dropDialog } = useChat({ tts: settings.tts, onNotice: setHint });
   // 오늘 화면 등에서 넘긴 문장은 입력창에만 채운다(자동 전송 없음)
   const [text, setText] = useState(() => takeHandoff() ?? '');
   const [readouts, setReadouts] = useState<Readout[] | null>(null);
@@ -49,6 +52,9 @@ export function Console({ session }: { session: SessionDto }) {
   const logRef = useRef<HTMLDivElement>(null);
   const dictRef = useRef<Dictation | null>(null);
   const talkSeq = useRef(0);
+  // 실시간 음성: 켜 두면 듣기 → 소리 내어 답하기 → 다시 듣기. 끄면 글로만
+  const [talk, setTalk] = useState<{ phase: TalkPhase; heard: string } | null>(null);
+  const talkRef = useRef<Talk | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -97,6 +103,7 @@ export function Console({ session }: { session: SessionDto }) {
     const ok = startWakeWord({
       onCommand: (cmd) => {
         setHint('');
+        if (isTalkStart(cmd)) return openTalkRef.current();
         void voiceRef.current(cmd);
       },
       onStatus: (s) => {
@@ -125,8 +132,52 @@ export function Console({ session }: { session: SessionDto }) {
     }
   };
 
+  const openTalk = () => {
+    if (talkRef.current) return;
+    dictRef.current?.cancel();
+    stopSpeaking();
+    pauseWake(); // 인식기는 한 번에 하나만. 끝나면 호출어 듣기로 돌아간다
+    setHint(modePolicyNow().tts ? '' : COPY.voice.talk.muted);
+    let on = true;
+    const t = startTalk({
+      onHeard: (heard) => setTalk({ phase: 'hearing', heard }),
+      onSay: (said) => voiceRef.current(said, { talk: talkIsOn(t) }),
+      onInterrupt: cancel,
+      onPhase: (phase) => {
+        setTalk({ phase, heard: '' });
+        if (phase === 'hearing') face.set('listening');
+      },
+      onEnd: (why) => {
+        on = false;
+        talkRef.current = null;
+        setTalk(null);
+        setHint(COPY.voice.talk.end[why]);
+        if (face.current() === 'listening') face.rest();
+        resumeWake();
+      },
+    });
+    if (t && on) talkRef.current = t;
+    else if (!t) resumeWake();
+  };
+  const openTalkRef = useRef(openTalk);
+  openTalkRef.current = openTalk;
+  /** 끄면 읽던 말은 멈추지만, 기다리던 답은 이어서 글로 온다 */
+  const closeTalk = () => {
+    talkRef.current?.stop();
+    stopSpeaking();
+  };
+  /** 이 대화가 아직 켜져 있나(껐다 다시 켰으면 앞 대화의 답은 읽지 않는다) */
+  const talkIsOn = (t: Talk | null) => () => !!t && talkRef.current === t;
+  /** 글·버튼으로 묻기. 실시간 음성이 켜져 있으면 답을 소리로도 읽는다 */
+  const ask = (q: string) => {
+    const t = talkRef.current;
+    if (t) void t.during(() => send(q, false, { talk: talkIsOn(t) }));
+    else void send(q, false);
+  };
+  useEffect(() => () => talkRef.current?.stop(), []);
+
   const beginTalk = () => {
-    if (dictRef.current) return;
+    if (dictRef.current || talkRef.current) return;
     stopSpeaking();
     pauseWake();
     setHint('');
@@ -137,7 +188,7 @@ export function Console({ session }: { session: SessionDto }) {
       onInterim: (t) => setText(t),
       onFinal: (t) => {
         setText('');
-        void voiceRef.current(t);
+        void voiceRef.current(t, { quiet: true });
       },
       onError: (msg) => {
         setHint(msg);
@@ -175,6 +226,8 @@ export function Console({ session }: { session: SessionDto }) {
     [],
   );
   const faceTap = () => {
+    // 음성 대화 중에는 끼어들기. 듣는 중이면 그대로 둔다(끝내기는 버튼으로)
+    if (talkRef.current) return talkRef.current.interrupt();
     if (face.current() === 'speaking' || (typeof speechSynthesis !== 'undefined' && speechSynthesis.speaking)) {
       stopSpeaking();
       face.rest();
@@ -183,14 +236,14 @@ export function Console({ session }: { session: SessionDto }) {
     if (dictRef.current) endTalk();
     else beginTalk();
   };
-  const askSummary = () => void send(COPY.gesture.summaryAsk, false);
-  const askBriefing = () => void send(COPY.gesture.briefingAsk, false);
+  const askSummary = () => ask(COPY.gesture.summaryAsk);
+  const askBriefing = () => ask(COPY.gesture.briefingAsk);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const t = text;
     setText('');
-    void send(t, false);
+    ask(t);
   };
 
   // 살아 있는 화면: 인사는 글리프에서 풀려 나오고, 판독값은 커서가 한 칸씩 테두리를 그으며 놓는다
@@ -271,6 +324,7 @@ export function Console({ session }: { session: SessionDto }) {
           qrCaption={handoff ? COPY.pair.handoffLeft(fmtLeft(handoffLeft)) : undefined}
         />
         <div className="face-actions mono" role="group" aria-label={COPY.gesture.label}>
+
           <button type="button" aria-pressed={listening} onClick={faceTap} title={COPY.gesture.tapTip}>
             {listening ? COPY.gesture.stopTalk : COPY.gesture.talk}
           </button>
@@ -337,7 +391,7 @@ export function Console({ session }: { session: SessionDto }) {
             <div className="examples">
               <p className="mono label">{COPY.chat.examplesTitle}</p>
               {COPY.chat.examples.map((q) => (
-                <button key={q} className="example" type="button" onClick={() => void send(q, false)}>
+                <button key={q} className="example" type="button" onClick={() => ask(q)}>
                   {q} <span aria-hidden="true">↵</span>
                 </button>
               ))}
@@ -363,13 +417,32 @@ export function Console({ session }: { session: SessionDto }) {
           </p>
         )}
         {dialog && <DialogBar state={dialog} onDrop={dropDialog} />}
+        {talkSupported() && (
+          <div className="dialog-bar talk-bar" data-phase={talk?.phase ?? 'off'}>
+            <button type="button" className="switch" role="switch" aria-checked={!!talk} title={COPY.voice.talk.tip} onClick={talk ? closeTalk : openTalk}>
+              <span className="switch-track" aria-hidden="true" />
+              {COPY.voice.talk.name}
+            </button>
+            <span className="dialog-line">
+              <span className={talk?.heard ? 'sr-only' : undefined} role="status">
+                {COPY.voice.talk[talk?.phase ?? 'off']}
+              </span>
+              {talk?.heard && <span>{talk.heard}</span>}
+            </span>
+            {talk?.phase === 'answering' && (
+              <button type="button" className="btn btn-text btn-sm" onClick={() => talkRef.current?.interrupt()}>
+                {COPY.voice.talk.interrupt}
+              </button>
+            )}
+          </div>
+        )}
         <form className="composer" onSubmit={submit}>
           <button
             className="mic"
             type="button"
             aria-label={COPY.chat.mic}
             aria-pressed={listening}
-            disabled={!speechSupport.stt() && !speechSupport.record()}
+            disabled={!!talk || (!speechSupport.stt() && !speechSupport.record())}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
               beginTalk();

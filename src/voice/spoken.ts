@@ -5,10 +5,35 @@ import type { TaskDto } from '@shared/types';
 import { COPY } from '@/copy';
 
 const MAX = 160;
+/** 음성 대화는 듣기만 하므로 더 길게 읽는다(Claude 답 한 편이 거의 들어간다) */
+export const TALK_MAX = 420;
+/** 한 번에 읽는 길이. 크롬은 긴 글을 읽다가 중간에 멈추는 일이 있어 문장으로 나눈다 */
+const PART_MAX = 120;
+
+/** 읽을 글을 문장 단위로 나눈다 */
+export function speechParts(text: string): string[] {
+  const out: string[] = [];
+  // 문장 부호 뒤가 띄어쓰기일 때만 끊는다("3.5배"는 그대로)
+  for (const s of text.match(/[\s\S]+?(?:[.?!…]+(?=\s|$)|$)/g) ?? []) {
+    const last = out.at(-1);
+    if (last !== undefined && last.length + s.length <= PART_MAX) out[out.length - 1] = last + s;
+    else out.push(s);
+  }
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+const clock = (h: string, m: string) => `${Number(h) < 12 ? '오전' : '오후'} ${Number(h) % 12 || 12}시${m === '00' ? '' : ` ${Number(m)}분`}`;
+/** 화면용 날짜·시각을 말로: "12/28(월) 14:00~15:30" → "12월 28일 월요일 오후 2시부터 오후 3시 30분까지" */
+export function sayDates(s: string): string {
+  return s
+    .replace(/(\d{1,2})\/(\d{1,2})\s*\(([일월화수목금토])\)/g, '$1월 $2일 $3요일')
+    .replace(/\b([01]?\d|2[0-3]):([0-5]\d)\s*[~–-]\s*([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, a: string, b: string, c: string, d: string) => `${clock(a, b)}부터 ${clock(c, d)}까지`)
+    .replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, a: string, b: string) => clock(a, b));
+}
 
 /** 답변을 듣기 좋게 줄인다: 머리말([…])·글머리(—, 1.)·주소·출처 번호를 걷고 앞 몇 줄만 */
-export function spokenText(full: string): string {
-  const lines = full
+export function spokenText(full: string, max = MAX): string {
+  const lines = sayDates(full)
     .split('\n')
     .map((l) =>
       l
@@ -24,17 +49,23 @@ export function spokenText(full: string): string {
   let used = 0;
   for (const l of lines) {
     const next = out ? `${out} ${/[.?!요다]$/.test(out) ? '' : '. '}${l}` : l;
-    if (next.length > MAX && out) break;
+    if (next.length > max && out) break;
     out = next.replace(/\s+/g, ' ');
     used++;
   }
-  if (out.length > MAX) out = `${out.slice(0, MAX).replace(/\s\S*$/, '')}…`;
+  if (out.length > max) {
+    const cut = out.slice(0, max);
+    const end = Math.max(...['. ', '? ', '! '].map((x) => cut.lastIndexOf(x)));
+    // 문장 끝에서 자르고 나머지가 있다고 알린다. 문장 끝이 너무 앞이면 낱말에서 자른다
+    if (end > max / 3) return `${cut.slice(0, end + 1)} ${COPY.voice.more}`;
+    out = `${cut.replace(/\s\S*$/, '')}…`;
+  }
   return used < lines.length ? `${out} ${COPY.voice.more}` : out;
 }
 
 /** 승인 카드를 읽어 준다. 음성으로 승인할 수 있는 카드면 말하는 방법도 알려 준다 */
 export function spokenApproval(task: Pick<TaskDto, 'title' | 'what' | 'risk'>, voiceOk: boolean): string {
-  const what = task.what.replace(/[“”"]/g, '').replace(/\s*·\s*/g, ', ');
+  const what = sayDates(task.what).replace(/[“”"]/g, '').replace(/\s*·\s*/g, ', ');
   if (!voiceOk) return COPY.voice.approvalScreen(task.title, what);
   return task.risk === 'A2' ? COPY.voice.approvalAskTarget(task.title, what) : COPY.voice.approvalAsk(task.title, what);
 }

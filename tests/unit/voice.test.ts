@@ -22,7 +22,7 @@ describe('읽을 문장', () => {
   it('짧은 답은 그대로', () => expect(spokenText('12월 18일(금) 오후 3시에는 비어 있어요.')).toBe('12월 18일(금) 오후 3시에는 비어 있어요.'));
   it('긴 답은 화면을 보라고 덧붙인다', () => expect(spokenText(Array.from({ length: 12 }, (_, i) => `${i + 1}. 확인할 일이 하나 더 있습니다 번호 ${i}`).join('\n'))).toContain('나머지는 화면에 있어요.'));
   it('승인 카드는 무엇을 할지와 말하는 방법을 읽는다', () => {
-    expect(spokenApproval({ title: '일정 등록', what: '“치과” 12월 18일(금) 오후 3시~16:00', risk: 'A3' }, true)).toBe('일정 등록: 치과 12월 18일(금) 오후 3시~16:00. 진행하려면 “승인”, 그만두려면 “거절”이라고 말해 주세요.');
+    expect(spokenApproval({ title: '일정 등록', what: '“치과” 12월 18일(금) 오후 3시~16:00', risk: 'A3' }, true)).toBe('일정 등록: 치과 12월 18일(금) 오후 3시~오후 4시. 진행하려면 “승인”, 그만두려면 “거절”이라고 말해 주세요.');
     expect(spokenApproval({ title: '일정 등록', what: '치과', risk: 'A3' }, false)).toContain('화면에서 승인해 주세요');
   });
 });

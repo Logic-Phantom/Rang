@@ -39,7 +39,7 @@ describe('Claude 클라우드 맡기기', () => {
     expect(t.calls).toHaveLength(1);
     expect(t.calls[0]).toMatchObject({ url: FIRE, method: 'POST' });
     expect(t.calls[0]!.headers.authorization).toBe(`Bearer ${SECRET}`);
-    expect(t.sent().question).toBe(ASK);
+    expect(t.sent().question).toMatch(new RegExp(`^지금 시각: .+\n질문: ${ASK}$`));
     expect(t.sent().callback_url).toMatch(/^https:\/\/rang\.example\.test\/api\/claude\/routine\/[^/]+\/result$/);
     expect(t.calls[0]!.body).not.toContain(RUNNER); // 러너 토큰은 루틴에 주지 않는다
     expect((await t.jobs())[0]).toMatchObject({ executor: 'cloud', status: 'running', sessionUrl: 'https://claude.ai/code/session_1' });
@@ -98,10 +98,13 @@ describe('Claude 클라우드 맡기기', () => {
   });
 
   it('일반 내용이 아니면 승인 여부와 관계없이 막고 이유를 말한다', async () => {
-    for (const s of ['내 카드값 줄이는 방법', '병원 예약하는 법', '월 30만원 적금 추천', '우리 집 근처 맛집', '010-1234-5678 누구 번호야', '01012345678 스팸인지', 'hong@example.com 이 누구인지']) {
+    for (const s of ['내 카드값 줄이는 방법', '병원 예약하는 법', '월 30만원 적금 추천', '010-1234-5678 누구 번호야', '01012345678 스팸인지', 'hong@example.com 이 누구인지']) {
       expect(egress('claude_routine', s).allowed, s).toBe(false);
     }
-    expect(egress('claude_routine', ASK).allowed).toBe(true);
+    // 사용자가 직접 한 질문은 "내가·우리"가 있어도 보낸다(D-76)
+    for (const s of [ASK, '우리 집 근처 맛집', '내가 어디서 출발해야 해?']) expect(egress('claude_routine', s).allowed, s).toBe(true);
+    // 저장된 기억은 말과 상관없이 보내지 않는다
+    expect(egress('claude_routine', '등촌역', ['memory']).allowed).toBe(false);
     const t = await setup();
     const ev = await t.h.chat('클로드한테 내 보험 갈아타는 방법 찾아달라고 해');
     expect(t.calls).toHaveLength(0);

@@ -33,7 +33,8 @@ describe('Claude 맡기기', () => {
       for (let i = 0; i < 60; i++) {
         const job = ((await (await next()).json()) as { data: { id: string; mode: string; prompt: string } | null }).data;
         if (job) {
-          expect(job).toMatchObject({ mode: 'web', prompt: '최신 맥북 에어 리뷰 찾아줘' });
+          expect(job.mode).toBe('web');
+          expect(job.prompt).toMatch(/^지금 시각: .+\n질문: 최신 맥북 에어 리뷰 찾아줘$/);
           const res = await h.request('POST', `/api/claude/runner/${job.id}/result`, { ok: true, text: '배터리가 좋다는 평이 많아요.\n\n출처:\n- https://example.com/r', sources: [{ label: '리뷰', href: 'https://example.com/r' }, { href: 'http://insecure.example.com' }, { href: 'javascript:alert(1)' }] }, auth);
           expect(res.status).toBe(200);
           expect(((await (await next()).json()) as { data: unknown }).data).toBeNull(); // 같은 일을 두 번 주지 않음
@@ -65,7 +66,7 @@ describe('Claude 맡기기', () => {
     const ev = await h.chat('블랙홀은 왜 검은색이야?');
     expect(answerText(ev)).toContain('아직 찾고 있어요');
     const job = ((await (await next()).json()) as { data: { id: string; prompt: string } }).data;
-    expect(job.prompt).toBe('블랙홀은 왜 검은색이야?');
+    expect(job.prompt).toMatch(/질문: 블랙홀은 왜 검은색이야\?$/);
     h.clock.now = new Date(NOW.getTime() + 3 * 60_000); // 대화가 기다린 시간 뒤에 끝남
     await h.request('POST', `/api/claude/runner/${job.id}/result`, { ok: true, text: '빛도 빠져나오지 못해서예요.' }, auth);
     expect(h.db.count('notifications')).toBe(1);

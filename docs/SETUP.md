@@ -35,7 +35,7 @@ npx wrangler d1 create rang
 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` | 카카오 개발자 콘솔의 **새 앱**(기존 앱 변경 금지) | 카카오 쓸 때 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Cloud 콘솔 OAuth 클라이언트(아래 3-1) | 캘린더 쓸 때 |
 
-선택 vars(없으면 기본값): `GOOGLE_CALENDAR_ID`(기본 `primary`), `RESEARCH_DAILY_FETCH_LIMIT`(조사 하루 URL 읽기 수, 기본 30), `CLAUDE_ROUTINE_DAILY_LIMIT`(클라우드 맡기기 하루 횟수, 기본 5).
+선택 vars(없으면 기본값): `GOOGLE_CALENDAR_ID`(기본 `primary`), `RESEARCH_DAILY_FETCH_LIMIT`(조사 하루 URL 읽기 수, 기본 30), `CLAUDE_ROUTINE_DAILY_LIMIT`(클라우드 맡기기 하루 횟수, 기본 30).
 
 ```powershell
 npx wrangler secret put ADMIN_PASSWORD_HASH
@@ -72,7 +72,8 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 랭이 답할 수 없는 검색·조사를 이 PC 의 Claude Code 에 맡긴다(DECISIONS D-28). 추가 비용 없음(쓰는 Claude 구독 사용량을 씀).
 1. 무작위 토큰을 만들어 두 곳에 같은 값으로 넣는다(화면에 출력하지 않는다): Worker 비밀 `RANG_RUNNER_TOKEN`, PC 의 `%USERPROFILE%\.rang\runner.json` → `{ "baseUrl": "https://<배포 주소>", "token": "<같은 값>" }`.
 2. Claude Code 로그인(한 번): PATH 에 `claude` 가 있으면 `claude auth login`. 없으면 러너가 Claude 앱에 들어 있는 `claude.exe` 를 쓰므로 `npm run runner -- --setup` 이 보여 주는 경로로 `auth login` 한다.
-3. `npm run runner -- --setup` 으로 주소·토큰·Claude 경로 확인 → `npm run runner` 로 켠다. 설정 → Claude 맡기기가 "연결됨"이 된다.
+   로그인이 만료되면 랭이 알리고 그동안 클라우드가 답한다. 그때는 `npm run runner -- --login` 만 실행하면 된다(D-77).
+3. `npm run runner -- --setup` 으로 주소·토큰·Claude 경로·로그인 상태 확인 → `npm run runner` 로 켠다. 설정 → Claude 맡기기가 "연결됨"이 된다.
 4. 크롬 모드(“크롬에서 …”)는 Chrome 에 Claude in Chrome 확장이 켜져 있어야 한다. 사이트 권한은 확장에서 직접 허용한다.
 5. 로그인할 때 자동으로 켜기(이 PC 에 등록함): 작업 스케줄러 작업 **"Rang Claude Runner"** — 로그온할 때, 창 없이 `node scripts/claude-runner.mjs` 실행, 실패하면 5분 간격으로 3번까지 다시, 중복 실행 안 함. 로그는 `%USERPROFILE%\.rang\runner.log`(시작할 때마다 새로 씀).
    - 지금 상태: `Get-ScheduledTask -TaskName "Rang Claude Runner"` · 끄기: `Disable-ScheduledTask -TaskName "Rang Claude Runner"` · 지우기: `Unregister-ScheduledTask -TaskName "Rang Claude Runner"`

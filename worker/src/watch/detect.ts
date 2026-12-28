@@ -185,7 +185,26 @@ export function detectHoldings(prev: HoldingObs | null, quotes: { id: string; pr
 export interface CheongyakObs {
   lines: string[];
 }
-const keyOf = (line: string) => line.replace(/[\d/~.:\-()D]+/g, '').replace(/\s+/g, ' ').trim();
+/**
+ * 한 줄에서 이름과 날짜를 뽑는다. 같은 공고가 날마다 "접수 12/29~12/30 D-2" → "D-1" → "접수중 ~12/30 마감 D-day"로 바뀌므로
+ * D-숫자와 상태 말은 비교에서 뺀다(그대로 비교해 매일 "일정 변경"·"신규"가 갔다, 2026-12-28).
+ */
+export function parseCheongyakLine(line: string): { name: string; start: string | null; end: string | null; dday: number | null } {
+  const name = line.replace(/\s*(?:\d+\s*건|접수|당첨|발표|계약|마감|모집|청약일|~|\d{1,2}\/\d{1,2}|D-).*$/i, '').replace(/\s+/g, ' ').trim();
+  const md = [...line.matchAll(/(\d{1,2})\/(\d{1,2})/g)].map((m) => `${m[1]!.padStart(2, '0')}/${m[2]!.padStart(2, '0')}`);
+  const d = /D-(day|\d+)/i.exec(line)?.[1];
+  // "~12/28"처럼 끝만 적힌 줄은 시작을 모른다
+  return { name: name || line, start: md.length && !/~\s*\d/.test(line.slice(0, line.indexOf('/'))) ? md[0]! : null, end: md.at(-1) ?? null, dday: d === undefined ? null : /day/i.test(d) ? 0 : Number(d) };
+}
+/** 오늘(KST)부터 그 날짜까지 며칠. 연말에는 이듬해로 본다 */
+function daysTo(md: string, now: Date): number {
+  const today = kstDay(now);
+  const at = (y: number) => Math.round((Date.parse(`${y}-${md.replace('/', '-')}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400_000);
+  const n = at(Number(today.slice(0, 4)));
+  return n < -180 ? at(Number(today.slice(0, 4)) + 1) : n;
+}
+
+/** 공고 하나에 알림은 하나: 날짜 변경 > 마감·시작 임박 > 신규 */
 export function detectCheongyak(prev: CheongyakObs | null, brief: BriefSnapshot, now: Date, prefs: Pick<NotifyPrefsDto, 'cheongyakKeywords'>): Detected<CheongyakObs> {
   const d = brief.services.cheongyak?.digest;
   if (!d) return { snapshot: null, changes: [] };
@@ -193,23 +212,28 @@ export function detectCheongyak(prev: CheongyakObs | null, brief: BriefSnapshot,
   const cur: CheongyakObs = { lines };
   const changes: ChangeInput[] = [];
   const day = kstDay(now);
+  const known = new Map((prev?.lines ?? []).map((l) => [parseCheongyakLine(l).name, l]));
   for (const l of lines) {
-    if (/(마감|D-0\b|D-1\b|D-DAY)/i.test(l)) {
-      changes.push({ source: 'cheongyak', category: 'cheongyak', kind: 'deadline', severity: 'normal', title: `청약 마감 임박: ${l}`.slice(0, 100), href: d.report_url ?? null, fingerprint: `cheongyak:deadline:${fnv(keyOf(l))}:${day}` });
-    }
-  }
-  if (!prev) return { snapshot: cur, changes };
-  const prevKeys = new Map(prev.lines.map((l) => [keyOf(l), l]));
-  for (const l of lines) {
-    const k = keyOf(l);
-    const before = prevKeys.get(k);
-    if (before === l) continue;
-    if (before !== undefined) {
-      changes.push({ source: 'cheongyak', category: 'cheongyak', kind: 'schedule_changed', severity: 'normal', title: `청약 일정 변경: ${l}`.slice(0, 100), detail: `이전: ${before}`.slice(0, 200), href: d.report_url ?? null, fingerprint: `cheongyak:changed:${fnv(l)}` });
+    const x = parseCheongyakLine(l);
+    const base = { source: 'cheongyak', category: 'cheongyak', severity: 'normal', href: d.report_url ?? null } as const;
+    const before = known.get(x.name);
+    const old = before === undefined ? null : parseCheongyakLine(before);
+    if (old && ((x.end && old.end && x.end !== old.end) || (x.start && old.start && x.start !== old.start))) {
+      changes.push({ ...base, kind: 'schedule_changed', title: `청약 일정 변경: ${l}`.slice(0, 100), detail: `이전: ${before}`.slice(0, 200), fingerprint: `cheongyak:changed:${fnv(`${x.name}|${x.start}|${x.end}`)}` });
       continue;
     }
+    const left = x.end ? daysTo(x.end, now) : x.dday;
+    if (left !== null ? left >= 0 && left <= 1 : /마감/.test(l)) {
+      changes.push({ ...base, kind: 'deadline', title: `청약 마감 임박: ${l}`.slice(0, 100), fingerprint: `cheongyak:deadline:${fnv(x.name)}:${day}` });
+      continue;
+    }
+    if (x.start && daysTo(x.start, now) === 1) {
+      changes.push({ ...base, kind: 'deadline', title: `청약 접수 시작: ${l}`.slice(0, 100), fingerprint: `cheongyak:open:${fnv(`${x.name}|${x.start}`)}` });
+      continue;
+    }
+    if (!prev || old) continue;
     const interested = prefs.cheongyakKeywords.length === 0 || prefs.cheongyakKeywords.some((kw) => l.includes(kw));
-    changes.push({ source: 'cheongyak', category: 'cheongyak', kind: 'new_item', severity: interested ? 'normal' : 'info', title: `청약 신규: ${l}`.slice(0, 100), href: d.report_url ?? null, fingerprint: `cheongyak:new:${fnv(l)}` });
+    changes.push({ ...base, kind: 'new_item', severity: interested ? 'normal' : 'info', title: `청약 신규: ${l}`.slice(0, 100), fingerprint: `cheongyak:new:${fnv(x.name)}` });
   }
   return { snapshot: cur, changes };
 }

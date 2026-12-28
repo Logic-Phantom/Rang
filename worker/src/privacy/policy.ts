@@ -15,13 +15,15 @@ export const POLICY: Record<Destination, Partial<Record<DataClass, Decision>>> =
   gemini: { general: 'allow' },
   // 대화 계획용(Cloudflare 안). 금액·생활 값은 vault 자리표시자로 가린 뒤에만, 식별 번호·비밀은 가리고
   workers_ai: { general: 'allow', conversation: 'allow', memory: 'mask', life: 'mask', financial: 'mask', identifier: 'mask' },
-  // 사용자 PC 의 Claude(웹 조사). 승인 없이 자동으로 묻는 경로는 일반 내용만
-  pc_runner: { general: 'allow' },
+  // 사용자 PC 의 Claude(웹 조사). 사용자가 방금 한 질문은 "내가·우리" 같은 말이 있어도 보낸다(D-76).
+  // 기억·생활·금액·식별 번호는 그대로 막는다
+  pc_runner: { general: 'allow', conversation: 'allow' },
   // 사용자가 승인 카드로 직접 맡긴 요청: 자기 말(개인 맥락·생활 낱말)은 보내되, 식별 번호는 가리고 비밀은 금지.
   // 저장된 생활 기록·기억 원문은 이 경로로 붙이지 않는다(요청 문장만)
   pc_runner_approved: { general: 'allow', conversation: 'allow', life: 'allow', financial: 'allow', identifier: 'mask' },
-  // Claude 클라우드(루틴): 내 PC 밖에서 돌고 대화 기록이 claude.ai 에 남는다. 승인 카드를 거쳤어도 일반 내용만
-  claude_routine: { general: 'allow' },
+  // Claude 클라우드(루틴): 내 PC 밖에서 돌고 대화 기록이 claude.ai 에 남는다. PC 러너의 자동 질문과 같다(D-76).
+  // 승인 카드를 거쳤어도 기억·생활·금액·식별 번호는 보내지 않는다
+  claude_routine: { general: 'allow', conversation: 'allow' },
   // 웹 링크(조사·가격 페이지 열기): 공개 주소만
   web_link: { general: 'allow' },
   // URL 쿼리 문자열: 공개 낱말만
@@ -39,7 +41,8 @@ export const POLICY: Record<Destination, Partial<Record<DataClass, Decision>>> =
 const LIFE_WORDS = /(구독|보험|계약|반품|보증|영수증|주문|배송|택배|결제|청구|카드값|월세|관리비|생일|기념일|병원|진료|처방|약\s*먹|주소|집\s*주소|연락처|전화번호|이메일)/;
 /** "USD 20.00", "$20", "3만 5천원", "5억"까지 금액으로 본다. "45억 년", "3천만 명"처럼 돈이 아닌 큰 수는 뺀다 */
 const MONEY = /(?:[₩$€¥]|\b(?:USD|KRW|EUR|JPY))\s*\d|\d[\d,.]*\s*(?:(?:조|억|만|천|백)\s*(?:\d[\d,.]*\s*)?)*(?:원|달러|엔(?![진트드터딩])|유로(?!파|\s*(?:\d|축구|컵|대회))|USD|KRW|EUR|JPY|\$)|\d[\d,.]*\s*(?:억|천만|백만)(?!\s*(?:년|명|개|광년|마리|살|번|배|km|㎞|킬로|톤|화소|대|회|건|분의))/i;
-const PERSONAL = /(내|나의|우리\s*(집|엄마|아빠|가족)|제\s|저의|내가\s|나한테|기억|저번에|지난번)/;
+/** "내"는 낱말 첫머리일 때만("안내·시내", "내일·내용"은 개인 이야기가 아니다). 가족을 가리키는 말도 개인 이야기로 본다 */
+const PERSONAL = /((?<![가-힣])내(?!일|년|용|부|과|비|외|려|리|륙|수|구|장|전)|나의|우리\s*(집|엄마|아빠|가족)|(?<![가-힣])제\s|저의|나한테|기억|저번에|지난번|아내|남편|와이프|엄마|아빠|부모님|여자친구|남자친구|여친|남친)/;
 
 /** 전화번호·이메일. 식별 번호로 분류해 외부 AI·클라우드·URL 로 자동 전달하지 않는다 */
 export const CONTACT = /(?<!\d)(?:\+?82[- ]?|0)\d{1,2}[- .]?\d{3,4}[- .]?\d{4}(?!\d)|[\w.+-]+@[\w-]+\.[\w.]+/;

@@ -27,6 +27,8 @@ export interface Schedule {
   times: string[];
   /** 매주 하는 것만(0=일요일) */
   dow?: number;
+  /** 기본(GRACE_MS)보다 오래 기다려야 하는 것만 */
+  graceMs?: number;
 }
 export interface Target {
   key: string;
@@ -48,7 +50,7 @@ export const TARGETS: Target[] = [
   { key: 'fixedcost', label: '고정비', schedule: { times: ['07:19', '08:43'] }, output: 'fixedcost' },
   { key: 'chiply', label: '칩플리', schedule: { times: ['07:13', '08:37'] }, output: 'chiply' },
   { key: 'cheongyak', label: '청약', schedule: { times: ['07:26', '08:49'] }, output: 'cheongyak' },
-  { key: 'benefits', label: '정부 혜택 수집', schedule: { times: ['19:23'], dow: 0 }, since: '2026-12-22', runs: { repo: 'Logic-Phantom/SubscriptionRadar', workflow: 'benefits.yml' } },
+  { key: 'benefits', label: '정부 혜택 수집', schedule: { times: ['19:23'], dow: 0, graceMs: 12 * 3600_000 /* GitHub 예약이 6시간 넘게 밀린 적이 있다(2026-12-27) */ }, since: '2026-12-22', runs: { repo: 'Logic-Phantom/SubscriptionRadar', workflow: 'benefits.yml' } },
   { key: 'morningbrief', label: '아침 브리핑', schedule: { times: ['07:12', '09:10'] }, noRuns: '실행 이력 권한은 없고 결과물만 확인해요.', output: 'brief' },
   { key: 'issueflow', label: '이슈플로우', schedule: { times: ['07:00', '12:40', '19:40'] }, runs: { repo: 'Logic-Phantom/IssueFlow-', workflow: 'daily.yml' } },
   { key: 'haru', label: '하루발견', schedule: { times: ['06:35', '07:10', '12:40'] }, runs: { repo: 'Logic-Phantom/haru-discovery', workflow: 'daily-facebook.yml' } },
@@ -119,6 +121,7 @@ export interface Verdict {
   cycle: string;
 }
 
+const graceOf = (s: Schedule) => s.graceMs ?? GRACE_MS;
 /** 지금 봐야 할 주기: 본 실행 시각이 지난 가장 최근 날 */
 export function cycleOf(s: Schedule, now: Date): { start: Date; deadline: Date; day: string } {
   const [h, m] = s.times[0]!.split(':').map(Number) as [number, number];
@@ -127,7 +130,7 @@ export function cycleOf(s: Schedule, now: Date): { start: Date; deadline: Date; 
   while (start > now || (s.dow !== undefined && kstParts(start).dow !== s.dow)) start = new Date(start.getTime() - DAY);
   const last = s.times.at(-1)!.split(':').map(Number) as [number, number];
   const k = kstParts(start);
-  return { start, deadline: new Date(fromKst(k.y, k.m, k.d, last[0], last[1]).getTime() + GRACE_MS), day: kstDay(start) };
+  return { start, deadline: new Date(fromKst(k.y, k.m, k.d, last[0], last[1]).getTime() + graceOf(s)), day: kstDay(start) };
 }
 
 const beforeStart = (since: string | undefined, day: string) => !!since && day < since;
@@ -165,7 +168,7 @@ export function judge(i: HealthInput): Verdict {
     if (beforeStart(i.since, c.day)) return v('waiting', '새로 만든 작업이라 첫 예정 시각을 기다리고 있어요.');
     if (!late) return v('waiting', '예정 시각은 지났지만 아직 기다리는 시간 안이에요.');
     if (mine.length) return v('unknown', '이번 주기의 실행이 취소돼 판단하지 않았어요.');
-    return v('missed', `예정 시각과 허용 지연 ${GRACE_MS / 3600_000}시간이 지났는데 실행 기록이 없어요.`);
+    return v('missed', `예정 시각과 허용 지연 ${graceOf(i.schedule) / 3600_000}시간이 지났는데 실행 기록이 없어요.`);
   }
   base.sourceUrl = good.url;
 
@@ -218,13 +221,15 @@ async function readRuns(env: Env, deps: AppDeps, t: Target): Promise<Pick<Health
   }
 }
 
-function readOutput(t: Target, brief: BriefSnapshot | null, now: Date): OutputObs | null | undefined {
+/** 자정부터 다음 예정 시각까지는 어제 만든 것이 이번 주기의 결과물이다 */
+export function readOutput(t: Pick<Target, 'output' | 'schedule'>, brief: BriefSnapshot | null, now: Date): OutputObs | null | undefined {
   if (!t.output) return undefined;
   if (!brief?.available) return null;
-  const today = kstDay(now);
-  if (t.output === 'brief') return { at: brief.generatedAt, current: !!brief.generatedAt && kstDay(new Date(brief.generatedAt)) === today, empty: !Object.values(brief.services).some((s) => s?.digest) };
+  const { day } = cycleOf(t.schedule, now);
+  if (t.output === 'brief') return { at: brief.generatedAt, current: !!brief.generatedAt && kstDay(new Date(brief.generatedAt)) >= day, empty: !Object.values(brief.services).some((s) => s?.digest || (s?.digestDate && !s.digestEmpty)) };
   const s = brief.services[t.output];
-  return { at: s?.fetchedAt ?? null, current: !!s?.digest, empty: !!s?.digest && !s.digest.headline && !s.digest.lines.length };
+  const date = s?.digestDate ?? s?.digest?.date ?? null;
+  return { at: s?.fetchedAt ?? null, current: !!date && date >= day, empty: s?.digestEmpty ?? (!!s?.digest && !s.digest.headline && !s.digest.lines.length) };
 }
 
 /** 데모: 화면에서 여러 상태를 볼 수 있게 가짜 관측을 같은 규칙에 넣는다 */
@@ -271,7 +276,7 @@ export async function runHealthCheck(env: Env, deps: AppDeps): Promise<HealthVie
         state: v.state,
         reason: v.reason,
         suggestion: SUGGEST[v.state] ?? null,
-        schedule: `${t.schedule.dow === undefined ? '매일' : `매주 ${'일월화수목금토'[t.schedule.dow]}요일`} ${t.schedule.times.join(', ')}. 마지막 시각에서 ${GRACE_MS / 3600_000}시간까지 기다림`,
+        schedule: `${t.schedule.dow === undefined ? '매일' : `매주 ${'일월화수목금토'[t.schedule.dow]}요일`} ${t.schedule.times.join(', ')}. 마지막 시각에서 ${graceOf(t.schedule) / 3600_000}시간까지 기다림`,
         lastRunAt: v.lastRunAt,
         outputAt: v.outputAt,
         sourceUrl: v.sourceUrl,

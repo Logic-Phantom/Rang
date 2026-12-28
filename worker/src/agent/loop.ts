@@ -1,4 +1,4 @@
-// 에이전트 루프: ① 규칙 파서 → ② (안 잡히면) LLM 계획(함수 호출, 최대 4단계) → ③ 정책 → ④ 금고 치환 → ⑤ 근거 검증 → ⑥ 스트리밍.
+// 에이전트 루프: ① 규칙 파서 → ② 기억·내 자료 → ③ Claude(PC·클라우드) → ④ 예비 LLM 계획(함수 호출, 최대 4단계) → 정책 → 금고 치환 → 근거 검증 → 스트리밍.
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
 import { modePolicy } from '../personal/modes';
 import { observeTurn } from '../personal/observe';
@@ -12,9 +12,11 @@ import { fmtKst } from '../lib/time';
 import { ground } from './grounding';
 import { parseIntent } from './parser';
 import { approvalPolicyFor } from './policy';
+import { askable, before, isQuestion, isSmallTalk, memoryAnswer, openTurns, recentTurns, withContext, type Turn } from './ask';
+import { mapUrl, parseRoute, placeFromMemories, type RoutePlan } from './route';
 import { geminiAnswer, isGeneralQuestion } from './providers/gemini';
 import { estimateNeurons, workersAiChat, type LlmMessage, type LlmTool } from './providers/workersAi';
-import { addUsage, createTask, getTask, logTurn, usageToday } from './repo';
+import { addUsage, createTask, getTask, logTurn, searchMemories, usageToday } from './repo';
 import { getTool, TOOLS } from './tools/registry';
 import { say, type ApprovalPlan, type ToolContext, type ToolOutput } from './tools/types';
 
@@ -24,8 +26,8 @@ function topic(word: string): string {
   if (c < 0xac00 || c > 0xd7a3) return '은(는)';
   return (c - 0xac00) % 28 ? '은' : '는';
 }
-import { claudeTarget, enqueueCloudJob, RoutineUnavailable } from '../claude/routine';
-import { enqueueJob, getJob, INLINE_WAIT_MS, runnerOnline, RunnerPrivacyBlocked } from '../claude/jobs';
+import { claudeTargets, enqueueCloudJob, RoutineUnavailable } from '../claude/routine';
+import { enqueueJob, getJob, INLINE_WAIT_MS, RunnerPrivacyBlocked, withdrawJob } from '../claude/jobs';
 import { askLinkEvent, claudePrompt } from './tools/claude';
 import { aboutMeMatch } from '../knowledge/knowledge';
 import { leaksRaw, Vault, type Json } from './vault';
@@ -62,9 +64,9 @@ function styleLine(s: SettingsDto) {
   return s.honorific ? `사용자를 "${s.honorific}"(이)라고 부르고 ${tone} 말한다.` : `${tone} 말한다.`;
 }
 
-const SYSTEM = (s: SettingsDto) =>
+const SYSTEM = (s: SettingsDto, now: Date) =>
   [
-    '너는 개인 비서 "랭"이다. 한국어로 짧고 정확하게 답한다. ' + styleLine(s),
+    '너는 개인 비서 "랭"이다. 한국어로 짧고 정확하게 답한다. ' + styleLine(s) + ` 지금은 ${fmtKst(now)}(한국 시각)이다.`,
     '규칙:',
     '1) 사용자 데이터가 필요하면 반드시 도구를 호출한다. 도구 결과에 없는 숫자·날짜·URL·종목명은 쓰지 않는다.',
     '2) 도구 결과의 {{v:...}} 자리표시자는 값이 숨겨진 것이다. 문장에 그대로 옮겨 쓴다. 새 자리표시자를 만들지 않는다.',
@@ -73,6 +75,7 @@ const SYSTEM = (s: SettingsDto) =>
     '5) 결제·송금·비밀번호/인증번호 입력·남에게 메시지 보내기는 하지 않는다.',
     '6) 3문장 이내. 장식용 이모지는 쓰지 않는다.',
     '7) 사용자 본인(만든 프로젝트·앱·자동화, 저장소, 블로그 글, 포트폴리오)에 대한 질문은 about_me 를 부른다.',
+    '8) 사용자가 물으면 그 물음에 먼저 답한다. 앞 대화가 있으면 이어서 이해한다. 기억해 둘지는 사용자가 기억해 달라고 할 때만 묻는다.',
   ].join('\n');
 
 /** 텍스트를 문장 단위로 잘라 흘려보낸다(체감 스트리밍) */
@@ -141,18 +144,39 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     return;
   }
 
-  // ---- 사용자에 대한 것(저장소 이름·글 제목·포트폴리오 속 이름이 나오면): 웹·일반 지식으로 보내기 전에 내 자료에서 ----
-  if ((parsed.kind === 'none' || (parsed.kind === 'tool' && parsed.tool === 'claude_ask')) && (await aboutMeMatch(env, input.text))) {
-    yield* executeAndAnswer(ctx, 'about_me', { query: input.text }, 'rules');
-    return;
+  // ---- 밖에 물어볼 수도 있는 말: ① 랭이 기억한 것·내 자료 → ② Claude → ③ 예비 AI (D-76) ----
+  const outside = parsed.kind === 'none' || (parsed.kind === 'tool' && parsed.tool === 'claude_ask');
+  const recent = outside ? await recentTurns(env.DB, now) : [];
+  if (outside) {
+    const route = routeOf(input.text, recent);
+    if (route) {
+      yield* answerRoute(ctx, route, recent);
+      return;
+    }
+    // "클로드한테 물어봐"라고 했으면 기억을 뒤지지 않는다
+    const known = /(클로드|claude)/i.test(input.text) ? [] : await memoryAnswer(env.DB, now, input.text);
+    if (known.length) {
+      const text = `${say(ctx, '기억해 둔 내용이에요.', '기억해 둔 내용이야.')}\n${known.map((t) => `— ${t}`).join('\n')}`;
+      yield* finish(ctx, text, [{ label: '기억', href: '/memory' }], 'memory_recall', 'rules');
+      return;
+    }
+    // 저장소 이름·글 제목·포트폴리오 속 이름이 나오면 웹보다 내 자료에서
+    if (await aboutMeMatch(env, input.text)) {
+      yield* executeAndAnswer(ctx, 'about_me', { query: input.text }, 'rules');
+      return;
+    }
   }
 
-  // ---- ① 규칙 기반 ----
-  // 랭 데이터로 답할 수 없는 검색·조사(웹): PC 의 Claude 가 켜져 있으면(꺼져 있으면 Claude 클라우드로) 승인 없이 바로 묻고 대화에 답한다(읽기만, D-28)
+  // ---- 규칙 기반 ----
+  // 검색·조사를 부탁한 말: 승인 없이 바로 묻고 대화에 답한다(읽기만, D-28). 맡길 곳이 없으면 도구가 이유와 링크를 준다
   if (parsed.kind === 'tool' && parsed.tool === 'claude_ask') {
-    const target = await claudeTarget(env, now, 'web');
-    if (target) {
-      yield* askClaude(ctx, claudePrompt(input.text) || input.text, target);
+    const asked = askPrompt(input.text, recent);
+    const r = yield* askClaude(ctx, asked, recent);
+    if (r.ok) return;
+    if (r.why) {
+      yield { type: 'state', state: 'alert' };
+      const text = r.blocked ? `${r.why} 개인 자료는 랭 안에서만 처리해요.` : say(ctx, `Claude 가 답하지 못했어요: ${r.why}. claude.ai 에서 바로 물어볼 수 있어요.`, `Claude 가 답을 못 했어: ${r.why}. claude.ai 에서 바로 물어볼 수 있어.`);
+      yield* finish(ctx, text, [], 'claude_failed', 'rules', r.blocked ? [] : [askLinkEvent(asked)]);
       return;
     }
   }
@@ -161,89 +185,148 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     return;
   }
 
-  // ---- 일반 지식 질문 → PC 의 Claude(켜져 있으면, 웹으로 확인) → 아니면 Gemini(개인 데이터 없음) ----
-  // 클라우드는 하루 횟수가 적어 여기에는 쓰지 않는다(검색·조사를 부탁한 말에만)
-  if (isGeneralQuestion(input.text) && (await runnerOnline(env, now)).online) {
-    yield* askClaude(ctx, input.text, 'pc');
-    return;
+  // ---- 일반 질문 → Claude(PC, 못 쓰면 클라우드) → 안 되면 Gemini(개인 내용 없을 때만) → Workers AI ----
+  let missed: string | null = null;
+  if (askable(input.text, recent)) {
+    const r = yield* askClaude(ctx, input.text, recent);
+    if (r.ok) return;
+    missed = r.why;
   }
   if (isGeneralQuestion(input.text) && !budget.geminiSaving && env.GEMINI_API_KEY) {
-    const g = await geminiAnswer(env, deps, input.text, styleLine(input.settings));
+    const g = await geminiAnswer(env, deps, input.text, styleLine(input.settings), withContext(now, recent, 'gemini', input.text));
     await addUsage(env.DB, now, { gemini_requests: 1 });
     if (g) {
-      yield { type: 'state', state: 'speaking' };
-      for (const c of chunks(g.text)) yield { type: 'delta', text: c };
-      yield { type: 'sources', sources: [{ label: `일반 지식·${g.model}(출처 없음)`, href: null }] };
-      await logTurn(env.DB, now, 'rang', g.text, 'general');
-      yield { type: 'done', provider: 'gemini' };
+      yield* finish(ctx, g.text, [{ label: `일반 지식·${g.model}(출처 없음)`, href: null }], 'general', 'gemini');
       return;
     }
   }
 
-  // ---- ② LLM 계획(Workers AI) ----
+  // ---- LLM 계획(Workers AI) ----
+  // Claude 에게 묻지 못한 질문이면 직접 물어볼 링크를 함께 준다
+  const link = missed ? [askLinkEvent(input.text)] : [];
   // 랭 5.0(R50-04): 절약 모드면 사용량과 상관없이 AI 를 부르지 않는다
   const modeNoAi = !(await modePolicy(env, now)).ai;
   if (budget.saving || modeNoAi || !env.AI) {
-    yield* fallback(ctx, budget.saving || modeNoAi ? 'saving' : 'no_ai');
+    yield* fallback(ctx, budget.saving || modeNoAi ? 'saving' : 'no_ai', link);
     return;
   }
-  yield* llmLoop(ctx);
+  yield* llmLoop(ctx, recent, link);
 }
 
-/**
- * Claude(PC 또는 클라우드)에게 바로 묻고(웹 검색·읽기만) 대화창에서 답을 기다린다.
- * 기다리는 동안 몇 초마다 상태를 보내 연결을 살려 두고, 시간이 넘으면 "끝나면 알림"으로 넘긴다(결과는 작업함·알림).
- */
-async function* askClaude(ctx: ToolContext, prompt: string, target: 'pc' | 'cloud'): AsyncGenerator<ChatEvent> {
-  const { env, deps } = ctx;
-  let jobId: string;
-  try {
-    jobId = target === 'cloud' ? await enqueueCloudJob(env, deps, { taskId: null, prompt }) : await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
-  } catch (err) {
-    const noCloud = err instanceof RoutineUnavailable;
-    if (!(err instanceof RunnerPrivacyBlocked) && !noCloud) throw err;
-    yield { type: 'state', state: 'speaking' };
-    yield { type: 'delta', text: noCloud ? `${err.message} claude.ai 에서 바로 물어볼 수 있어요.` : `${(err as Error).message} 개인 자료는 랭 안에서만 처리해요.` };
-    if (noCloud) yield askLinkEvent(prompt);
-    yield { type: 'done', provider: 'rules' };
-    return;
-  }
-  // 클라우드는 러너처럼 계속 묻는 쪽이 없다 → 회신이 없을 때 시간 초과로 닫도록 알람을 맞춘다
-  if (target === 'cloud') await pokeAgenda(env).catch(() => undefined);
-  const waitMs = Math.max(0, Number(env.CLAUDE_WAIT_MS ?? INLINE_WAIT_MS));
-  const every = Math.min(4000, Math.max(50, waitMs / 4));
-  const started = Date.now();
-  let job = await getJob(env, jobId);
-  while (job && (job.status === 'queued' || job.status === 'running') && Date.now() - started < waitMs) {
-    yield { type: 'state', state: 'working', tool: job.executor === 'cloud' ? 'Claude 클라우드 · 찾는 중' : job.status === 'running' ? 'Claude · 찾는 중' : 'Claude · 묻는 중' };
-    await new Promise((r) => setTimeout(r, every));
-    job = await getJob(env, jobId);
-  }
-  let text: string;
-  let sources: SourceChip[];
-  const events: ChatEvent[] = [];
-  if (job?.status === 'done' && job.result) {
-    text = job.result.replace(/\n*출처\s*:[\s\S]*$/, '').trim() || job.result;
-    sources = job.sources.length ? job.sources : [{ label: 'Claude · 웹 검색', href: null }];
-  } else if (job && (job.status === 'queued' || job.status === 'running')) {
-    text = say(ctx, 'Claude 가 아직 찾고 있어요. 끝나면 알림으로 보내 드릴게요.', 'Claude 가 아직 찾는 중이야. 끝나면 알림으로 보내 줄게.');
-    sources = [{ label: '작업함', href: '/tasks' }];
-  } else {
-    yield { type: 'state', state: 'alert' };
-    text = say(ctx, `Claude 가 답하지 못했어요${job?.error ? `: ${job.error}` : ''}. claude.ai 에서 바로 물어볼 수 있어요.`, `Claude 가 답을 못 했어${job?.error ? `: ${job.error}` : ''}. claude.ai 에서 바로 물어볼 수 있어.`);
-    sources = [];
-    events.push(askLinkEvent(prompt));
-  }
+/** 글 하나로 끝나는 답 */
+async function* finish(ctx: ToolContext, text: string, sources: SourceChip[], intent: string, provider: string, events: ChatEvent[] = []): AsyncGenerator<ChatEvent> {
   yield { type: 'state', state: 'speaking' };
   for (const c of chunks(text)) yield { type: 'delta', text: c };
   if (sources.length) yield { type: 'sources', sources };
   for (const e of events) yield e;
-  await logTurn(env.DB, deps.now(), 'rang', text, 'claude');
-  yield { type: 'done', provider: 'claude' };
+  await logTurn(ctx.env.DB, ctx.deps.now(), 'rang', text, intent);
+  yield { type: 'done', provider };
+}
+
+/** 맡길 질문. "클로드한테 물어봐"처럼 물음이 비었으면 바로 앞에 한 질문 */
+function askPrompt(text: string, recent: Turn[]): string {
+  const p = claudePrompt(text) || text;
+  if (!/^(좀\s*|다시\s*)?(물어|찾아|검색|알아|확인)\s*(봐|보고|해)?\s*(줘|달라고|주세요)?\s*(해|해줘)?[\s.!~]*$/.test(p)) return p;
+  return before(recent).filter((t) => t.role === 'user').at(-1)?.text ?? p;
+}
+
+/** 길 찾기 질문, 또는 "어디서 출발하세요?"에 대한 답 */
+function routeOf(text: string, recent: Turn[]): RoutePlan | null {
+  const own = parseRoute(text);
+  const past = before(recent);
+  if (own?.from || past.at(-1)?.intent !== 'route_ask' || isSmallTalk(text) || text.length > 80) return own;
+  const asked = past.filter((t) => t.role === 'user').at(-1)?.text;
+  if (!asked) return own;
+  const place = text.trim().replace(/\s*(이야|야|이에요|예요|입니다|이요|요|에서|부터|출발)*[\s.!~]*$/, '');
+  return parseRoute(`${asked} / ${/(에서|부터|(집|회사)\s*(은|는))/.test(text) ? text : `${place}에서 출발`}`) ?? own;
+}
+
+/** 길 찾기: 출발지를 모르면 기억에서 찾고, 없으면 되묻는다. 답에는 지도 링크를 함께 준다 */
+async function* answerRoute(ctx: ToolContext, plan: RoutePlan, recent: Turn[]): AsyncGenerator<ChatEvent> {
+  const { env, deps } = ctx;
+  let from = plan.from;
+  let lead = '';
+  if (plan.needsOrigin) {
+    const ref = plan.fromRef ?? '집';
+    from = placeFromMemories((await searchMemories(env.DB, deps.now(), { limit: 500 })).map((m) => m.text), ref);
+    if (!from) {
+      const text = say(ctx, '어디서 출발하세요? 역이나 동네 이름, 도착할 시각을 말해 주시면 찾아볼게요. (예: "등촌역에서 2시 20분까지")', '어디서 출발해? 역이나 동네 이름, 도착할 시각을 말해 주면 찾아볼게. (예: "등촌역에서 2시 20분까지")');
+      const tip = say(ctx, '"우리 집은 ○○역이야 기억해 줘"라고 해 두면 다음부터 묻지 않아요.', '"우리 집은 ○○역이야 기억해 줘"라고 해 두면 다음부터 안 물어볼게.');
+      yield* finish(ctx, `${text}\n${tip}`, [], 'route_ask', 'rules');
+      return;
+    }
+    lead = say(ctx, `기억해 둔 ${ref}(${from})에서 출발하는 것으로 봤어요.\n`, `기억해 둔 ${ref}(${from})에서 출발하는 걸로 봤어.\n`);
+  }
+  // 집·회사라는 관계는 보내지 않고 장소만 붙인다
+  const question = plan.from || !from ? plan.question : `${plan.question.replace(/(우리\s*)?(집|회사|사무실)\s*(에서|부터)/, `${from}$3`)} (출발지: ${from})`;
+  const map = mapUrl(from, plan.to);
+  const chips: SourceChip[] = map ? [{ label: '지도 길찾기', href: map }] : [];
+  const r = yield* askClaude(ctx, question, recent, { lead, chips });
+  if (r.ok) return;
+  // 작은 모델은 소요 시간을 지어낸다 → 추측하지 않고 지도와 링크로 안내한다
+  const why = r.why ? `${r.why.replace(/[.\s]+$/, '')}. ` : '';
+  yield* finish(ctx, `${lead}${why}${say(ctx, `지금은 Claude 에게 물어보지 못해 이동 시간을 확인하지 못했어요. ${map ? '지도에서 바로 볼 수 있어요.' : '지도 앱에서 확인해 주세요.'}`, `지금은 Claude 한테 못 물어봐서 이동 시간을 확인 못 했어. ${map ? '지도에서 바로 볼 수 있어.' : '지도 앱에서 확인해 줘.'}`)}`, chips, 'route', 'rules', [askLinkEvent(question)]);
+}
+
+type Asked = { ok: true } | { ok: false; why: string | null; blocked?: boolean };
+/** PC 러너가 이 안에 가져가지 않으면 클라우드로 넘긴다 */
+const PC_CLAIM_MS = 10_000;
+
+/**
+ * Claude 에게 바로 묻고(웹 검색·읽기만) 대화창에서 답을 기다린다. PC 가 먼저, 가져가지 않거나 실패하면 클라우드.
+ * 기다리는 동안 몇 초마다 상태를 보내 연결을 살려 두고, 시간이 넘으면 "끝나면 알림"으로 넘긴다(결과는 작업함·알림).
+ * 답하지 못하면 아무 글도 쓰지 않고 이유를 돌려준다. why 가 null 이면 맡길 곳이 없었던 것.
+ */
+async function* askClaude(ctx: ToolContext, prompt: string, recent: Turn[], extra: { lead?: string; chips?: SourceChip[] } = {}): AsyncGenerator<ChatEvent, Asked> {
+  const { env, deps } = ctx;
+  const targets = await claudeTargets(env, deps.now(), prompt);
+  if (!targets.list.length) return { ok: false, why: targets.blocked, blocked: !!targets.blocked };
+  const waitMs = Math.max(0, Number(env.CLAUDE_WAIT_MS ?? INLINE_WAIT_MS));
+  const every = Math.min(4000, Math.max(50, waitMs / 4));
+  let why: string | null = null;
+  for (const [i, target] of targets.list.entries()) {
+    let jobId: string;
+    try {
+      jobId = target === 'cloud' ? await enqueueCloudJob(env, deps, { taskId: null, prompt, recent }) : await enqueueJob(env, deps.now(), { taskId: null, mode: 'web', prompt });
+    } catch (err) {
+      if (!(err instanceof RoutineUnavailable) && !(err instanceof RunnerPrivacyBlocked)) throw err;
+      why ??= err.message.replace(/[.\s]+$/, '');
+      continue;
+    }
+    // 클라우드는 러너처럼 계속 묻는 쪽이 없다 → 회신이 없을 때 시간 초과로 닫도록 알람을 맞춘다
+    if (target === 'cloud') await pokeAgenda(env).catch(() => undefined);
+    const more = i < targets.list.length - 1;
+    const claimMs = Math.min(PC_CLAIM_MS, waitMs / 3);
+    const started = Date.now();
+    let job = await getJob(env, jobId);
+    let moved = false;
+    while (job && (job.status === 'queued' || job.status === 'running') && Date.now() - started < waitMs) {
+      if (more && job.status === 'queued' && Date.now() - started >= claimMs && (await withdrawJob(env, deps.now(), jobId))) {
+        moved = true;
+        break;
+      }
+      yield { type: 'state', state: 'working', tool: job.executor === 'cloud' ? 'Claude 클라우드 · 찾는 중' : job.status === 'running' ? 'Claude · 찾는 중' : 'Claude · 묻는 중' };
+      await new Promise((r) => setTimeout(r, every));
+      job = await getJob(env, jobId);
+    }
+    if (moved) continue;
+    const chips = extra.chips ?? [];
+    if (job?.status === 'done' && job.result) {
+      const text = job.result.replace(/\n*출처\s*:[\s\S]*$/, '').trim() || job.result;
+      yield* finish(ctx, (extra.lead ?? '') + text, [...chips, ...(job.sources.length ? job.sources : [{ label: 'Claude · 웹 검색', href: null }])], 'claude', 'claude');
+      return { ok: true };
+    }
+    if (job && (job.status === 'queued' || job.status === 'running')) {
+      yield* finish(ctx, say(ctx, 'Claude 가 아직 찾고 있어요. 끝나면 알림으로 보내 드릴게요.', 'Claude 가 아직 찾는 중이야. 끝나면 알림으로 보내 줄게.'), [...chips, { label: '작업함', href: '/tasks' }], 'claude', 'claude');
+      return { ok: true };
+    }
+    why = job?.error ?? '이유를 알 수 없음';
+  }
+  return { ok: false, why };
 }
 
 /** 규칙으로도 LLM으로도 못 할 때: 멈추지 않고 할 수 있는 일을 안내한다 */
-async function* fallback(ctx: ToolContext, why: 'saving' | 'no_ai' | 'error'): AsyncGenerator<ChatEvent> {
+async function* fallback(ctx: ToolContext, why: 'saving' | 'no_ai' | 'error', events: ChatEvent[] = []): AsyncGenerator<ChatEvent> {
   const head =
     why === 'saving'
       ? say(ctx, '오늘 AI 사용량이 많아 절약 모드예요. 정해진 요청은 바로 처리할 수 있어요.', '오늘 AI 사용량이 많아서 절약 모드야. 정해진 요청은 바로 할 수 있어.')
@@ -251,6 +334,7 @@ async function* fallback(ctx: ToolContext, why: 'saving' | 'no_ai' | 'error'): A
   const text = `${head}\n${say(ctx, '예: “오늘 뭐 챙겨?”, “고정비 왜 늘었어?”, “내일 7시에 우산 알려줘”, “HQ 상태”', '예: “오늘 뭐 챙겨?”, “고정비 왜 늘었어?”, “내일 7시에 우산 알려줘”, “HQ 상태”')}`;
   yield { type: 'state', state: 'speaking' };
   for (const c of chunks(text)) yield { type: 'delta', text: c };
+  for (const e of events) yield e;
   await logTurn(ctx.env.DB, ctx.deps.now(), 'rang', text, 'fallback');
   yield { type: 'done', provider: 'rules' };
 }
@@ -341,17 +425,18 @@ async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Recor
   if (final) yield { type: 'done', provider };
 }
 
-async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
+async function* llmLoop(ctx: ToolContext, recent: Turn[], link: ChatEvent[]): AsyncGenerator<ChatEvent> {
   const { env, deps } = ctx;
   const vault = new Vault();
   const tools: LlmTool[] = toolsFor(ctx.userText).map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
   const messages: LlmMessage[] = [
-    { role: 'system', content: SYSTEM(ctx.settings) },
+    { role: 'system', content: SYSTEM(ctx.settings, deps.now()) },
+    ...openTurns(before(recent), 'workers_ai').map((t): LlmMessage => ({ role: t.role === 'user' ? 'user' : 'assistant', content: t.text })),
     { role: 'user', content: ctx.userText },
   ];
   const evidence: string[] = [ctx.userText];
   const sources: SourceChip[] = [];
-  const extraEvents: ChatEvent[] = [];
+  const extraEvents: ChatEvent[] = [...link];
   let alert = false;
   try {
     for (let i = 0; i < 4; i++) {
@@ -368,17 +453,14 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
         for (const c of chunks(grounded)) yield { type: 'delta', text: c };
         yield { type: 'sources', sources: sources.length ? dedupe(sources) : [{ label: `일반 답변·${res.model.split('/').pop()}(출처 없음)`, href: null }] };
         for (const e of extraEvents) yield e;
-        await logTurn(env.DB, deps.now(), 'rang', grounded, 'llm');
+        // 도구 자료로 만든 답은 앞 대화로도 밖에 보내지 않는다(ask.ts OPEN_ANSWERS)
+        await logTurn(env.DB, deps.now(), 'rang', grounded, sources.length ? 'llm_tools' : 'llm');
         yield { type: 'done', provider: `workers-ai:${res.model}` };
         return;
       }
       messages.push({ role: 'assistant', content: res.text || '', name: undefined });
-      const ask = res.toolCalls.find((c) => c.name === 'claude_ask');
-      const target = ask ? await claudeTarget(env, deps.now(), 'web') : null;
-      if (target) {
-        yield* askClaude(ctx, claudePrompt(ctx.userText) || ctx.userText, target);
-        return;
-      }
+      // 앞에서 이미 Claude 에게 묻지 못했으면(link) 다시 묻지 않는다
+      if (!link.length && res.toolCalls.some((c) => c.name === 'claude_ask') && (yield* askClaude(ctx, claudePrompt(ctx.userText) || ctx.userText, recent)).ok) return;
       for (const call of res.toolCalls.slice(0, 2)) {
         const tool = getTool(call.name);
         yield { type: 'state', state: faceFor(call.name), tool: tool?.label ?? call.name };
@@ -405,16 +487,18 @@ async function* llmLoop(ctx: ToolContext): AsyncGenerator<ChatEvent> {
         messages.push({ role: 'tool', name: call.name, tool_call_id: call.id, content });
       }
     }
-    yield* fallback(ctx, 'error');
+    yield* fallback(ctx, 'error', link);
   } catch (err) {
     console.error('agent_llm_failed', logSafe((err as Error)?.message ?? String(err)));
-    yield* fallback(ctx, 'error');
+    yield* fallback(ctx, 'error', link);
   }
 }
 
 /** LLM 에 넘길 도구 목록: 늘 쓰는 기본 도구 + 말에 맞는 묶음만(요청 토큰·뉴런 절약). 맞는 묶음이 없으면 기본만 */
-const BASE_TOOLS = ['about_me', 'briefing_today', 'weather', 'fixed_cost', 'market', 'cheongyak', 'holdings', 'hq_status', 'reminder', 'memory_recall', 'memory_propose', 'daily_plan', 'changes_recent', 'help'];
+const BASE_TOOLS = ['about_me', 'briefing_today', 'weather', 'fixed_cost', 'market', 'cheongyak', 'holdings', 'hq_status', 'reminder', 'memory_recall', 'daily_plan', 'changes_recent', 'help'];
 const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
+  // 기억 저장 제안은 자기 이야기일 때만. 질문에 "기억해 드릴까요?"가 답으로 나오지 않게 한다(D-76)
+  { re: /(기억|외워|잊지|알아\s*둬|(좋아|싫어)(해|한다|하는)|알레르기|못\s*먹)/, tools: ['memory_propose'] },
   { re: /(일정|캘린더|약속|회의|미팅|스케줄|비어|시간\s*(돼|되)|예약)/, tools: ['calendar_list', 'calendar_free', 'calendar_create', 'calendar_update', 'calendar_delete'] },
   { re: /(매일|매주|매월|매달|평일|주말|마다|루틴|반복)/, tools: ['routine_create', 'routine_list', 'routine_manage', 'routine_delete'] },
   { re: /(자동화|워크플로|실행|돌려|돌린|재실행|깃허브|github|actions)/i, tools: ['workflow_status', 'workflow_rerun'] },
@@ -442,6 +526,7 @@ const TOOL_GROUPS: { re: RegExp; tools: string[] }[] = [
 export function toolsFor(text: string) {
   const names = new Set(BASE_TOOLS);
   for (const g of TOOL_GROUPS) if (g.re.test(text)) g.tools.forEach((n) => names.add(n));
+  if (isQuestion(text)) names.delete('memory_propose');
   return Object.values(TOOLS).filter((t) => names.has(t.name));
 }
 
@@ -475,7 +560,7 @@ export type { Json };
 export async function modelFirstChoice(env: Env, settings: SettingsDto, text: string): Promise<{ tools: string[]; text: string; model: string }> {
   const tools: LlmTool[] = toolsFor(text).map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
   const res = await workersAiChat(env, [
-    { role: 'system', content: SYSTEM(settings) },
+    { role: 'system', content: SYSTEM(settings, new Date()) },
     { role: 'user', content: text },
   ], tools);
   return { tools: res.toolCalls.map((c) => c.name), text: res.text ?? '', model: res.model };

@@ -5,9 +5,10 @@
 import type { RoutineAction, RoutineDto, RoutineRunDto, RoutineSchedule } from '../../../shared/types';
 import type { AppDeps, Env } from '../env';
 import { all, first, run, type Db } from '../lib/db';
-import { newId } from '../lib/time';
+import { kstDay, kstParts, newId } from '../lib/time';
 import { DEFAULT_TZ } from '../lib/zone';
 import { deliverExplicit } from '../alerts/deliver';
+import { loadBrief } from '../connectors/morningbrief';
 import { notifyMe } from '../notify/notify';
 import { nextRun, scheduleText } from './schedule';
 
@@ -139,6 +140,23 @@ export interface RoutineReport {
   failed: number;
 }
 
+/** 아침 브리핑 자료로 만드는 루틴 */
+const NEEDS_BRIEF = new Set<RoutineAction>(['daily_plan', 'briefing', 'fixedcost_check']);
+/** 원래 시각에서 이만큼까지만 기다린다. 넘으면 있는 자료로 보낸다 */
+export const BRIEF_HOLD_MS = 20 * 60_000;
+const HOLD_STEP_MS = 3 * 60_000;
+
+/** 07:00 루틴이 07:03 에 나오는 브리핑보다 먼저 돌아 매일 어제 자료를 보냈다(2026-12-28) → 어제 것이면 3분 뒤에 다시 */
+async function holdForBrief(env: Env, deps: AppDeps, r: RoutineRow, schedule: RoutineSchedule, now: Date): Promise<boolean> {
+  const p = kstParts(now);
+  const min = p.h * 60 + p.min;
+  if (!NEEDS_BRIEF.has(r.action) || r.skip_next === 1 || min < 6 * 60 + 30 || min > 9 * 60 + 30) return false;
+  const original = nextRun(schedule, new Date(now.getTime() - BRIEF_HOLD_MS), r.timezone);
+  if (!original || original > now) return false;
+  const brief = await loadBrief(env, deps, { fresh: true });
+  return brief.available && !!brief.generatedAt && kstDay(new Date(brief.generatedAt)) < kstDay(now);
+}
+
 export async function runDueRoutines(env: Env, deps: AppDeps, exec: RoutineExecutor, limit = 10): Promise<RoutineReport> {
   const now = deps.now();
   const rep: RoutineReport = { ran: 0, skipped: 0, missed: 0, failed: 0 };
@@ -148,6 +166,10 @@ export async function runDueRoutines(env: Env, deps: AppDeps, exec: RoutineExecu
   for (const r of due) {
     const scheduled = r.next_run_at!;
     const schedule = JSON.parse(r.schedule_json) as RoutineSchedule;
+    if (await holdForBrief(env, deps, r, schedule, now)) {
+      await run(env.DB, `UPDATE routines SET next_run_at = ? WHERE id = ? AND next_run_at = ?`, new Date(now.getTime() + HOLD_STEP_MS).toISOString(), r.id, scheduled);
+      continue;
+    }
     // 1) 회차를 차지한다(멱등). 이미 있으면 다른 실행이 처리한 회차다.
     const claimed = (await run(env.DB, `INSERT INTO routine_runs (routine_id, scheduled_for, status, started_at) VALUES (?,?,'running',?) ON CONFLICT(routine_id, scheduled_for) DO NOTHING`, r.id, scheduled, now.toISOString())).meta.changes > 0;
     // 2) 다음 회차를 먼저 계산해 둔다(실행이 실패해도 같은 회차를 반복하지 않음). 지난 회차는 건너뛴다.

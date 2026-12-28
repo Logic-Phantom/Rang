@@ -8,7 +8,7 @@ import { face } from '@/face/controller';
 import { api, ApiError, streamChat } from '@/lib/api';
 import { COPY } from '@/copy';
 import { FOLLOW_UP_MS, lastSpokenText, speak, wakeActive, type SpeakResult } from '@/voice/speech';
-import { spokenApproval, spokenText, voiceApprovable } from '@/voice/spoken';
+import { spokenApproval, spokenText, TALK_MAX, voiceApprovable } from '@/voice/spoken';
 import { matchDecision } from '@/voice/wake';
 import { refreshSession } from '@/app/session';
 
@@ -49,6 +49,13 @@ let seq = 0;
 const nextId = () => `m${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 const SPEAK_NOTICE: Partial<Record<SpeakResult, string>> = { 'no-voice': COPY.voice.noKoVoice, 'not-allowed': COPY.voice.ttsBlocked, failed: COPY.voice.ttsFailed };
+
+export interface VoiceOpts {
+  /** 실시간 음성으로 온 말. 다 끝날 때 아직 켜져 있어야 읽는다(도중에 끄면 글로만) */
+  talk?: () => boolean;
+  /** 받아쓰기: 답은 글로만 */
+  quiet?: boolean;
+}
 
 /** onNotice: 말을 받지 못했거나 소리 내어 답하지 못한 이유(조용히 넘어가지 않게) */
 export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }) {
@@ -99,7 +106,7 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
   const push = useCallback((m: ChatMessage) => setMessages((ms) => [...ms.slice(-60), m]), []);
 
   const send = useCallback(
-    async (text: string, voice = false, opt: { proactive?: boolean } = {}) => {
+    async (text: string, voice = false, opt: VoiceOpts & { proactive?: boolean } = {}) => {
       const t = text.trim();
       if (!t || busy) return;
       abortRef.current?.abort();
@@ -112,6 +119,9 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
       face.set('thinking');
       let full = '';
       let card: TaskDto | null = null;
+      let asking = false; // Claude 의 답을 기다리는 중
+      let told = false;
+      const aloud = () => (opt.talk ? opt.talk() : voice && opts.tts && !opt.quiet);
       if (voice) voiceCardRef.current = null;
       try {
         await streamChat(
@@ -121,8 +131,16 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
             switch (e.type) {
               case 'state':
                 face.set(e.state, e.tool ?? null);
+                asking = e.state === 'working' && !!e.tool?.startsWith('Claude');
+                // 음성 대화에서는 화면을 안 보므로, 오래 걸릴 것을 한 번 말해 준다
+                if (asking && !told && opt.talk?.()) {
+                  told = true;
+                  const tool = e.tool ?? null;
+                  void speak(COPY.voice.talk.asking).then(() => asking && !ac.signal.aborted && face.set('working', tool));
+                }
                 break;
               case 'delta':
+                asking = false;
                 full += e.text;
                 patch(rid, (m) => ({ ...m, text: m.text + e.text }));
                 break;
@@ -168,14 +186,18 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
         const c = card as TaskDto | null;
         const voiceOk = !!c && voice && voiceApprovable(c, Date.now());
         if (c && voiceOk) voiceCardRef.current = { rid, task: c };
-        if (voice && opts.tts && (full || c)) {
+        if ((full || c) && aloud()) {
           // 화면 글은 그대로 두고, 읽을 때만 짧게. 승인 카드는 무엇을 할지 읽어 준다
-          await say(c ? spokenApproval(c, voiceOk) : spokenText(full), c && voiceOk ? Math.max(followUp(), 15_000) : followUp());
+          await say(c ? spokenApproval(c, voiceOk) : spokenText(full, opt.talk ? TALK_MAX : undefined), c && voiceOk ? Math.max(followUp(), 15_000) : followUp());
         } else if (c && c.status === 'awaiting_approval') face.set('waiting');
         else face.rest();
       } catch (err) {
-        if ((err as Error).name === 'AbortError') return;
-        const msg = err instanceof ApiError ? err.message : '연결이 끊겼습니다. 잠시 후 다시 물어봐 주세요.';
+        // 사용자가 멈춤. 받은 글까지는 남긴다
+        if (ac.signal.aborted) {
+          patch(rid, (m) => ({ ...m, text: m.text || (asking ? `${COPY.voice.talk.stopped} Claude 가 답을 찾으면 알림으로 보내 드립니다.` : COPY.voice.talk.stopped), pending: false }));
+          return face.rest();
+        }
+        const msg = err instanceof ApiError ? err.message : asking ? '연결이 끊겼습니다. Claude 가 답을 찾으면 알림으로 보내 드립니다. 작업함에서도 볼 수 있습니다.' : '연결이 끊겼습니다. 잠시 후 다시 물어봐 주세요.';
         patch(rid, (m) => ({ ...m, text: msg, pending: false }));
         face.set('alert');
         setTimeout(() => face.rest(), 2500);
@@ -188,9 +210,12 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
 
   /** 음성 입력 처리: 방금 음성으로 만든 승인 카드에 "승인/거절"이면 그 결정을, 아니면 보통 대화로 */
   const handleVoice = useCallback(
-    async (text: string) => {
+    async (text: string, opt: VoiceOpts = {}) => {
       // 랭 4.1: 랭이 방금 읽은 말이 마이크로 다시 들어온 것은 버린다(승인 카드를 읽다가 "승인"이 들리는 경우)
-      if (isEcho(text, lastSpokenText(), Date.now())) {
+      // 음성 대화는 다 읽은 뒤에 마이크를 새로 켜므로 짧은 대답("회사", "내일")은 버리지 않는다. 승인·거절은 똑같이 막고 다시 말해 달라고 한다
+      const decided = !!voiceCardRef.current && !!matchDecision(text);
+      if (isEcho(text, lastSpokenText(), Date.now()) && (!opt.talk || decided || text.replace(/\s/g, '').length > 6)) {
+        if (opt.talk) return decided ? say(COPY.voice.talk.again, 0) : face.rest();
         noticeRef.current?.(VOICE_REFUSAL_TEXT.echo);
         return face.rest();
       }
@@ -198,7 +223,7 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
       const decision = pending ? matchDecision(text) : null;
       if (!pending || !decision) {
         if (busy) return noticeRef.current?.(COPY.voice.busy);
-        return send(text, true);
+        return send(text, true, opt);
       }
       voiceCardRef.current = null;
       push({ id: nextId(), role: 'user', text: text.trim(), sources: [], at: Date.now() });
@@ -221,11 +246,14 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
         }
       }
       push({ id: nextId(), role: 'rang', text: answer, sources: [], at: Date.now() });
-      if (opts.tts) await say(spokenText(answer), followUp());
+      if (opt.talk ? opt.talk() : opts.tts && !opt.quiet) await say(spokenText(answer), followUp());
       else face.rest();
     },
     [busy, opts.tts, patch, push, say, send],
   );
+
+  /** 답을 기다리는 것을 멈춘다. Claude 에게 맡긴 일은 이어져 답이 오면 알림으로 간다 */
+  const cancel = useCallback(() => abortRef.current?.abort(), []);
 
   // 카드를 승인·거절하면 이어 말하기 줄의 '승인 대기'도 같이 바뀐다
   const updateMessage = useCallback<typeof patch>(
@@ -236,5 +264,5 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
     [patch, loadDialog],
   );
   const saving = useSavingMode();
-  return { messages, send, handleVoice, busy, saving, updateMessage, dialog, dropDialog };
+  return { messages, send, cancel, handleVoice, busy, saving, updateMessage, dialog, dropDialog };
 }
