@@ -1,7 +1,7 @@
 // R50-04 모드: 집중·업무·외출·수면·회의(하나) + 절약·프라이버시(덧씌움). 합친 정책은 가장 제한적인 쪽.
 // 상태는 설정 한 줄(mode.state)에 두어 새로고침·재시작 뒤에도 유지된다. 모드 전환은 승인을 대신하지 않는다.
 import { ACTIVITY_MODES, MODE_LABEL, type ActiveMode, type Mode, type ModePolicy, type ModeStateDto, type ModeSummaryDto } from '../../../shared/personal';
-import { APP_ONLY_KINDS } from '../alerts/policy';
+import { APP_ONLY_KINDS, SENDABLE_SQL } from '../alerts/policy';
 import type { AppDeps, Env } from '../env';
 import { all, run } from '../lib/db';
 import { featureOn } from '../lib/features';
@@ -142,7 +142,7 @@ async function summarize(env: Env, deps: AppDeps, a: ActiveMode): Promise<ModeSu
   const now = deps.now();
   const { recheck } = await import('../alerts/deliver');
   const { logTransition } = await import('../alerts/store');
-  const rows = await all<HeldRow>(env.DB, `SELECT * FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND first_at >= ? ORDER BY priority, first_at`, a.since).catch(() => [] as HeldRow[]);
+  const rows = await all<HeldRow>(env.DB, `SELECT * FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND first_at >= ? AND ${SENDABLE_SQL} ORDER BY priority, first_at`, a.since).catch(() => [] as HeldRow[]);
   const remaining: ModeSummaryDto['remaining'] = [];
   let closed = 0;
   for (const r of rows) {

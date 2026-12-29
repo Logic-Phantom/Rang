@@ -4,6 +4,7 @@
 // 근거가 없으면 동시간대라도 합치지 않는다(각자 다른 원인 ID).
 import type { Env } from '../env';
 import { getSetting } from '../lib/kv';
+import { coveredBy } from '../notify/elsewhere';
 import { workflowList } from '../workflows/tracker';
 import type { AlertCandidate } from './store';
 
@@ -48,6 +49,7 @@ function hqService(map: ServiceMap, projectId: string | null | undefined, title:
 export function changeToAlert(c: ChangeLike, map: ServiceMap): { candidate: AlertCandidate } | { resolve: string } | null {
   const r = changeToAlertBase(c, map);
   if (r && 'candidate' in r && c.severity === 'critical' && !r.candidate.priority) r.candidate.priority = 'P0';
+  if (r && 'candidate' in r) r.candidate.via = coveredBy(c) ?? undefined;
   return r;
 }
 function changeToAlertBase(c: ChangeLike, map: ServiceMap): { candidate: AlertCandidate } | { resolve: string } | null {

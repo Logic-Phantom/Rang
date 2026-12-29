@@ -18,12 +18,17 @@ export const ALERT_STATUS_LABEL: Record<AlertStatus, string> = {
 };
 
 /** 사건을 이룬 원본 한 줄(같은 원인 ID 로 묶인 것들). 원문 대신 짧은 제목·근거만 */
+/** 랭보다 먼저 같은 내용을 카톡으로 보내는 곳: 모닝브리핑 · HQ(D-84) */
+export type Via = 'brief' | 'hq';
+
 export interface AlertSourceRef {
   kind: string;
   ref: string | null;
   title: string;
   detail: string | null;
   at: string;
+  /** 있으면 그쪽 카톡으로 이미 온 내용 */
+  via?: Via;
 }
 
 export interface AlertDto {

@@ -130,8 +130,8 @@ export async function listRoutineRuns(db: Db, limit = 30): Promise<RoutineRunDto
   return rows.map((r) => ({ id: r.id, routineId: r.routine_id, routineTitle: r.title ?? '(삭제된 루틴)', scheduledFor: r.scheduled_for, status: r.status, startedAt: r.started_at, finishedAt: r.finished_at, result: r.result_text }));
 }
 
-/** 루틴 행동 실행기(알림 문장 만들기). kakao 가 있으면 카톡에는 text 대신 이것을 보낸다. routines/actions.ts 가 구현한다 — 도구 레지스트리와 순환 참조를 피하려고 주입한다. */
-export type RoutineExecutor = (env: Env, deps: AppDeps, r: RoutineDto) => Promise<{ ok: boolean; text: string; kakao?: string; path?: string }>;
+/** 루틴 행동 실행기(알림 문장 만들기). kakao 가 있으면 카톡에는 text 대신 이것을 보낸다. send 가 false 면 실행 기록만 남기고 보내지 않는다. routines/actions.ts 가 구현한다 — 도구 레지스트리와 순환 참조를 피하려고 주입한다. */
+export type RoutineExecutor = (env: Env, deps: AppDeps, r: RoutineDto) => Promise<{ ok: boolean; text: string; kakao?: string; path?: string; send?: boolean }>;
 
 export interface RoutineReport {
   ran: number;
@@ -192,6 +192,11 @@ export async function runDueRoutines(env: Env, deps: AppDeps, exec: RoutineExecu
     }
     try {
       const out = await exec(env, deps, toDto({ ...r, next_run_at: next?.toISOString() ?? null }));
+      if (out.send === false) {
+        await finish(out.ok ? 'done' : 'failed', `(모닝브리핑·HQ 카톡에 없는 새 내용이 없어 보내지 않음)\n${out.text}`);
+        rep[out.ok ? 'ran' : 'failed']++;
+        continue;
+      }
       // R45-04: 공통 알림 정책(종류를 껐으면 보내지 않음). 사용자가 정한 시각이라 조용한 시간에도 그대로
       // 중간에서 자르지 않고 넘긴다(기록은 500자, 카톡은 200자로 각자 줄인다)
       const body = `${r.title}: ${out.text}`;

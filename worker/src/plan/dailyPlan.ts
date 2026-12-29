@@ -2,8 +2,9 @@
 // 일반 코드로 점수를 매기고 정렬한다. AI 를 부르지 않는다(필요하면 대화의 LLM 경로가 이 결과를 근거로 문장만 다듬는다).
 // - 데이터가 없으면 "없음", 오늘 것이 아니면 마지막 갱신 시각을 적는다. 확인 못 한 일정·금액을 만들지 않는다.
 // - 우선순위 가중치는 PLAN_RULES 에 모아 두고 settings 'plan.rules' 로 덮어쓸 수 있다.
-// - MorningBrief 의 카톡 브리핑을 다시 보내지 않는다. 이 계획은 화면·대화·루틴(사용자가 만든 것)으로만 나간다.
+// - MorningBrief 와 HQ 의 카톡을 다시 보내지 않는다. 그쪽에서 온 항목은 via 로 표시하고, 루틴 카톡에서는 뺀다(D-84).
 import type { DailyPlanDto, PlanItemDto, PlanSection } from '../../../shared/types';
+import type { Via } from '../../../shared/alerts';
 import type { UpcomingDto } from '../../../shared/life';
 import { upcoming } from '../life/due';
 import { awaitingApprovals, remindersBetween, searchMemories } from '../agent/repo';
@@ -14,6 +15,7 @@ import type { AppDeps, Env } from '../env';
 import { all } from '../lib/db';
 import { getSetting } from '../lib/kv';
 import { fromKst, kstDay, kstParts } from '../lib/time';
+import { coveredBy } from '../notify/elsewhere';
 import { listRoutines } from '../routines/engine';
 import { upcomingOf } from '../watch/detect';
 import { listChanges } from '../watch/store';
@@ -68,7 +70,7 @@ interface Collected {
   hqIncidents: { title: string; projectName?: string | null }[] | null;
   hqAt: string | null;
   executions: { id: string; name: string; status: string; at: string; href: string | null; error: string | null; key: string }[];
-  changes: { id: string; title: string; severity: string; detail: string | null; href: string | null; at: string; category: string }[];
+  changes: { id: string; title: string; severity: string; detail: string | null; href: string | null; at: string; category: string; via?: Via | null }[];
   reminders: { id: string; title: string; due_at: string }[];
   approvals: { id: string; title: string; risk: string; created_at: string }[];
   events: CalEvent[] | null;
@@ -97,7 +99,7 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
   // 변화 감지(확인 안 한 것)
   for (const ch of c.changes) {
     if (ch.category === 'workflow') continue; // 실행 결과는 위에서 한 번만
-    add(ch.severity === 'critical' ? 'check' : 'easy_to_miss', 'change', ch.title, ch.severity === 'critical' ? rules.criticalChange : rules.normalChange, { detail: ch.detail, href: ch.href, at: ch.at });
+    add(ch.severity === 'critical' ? 'check' : 'easy_to_miss', 'change', ch.title, ch.severity === 'critical' ? rules.criticalChange : rules.normalChange, { detail: ch.detail, href: ch.href, at: ch.at, via: ch.via });
   }
   // 승인 대기
   for (const a of c.approvals) add('check', 'approval', `승인 대기: ${a.title} (${a.risk})`, rules.approvalPending, { href: '/tasks', at: a.created_at });
@@ -127,15 +129,15 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
       if (u.day < today || u.day > last) continue;
       const soon = u.day <= tomorrow;
       const label = u.kind === 'TRIAL_END' ? '체험 종료' : u.kind === 'CARD_DUE' ? '카드 결제일' : '결제 예정';
-      add('easy_to_miss', 'payment', `${u.day === today ? '오늘' : u.day === tomorrow ? '내일' : u.day.slice(5).replace('-', '/')} ${u.name} ${label}`, soon ? rules.paymentDueSoon : rules.paymentThisWeek, { href: c.brief.services.fixedcost.digest.report_url ?? null });
+      add('easy_to_miss', 'payment', `${u.day === today ? '오늘' : u.day === tomorrow ? '내일' : u.day.slice(5).replace('-', '/')} ${u.name} ${label}`, soon ? rules.paymentDueSoon : rules.paymentThisWeek, { href: c.brief.services.fixedcost.digest.report_url ?? null, via: 'brief' });
     }
   }
   // 날씨: 우산(오늘 계획일 때만, 오늘 데이터일 때만)
   const jd = c.brief?.services.jarvis;
-  if (range === 'today' && jd?.fresh && jd.digest && /우산/.test(jd.digest.headline)) add('easy_to_miss', 'weather', '우산 챙기기(오늘 비 예보)', rules.paymentThisWeek, { href: jd.digest.report_url ?? null });
+  if (range === 'today' && jd?.fresh && jd.digest && /우산/.test(jd.digest.headline)) add('easy_to_miss', 'weather', '우산 챙기기(오늘 비 예보)', rules.paymentThisWeek, { href: jd.digest.report_url ?? null, via: 'brief' });
   // 청약 마감
   for (const l of c.brief?.services.cheongyak?.digest?.lines ?? []) {
-    if (/(마감|D-0\b|D-1\b|D-DAY)/i.test(l)) add('easy_to_miss', 'cheongyak', `청약: ${l}`, rules.cheongyakDeadline, { href: c.brief?.services.cheongyak?.digest?.report_url ?? null });
+    if (/(마감|D-0\b|D-1\b|D-DAY)/i.test(l)) add('easy_to_miss', 'cheongyak', `청약: ${l}`, rules.cheongyakDeadline, { href: c.brief?.services.cheongyak?.digest?.report_url ?? null, via: 'brief' });
   }
   // 중요한 기억(매우 중요·중요, 일정 기억은 기간 안 날짜만)
   for (const m of c.memories) {
@@ -144,7 +146,7 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
     else if (m.importance === 'high' && (m.category === 'schedule' || m.category === 'project')) add('easy_to_miss', 'memory', `기억: ${m.text}`, rules.memoryHigh, { href: '/memory' });
   }
   // HQ 열린 장애(변화로 이미 잡히지 않았을 때)
-  for (const i of c.hqIncidents ?? []) if (!items.some((x) => x.title.includes(i.title))) add('check', 'hq_incident', `HQ 장애: ${i.projectName ? `${i.projectName} — ` : ''}${i.title}`, rules.criticalChange - 5);
+  for (const i of c.hqIncidents ?? []) if (!items.some((x) => x.title.includes(i.title))) add('check', 'hq_incident', `HQ 장애: ${i.projectName ? `${i.projectName} — ` : ''}${i.title}`, rules.criticalChange - 5, { via: coveredBy({ source: 'hq', kind: 'incident', title: i.title }) });
   // 데이터 누락
   const sources: DailyPlanDto['sources'] = [];
   const LABEL = { jarvis: '날씨', fixedcost: '고정비', chiply: '증시', cheongyak: '청약' } as const;
@@ -240,7 +242,7 @@ export async function collectPlan(env: Env, deps: AppDeps, range: 'today' | 'wee
     hqAt: hq?.generatedAt ?? null,
     executions: executions.map((e) => ({ ...e, key: allowed.has(e.key) ? e.key : `_${e.key}` })),
     // 복구 소식은 할 일이 아니다
-    changes: changes.filter((c) => c.kind !== 'recovered').map((c) => ({ id: c.id, title: c.title, severity: c.severity, detail: c.detail, href: c.href, at: c.detectedAt, category: c.category })),
+    changes: changes.filter((c) => c.kind !== 'recovered').map((c) => ({ id: c.id, title: c.title, severity: c.severity, detail: c.detail, href: c.href, at: c.detectedAt, category: c.category, via: c.via })),
     reminders,
     approvals,
     events,

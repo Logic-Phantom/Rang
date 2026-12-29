@@ -6,6 +6,7 @@ import type { HqSnapshot } from '../connectors/hq';
 import type { BriefSnapshot, ServiceKey } from '../connectors/morningbrief';
 import { metric } from '../connectors/morningbrief';
 import { kstDay, kstParts } from '../lib/time';
+import { TOLD_BY_BRIEF } from '../notify/elsewhere';
 import type { ChangeInput } from './store';
 
 /** 짧은 결정적 해시(FNV-1a 32비트) — 긴 문장을 fingerprint 에 넣을 때 */
@@ -84,6 +85,7 @@ export function detectBriefMissing(brief: BriefSnapshot, now: Date): ChangeInput
   if (!brief.available) {
     return [{ source: 'brief', category: 'system', kind: 'integration_error', severity: 'normal', title: '아침 브리핑 연동 오류', detail: brief.reason, fingerprint: `brief:unavailable:${day}` }];
   }
+  const briefed = !!brief.generatedAt && kstDay(new Date(brief.generatedAt)) === day;
   const out: ChangeInput[] = [];
   for (const key of Object.keys(SERVICE_LABEL) as ServiceKey[]) {
     const s = brief.services[key];
@@ -96,6 +98,7 @@ export function detectBriefMissing(brief: BriefSnapshot, now: Date): ChangeInput
       severity: 'normal',
       title: auth ? `${SERVICE_LABEL[key]} 인증 만료` : `${SERVICE_LABEL[key]} 오늘 실행 누락`,
       detail: s?.fetchedAt ? `마지막 수집 ${s.fetchedAt}` : '오늘 데이터가 없어요.',
+      ref: briefed ? TOLD_BY_BRIEF : null,
       fingerprint: `brief:missing:${key}:${day}`,
     });
   }

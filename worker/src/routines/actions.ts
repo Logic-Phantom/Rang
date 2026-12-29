@@ -26,7 +26,11 @@ async function runTool(env: Env, deps: AppDeps, name: string): Promise<string> {
 
 async function planResult(env: Env, deps: AppDeps, range: 'today' | 'week') {
   const plan = await dailyPlan(env, deps, range);
-  return { ok: true, text: planText(plan), kakao: planText({ ...plan, items: await lifeForKakao(env, plan.items) }), path: '/' };
+  const text = planText(plan);
+  // 모닝브리핑·HQ 카톡으로 이미 온 항목은 뺀다(D-84). 남는 것이 없으면 보내지 않는다. 선택 항목은 원래 카톡에 넣지 않는다
+  const own = plan.items.filter((i) => !i.via);
+  if (!own.some((i) => i.section !== 'optional')) return { ok: true, text, path: '/', send: false };
+  return { ok: true, text, kakao: planText({ ...plan, items: await lifeForKakao(env, own) }), path: '/' };
 }
 
 export const executeRoutine: RoutineExecutor = async (env, deps, r: RoutineDto) => {
