@@ -17,6 +17,8 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.text.Collator
+import java.util.Locale
 
 /** 홈 화면 위에 뜨는 묻는 창. 글이나 말로 묻고, 답을 보고, 앱을 연다 */
 class AskActivity : Activity(), Ears.Events {
@@ -102,7 +104,7 @@ class AskActivity : Activity(), Ears.Events {
         when (intent.action) {
             TALK -> listen()
             ASK -> submit(text, voice = false)
-            OPEN_APP -> openApp(Apps.names(this).find(OpenRequest(text, explicit = true), Apps.installed(this)), text, voice = false)
+            OPEN_APP -> openApp(Apps.find(this, text), text, voice = false)
             TYPE -> {
                 wantKeyboard = true
                 showKeyboard()
@@ -153,7 +155,7 @@ class AskActivity : Activity(), Ears.Events {
 
     private fun submit(text: String, voice: Boolean, candidates: List<String> = listOf(text)) {
         hideKeyboard()
-        openApp(Apps.names(this).resolveAny(candidates, Apps.installed(this)), text, voice)
+        openApp(Apps.resolve(this, candidates), text, voice)
     }
 
     private fun openApp(r: OpenResult, said: String, voice: Boolean) {
@@ -165,9 +167,28 @@ class AskActivity : Activity(), Ears.Events {
                 Notice(said, getString(R.string.choose_app), r.apps.map { app -> app.label to { launch(app) } } + if (r.orAsk) listOf(askRang) else emptyList()),
             )
             is OpenResult.Missing -> show(
-                Notice(said, getString(R.string.app_missing, r.name), listOf(getString(R.string.find_in_store) to { leave(Apps.openStore(this, r.name)) })),
+                Notice(
+                    said,
+                    getString(if (r.similar.isEmpty()) R.string.app_missing else R.string.app_missing_similar, r.name),
+                    r.similar.map { app -> app.label to { teach(r.name, app) } } +
+                        (getString(R.string.all_apps) to { chooseFromAll(r.name) }) +
+                        (getString(R.string.find_in_store) to { leave(Apps.openStore(this, r.name)) }) +
+                        if (r.orAsk) listOf(askRang) else emptyList(),
+                ),
             )
         }
+    }
+
+    /** 이름을 끝내 못 알아들은 앱도 한 번 고르면 다음부터 말로 열린다 */
+    private fun chooseFromAll(name: String) {
+        val order = Collator.getInstance(Locale.KOREAN)
+        val apps = Apps.installed(this).distinctBy { it.id }.sortedWith { a, b -> order.compare(a.label, b.label) }
+        show(Notice(getString(R.string.all_apps), getString(R.string.teach_app, name), apps.map { app -> app.label to { teach(name, app) } }))
+    }
+
+    private fun teach(name: String, app: InstalledApp) {
+        Apps.teach(this, name, app)
+        launch(app)
     }
 
     private fun launch(app: InstalledApp) {

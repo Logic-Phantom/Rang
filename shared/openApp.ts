@@ -6,34 +6,49 @@ export interface OpenAppRequest {
   name: string;
   /** "앱·어플"이라고 분명히 말했나 */
   explicit: boolean;
+  /** "켜줘·틀어줘"나 "크림 어플"처럼 앱을 열라는 말이 아닐 수도 있나 */
+  weak: boolean;
 }
 
 /** 위젯 앱의 패키지 이름과 주소 틀. android/app/build.gradle, AndroidManifest.xml 과 같아야 한다(시험이 확인한다) */
 export const WIDGET_PACKAGE = 'com.logicphantom.rang';
 export const WIDGET_SCHEME = 'rangwidget';
 
-const HEAD = /^(?:랭(?:아|야)?(?=[\s,.!?~])[\s,.!?~]*)?(?:(?:내|나의)\s+)?(?:(?:핸드폰|휴대폰|폰)(?:에서|에\s*있는|의)?\s+)?/;
-const TAIL = /\s*(?:(?:좀|빨리|얼른|한번|바로|지금)\s*)?(?:열어|(?<![시비])켜|띄워|실행\s*(?:해|시켜)?|들어가)\s*(?:줘(?:요|봐|봐요)?|줄래(?:요)?|주세요|주라|봐(?:요)?|라|요|줄\s*수\s*있(?:어|나|니|을까)(?:요)?)?[\s.!~?]*$/;
-const APP_WORD = /\s*(?:어플리케이션|애플리케이션|어플|앱)(?:을|를|좀|도)?$/;
+const HEAD = /^(?:랭(?:아|야)?(?=[\s,.!?~])[\s,.!?~]*)?(?:(?:지금|빨리|얼른|그럼|그냥|아니|이제|나|좀|내|나의)\s+)*(?:(?:핸드폰|휴대폰|폰)(?:에서|에\s*있는|의)?\s+)?/;
+const TAIL = /\s*(?:(?:좀|빨리|얼른|한\s*번|바로|지금)\s*)*(열(?:어|기|자|래)|(?<![시비])켜|틀어|띄워|실행\s*(?:해|시켜|하자|하기)?|들어(?:가자|가|갈래)|접속\s*(?:해|하자)?|오픈\s*(?:해|하자)?)\s*(?:줘(?:요|봐|봐요)?|줄래(?:요)?|주세요|주라|달라(?:고|구|니까|니깐|는데)?(?:요)?|봐(?:요)?|라(?:고|니까)?|요|줄\s*수\s*있(?:어|나|니|을까)(?:요)?)?[\s.!~?]*$/;
+const APP_WORD = /\s*(?:어플리케이션|애플리케이션|어플|앱|엡)(?:을|를|좀|도|으로|에)?$/;
+/** "크림 어플" 하고 만 말 */
+const ONLY_APP = /(?:어플리케이션|애플리케이션|어플|앱|엡)(?:\s*좀)?[\s.!~?]*$/;
 
 export function parseOpenApp(text: string): OpenAppRequest | null {
   const t = text.trim();
   const tail = TAIL.exec(t);
-  if (!tail) return null;
-  const said = t.slice(0, tail.index).replace(HEAD, '').trim();
+  if (!tail && !ONLY_APP.test(t)) return null;
+  const verb = tail?.[1] ?? '';
+  const said = (tail ? t.slice(0, tail.index) : t.replace(/[\s.!~?]+$/, '').replace(/좀$/, '').trim()).replace(HEAD, '').trim();
   const name = said.replace(APP_WORD, '').trim();
   if (!name || name.length > 30 || /[\n:/]/.test(name)) return null;
   const explicit = name !== said;
-  return { name: explicit ? name : name.replace(/(?<=\S{2})(?:을|를)$/, '').trim(), explicit };
+  const bare = explicit ? name : name.replace(/^(?:들어|접속)/.test(verb) ? /(?<=\S{2})(?:으로|로|에)$/ : /(?<=\S{2})(?:을|를)$/, '').trim();
+  return { name: bare, explicit, weak: !tail || (!explicit && (verb === '켜' || verb === '틀어')) };
 }
 
 const key = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const NOT_APPS = new Set(APP_NAMES.notApps.map(key));
 
 /** 이름표에 있는 앱이면 대표 이름. common 은 "설정·메모"처럼 앱 말고 다른 뜻으로도 쓰는 말 */
 export function knownApp(name: string): { name: string; common: boolean } | null {
   const k = key(name);
-  const hit = APP_NAMES.find((a) => a.names.some((n) => key(n) === k));
+  const hit = APP_NAMES.apps.find((a) => a.names.some((n) => key(n) === k));
   return hit ? { name: hit.names[0]!, common: 'common' in hit } : null;
+}
+
+/** 이름표에 없어도 앱 이름으로 볼까(“크림 열어줘”). “루틴·사이트·불”처럼 앱이 아닌 말과 긴 문장은 뺀다 */
+export function looksLikeApp(r: OpenAppRequest): boolean {
+  if (r.weak || knownApp(r.name)?.common) return false;
+  if (r.explicit) return true;
+  const last = r.name.split(/\s+/).at(-1)!;
+  return key(r.name).length >= 2 && r.name.length <= 15 && r.name.split(/\s+/).length <= 3 && !NOT_APPS.has(key(r.name)) && !NOT_APPS.has(key(last));
 }
 
 /** 웹에서 누르면 위젯 앱이 그 앱을 연다. 위젯 앱이 없으면 Play 스토어 검색(설치된 앱은 거기서 "열기") */

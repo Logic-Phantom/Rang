@@ -9,7 +9,7 @@ import { wantsChrome } from '../claude/jobs';
 import { agentIntent } from './intents3';
 import { lifeIntent } from './intentsLife';
 import { parseRoute } from './route';
-import { knownApp, parseOpenApp } from '../../../shared/openApp';
+import { knownApp, looksLikeApp, parseOpenApp } from '../../../shared/openApp';
 
 export type ToolParsed = { kind: 'tool'; tool: string; args: Record<string, unknown>; intent: string };
 export type Parsed =
@@ -168,7 +168,7 @@ function parseOne(text: string, now: Date): Parsed {
   // 앱 열기(D-82): "배민 앱 열어줘". "앱"이라고 하지 않으면 이름표에 있는 앱만(“루틴 켜줘”·“설정 열어줘”는 그대로)
   const open = parseOpenApp(text);
   const app = open && knownApp(open.name);
-  if (open && (open.explicit || (app && !app.common))) return { kind: 'tool', tool: 'app_open', args: { name: app?.name ?? open.name }, intent: 'app_open' };
+  if (open && ((open.explicit && !open.weak) || (app && !app.common))) return { kind: 'tool', tool: 'app_open', args: { name: app?.name ?? open.name }, intent: 'app_open' };
 
   // 반복 루틴: "매일/평일/매주 …마다" + 요청. 목록·멈춤·삭제는 아래 규칙이 맡는다
   if (ROUTINE_RE.test(text) && /(알려|알림|보내|정리|챙겨|만들어|등록|해\s*줘|해줘|줘$|깨워)/.test(text) && !/(루틴|반복\s*알림).{0,12}(뭐|목록|보여|멈춰|중지|재개|삭제|지워|건너뛰|켜|꺼)/.test(text)) {
@@ -268,6 +268,8 @@ function parseOne(text: string, now: Date): Parsed {
     const tool = r.tool === 'claude_ask' && wantsChrome(text) ? 'claude_browse' : r.tool;
     return { kind: 'tool', tool, args, intent: r.intent };
   }
+  // 이름표에 없는 앱(“크림 열어줘”): 랭의 기능이 아닌 것이 확인된 뒤에. AI 에게 물으면 앱을 여는 대신 설명을 한다
+  if (open && looksLikeApp(open)) return { kind: 'tool', tool: 'app_open', args: { name: open.name }, intent: 'app_open' };
   return { kind: 'none' };
 }
 

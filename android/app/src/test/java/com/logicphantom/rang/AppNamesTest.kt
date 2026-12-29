@@ -35,7 +35,7 @@ class AppNamesTest {
         assertTrue(cases.length() > 15)
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
-            val want = if (c.isNull("name")) null else OpenRequest(c.getString("name"), c.getBoolean("explicit"))
+            val want = if (c.isNull("name")) null else OpenRequest(c.getString("name"), c.getBoolean("explicit"), c.optBoolean("weak"))
             assertEquals(c.getString("text"), want, AppNames.parse(c.getString("text")))
         }
     }
@@ -57,16 +57,16 @@ class AppNamesTest {
 
     @Test
     fun `음성 인식이 조금 틀리면 바로 열지 않고 물어본다`() {
-        val r = opens("베민 열어줘", listOf(baemin, naver)) as OpenResult.Choose
-        assertEquals(listOf(baemin), r.apps)
-        // 다른 인식 후보가 정확하면 그것으로 연다
-        assertEquals(OpenResult.Launch(baemin), names.resolveAny(listOf("베민 열어줘", "배민 열어줘"), phone))
+        assertEquals(OpenResult.Missing("네이보", listOf(naver), orAsk = true), opens("네이보 열어줘"))
+        // 소리가 같으면 바로 열고, 다른 인식 후보가 정확하면 그것으로 연다
+        assertEquals(OpenResult.Launch(baemin), opens("베민 열어줘"))
+        assertEquals(OpenResult.Launch(naver), names.resolveAny(listOf("네이보 열어줘", "네이버 열어줘"), phone))
     }
 
     @Test
     fun `없는 앱은 비슷한 앱을 대신 열지 않는다`() {
-        assertEquals(OpenResult.Missing("배달의민족"), opens("배민 열어줘", listOf(connect, naver)))
-        assertEquals(OpenResult.Missing("듀오링고"), opens("듀오링고 앱 열어줘"))
+        assertEquals(OpenResult.Missing("배달의민족", listOf(connect), orAsk = true), opens("배민 열어줘", listOf(connect, naver)))
+        assertEquals(OpenResult.Missing("듀오링고", emptyList(), orAsk = false), opens("듀오링고 앱 열어줘"))
     }
 
     @Test
@@ -74,5 +74,58 @@ class AppNamesTest {
         for (t in listOf("오늘 뭐 챙겨?", "루틴 다시 켜줘", "칩플리 다시 실행해줘", "불 켜줘", "배민에서 치킨 시켜줘")) {
             assertEquals(t, OpenResult.NotOpen, opens(t))
         }
+    }
+
+    // ---------------- 앱이 많이 깔린 폰 ----------------
+    private val full = File(System.getProperty("rang.fixtures"), "phone-apps.ko.json").readText().let { org.json.JSONObject(it) }
+    private val many = full.getJSONObject("say").keys().asSequence().mapIndexed { i, label -> app(label, "test.app$i") }.toList()
+
+    @Test
+    fun `이름표의 패키지를 몰라도 폰에 적힌 이름과 소리로 찾는다`() {
+        val say = full.getJSONObject("say")
+        val wrong = mutableListOf<String>()
+        for (label in say.keys()) {
+            val names = say.getJSONArray(label)
+            for (i in 0 until names.length()) {
+                val r = opens("${names.getString(i)} 열어줘", many)
+                if ((r as? OpenResult.Launch)?.app?.label != label) wrong += "${names.getString(i)} → $label 이어야 하는데 ${show(r)}"
+            }
+        }
+        assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+    }
+
+    @Test
+    fun `깔리지 않은 앱을 말하면 다른 앱을 열지 않는다`() {
+        val wrong = mutableListOf<String>()
+        val absent = full.getJSONArray("absent")
+        for (i in 0 until absent.length()) {
+            val r = opens("${absent.getString(i)} 열어줘", many)
+            if (r !is OpenResult.Missing) wrong += "${absent.getString(i)} → ${show(r)}"
+        }
+        assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+    }
+
+    @Test
+    fun `크림이 없다고 크롬을 열지 않고, 알려 주면 다음부터 연다`() {
+        val chrome = app("Chrome", "com.android.chrome")
+        assertEquals(OpenResult.Launch(app("KREAM", "x")), opens("크림 열어줘", listOf(chrome, app("KREAM", "x"))))
+        assertEquals(OpenResult.Launch(chrome), opens("크롬 열어줘", listOf(chrome, app("KREAM", "x"))))
+        assertEquals("크롬을 권하지도 않는다", OpenResult.Missing("크림", emptyList(), orAsk = true), opens("크림 열어줘", listOf(chrome)))
+        val odd = app("Zx-900", "odd")
+        assertEquals(OpenResult.Launch(odd), names.resolve("회사앱 열어줘", listOf(chrome, odd), mapOf("회사" to odd.id)))
+    }
+
+    @Test
+    fun `앱이 많아도 앱이 아닌 말은 랭에게 묻는다`() {
+        val talk = full.getJSONArray("talk")
+        val wrong = (0 until talk.length()).map { talk.getString(it) }.filter { opens(it, many) != OpenResult.NotOpen }
+        assertEquals(wrong.joinToString("\n") { "$it → ${show(opens(it, many))}" }, 0, wrong.size)
+    }
+
+    private fun show(r: OpenResult) = when (r) {
+        is OpenResult.Launch -> "연다 ${r.app.label}"
+        is OpenResult.Choose -> "고르기 ${r.apps.map { it.label }}"
+        is OpenResult.Missing -> "없음 ${r.similar.map { it.label }}"
+        OpenResult.NotOpen -> "랭에게"
     }
 }

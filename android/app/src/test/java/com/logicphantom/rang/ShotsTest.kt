@@ -60,6 +60,16 @@ class ShotsTest {
         window("$name-long", AskActivity.SHOW)
         put(null)
         window("$name-typing", AskActivity.TYPE) { it.findViewById<EditText>(R.id.input).setText("배민 앱 열어줘") }
+        listOf("Chrome", "배달의민족", "카카오톡", "YouTube", "토스", "Instagram", "네이버", "당근", "Netflix", "무신사", "Zx-900", "가계부", "날씨", "쿠팡").forEachIndexed { i, l -> installApp(app, l, "shot.app$i") }
+        fun say(a: AskActivity, text: String) {
+            a.findViewById<EditText>(R.id.input).setText(text)
+            a.findViewById<View>(R.id.action).performClick()
+        }
+        window("$name-missing", AskActivity.TYPE) { say(it, "크림 열어줘") }
+        window("$name-all-apps", AskActivity.TYPE) {
+            say(it, "회사 메신저 열어줘")
+            it.findViewById<android.view.ViewGroup>(R.id.buttons).getChildAt(0).performClick()
+        }
         save("$name-setup", Robolectric.buildActivity(SetupActivity::class.java).setup().get().window.decorView)
     }
 
