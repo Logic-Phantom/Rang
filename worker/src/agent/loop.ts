@@ -2,7 +2,7 @@
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
 import { modePolicy } from '../personal/modes';
 import { observeTurn } from '../personal/observe';
-import { handleFollowUp, rememberList } from '../dialog/engine';
+import { handleFollowUp, rememberCard, rememberList } from '../dialog/engine';
 import { logSafe } from '../privacy/policy';
 import type { ChatEvent, SettingsDto, SourceChip } from '../../../shared/types';
 import { pokeAgenda } from '../agenda/Agenda';
@@ -12,7 +12,7 @@ import { fmtKst } from '../lib/time';
 import { ground } from './grounding';
 import { parseIntent } from './parser';
 import { approvalPolicyFor } from './policy';
-import { askable, before, isQuestion, isSmallTalk, memoryAnswer, openTurns, recentTurns, withContext, type Turn } from './ask';
+import { askable, before, inOpenTalk, isQuestion, isSmallTalk, memoryAnswer, openTurns, recentTurns, withContext, type Turn } from './ask';
 import { mapUrl, parseRoute, placeFromMemories, type RoutePlan } from './route';
 import { geminiAnswer, isGeneralQuestion } from './providers/gemini';
 import { estimateNeurons, workersAiChat, type LlmMessage, type LlmTool } from './providers/workersAi';
@@ -92,7 +92,7 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   if (budget.saving) yield { type: 'budget', saving: true };
   yield { type: 'state', state: 'thinking' };
 
-  const parsed = parseIntent(input.text, now);
+  let parsed = parseIntent(input.text, now);
   await logTurn(env.DB, now, 'user', input.text, parsed.kind === 'none' ? null : parsed.intent);
   // 랭 5.0(R50-04): 행동 관찰(기본 꺼짐, 켜면 요청 종류·시간대만 센다)
   if (parsed.kind === 'tool') await observeTurn(env, now, parsed.intent).catch(() => undefined);
@@ -125,6 +125,9 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     return;
   }
 
+  // 바로 앞이 Claude 의 답이면 "그거 4시로 바꿔줘"는 그 답에 대한 말이다 → 앞 대화와 함께 묻는다(D-76)
+  if (parsed.kind === 'clarify' && parsed.intent === 'vague_target' && inOpenTalk(before(await recentTurns(env.DB, now)))) parsed = { kind: 'none' };
+
   // ---- 랭 4.1: 모호하면 되묻기(지어내지 않음) ----
   if (parsed.kind === 'clarify') {
     yield { type: 'state', state: 'speaking' };
@@ -137,10 +140,11 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   // ---- 랭 4.1: 복합 요청 → 해석된 순서대로 하나씩(쓰기는 각자 승인 카드) ----
   if (parsed.kind === 'multi') {
     for (const [i, part] of parsed.parts.entries()) {
-      const last = i === parsed.parts.length - 1;
+      const last = i === parsed.parts.length - 1 && !parsed.ask;
       yield* executeAndAnswer(ctx, part.tool, part.args, 'rules', last);
       if (!last) yield { type: 'delta', text: '\n\n' };
     }
+    if (parsed.ask) yield* finish(ctx, parsed.ask, [], 'clarify', 'rules');
     return;
   }
 
@@ -346,10 +350,13 @@ interface StepResult {
   events: ChatEvent[];
 }
 
-/** 도구 한 번: 입력 검증 → 정책 → (바로 실행 | 승인 카드 | 차단) */
-async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, unknown>): Promise<StepResult> {
+/**
+ * 도구 한 번: 입력 검증 → 정책 → (바로 실행 | 승인 카드 | 차단)
+ * offered: AI 가 고른 도구일 때, 이번에 AI 에게 보여 준 도구 이름들(D-85)
+ */
+async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, unknown>, offered?: string[]): Promise<StepResult> {
   const tool = getTool(toolName);
-  if (!tool) return { kind: 'invalid', message: `없는 도구: ${toolName}`, events: [] };
+  if (!tool || (offered && !offered.includes(toolName))) return { kind: 'invalid', message: `없는 도구: ${toolName}`, events: [] };
   const parsedArgs = tool.input.safeParse(rawArgs);
   if (!parsedArgs.success) return { kind: 'invalid', message: say(ctx, '요청에서 필요한 정보를 찾지 못했어요. 조금 더 구체적으로 말해 주세요.', '필요한 정보를 못 찾았어. 조금 더 구체적으로 말해 줘.'), events: [] };
   const args = parsedArgs.data;
@@ -357,7 +364,9 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
   const base = approvalPolicyFor({ tool: tool.name, allowKey: `${tool.name}:${String(args.key ?? '')}`, risk: tool.risk, external: tool.external, autoAllowed });
   // 랭 3.0 권한 허브: 서비스별 권한(허용·매번 승인·거부)을 합친다. 기본 정책보다 넓게 열리지 않는다
   const hub = await hubPolicy(ctx.env, ctx.deps.now(), tool.name, tool.risk, base);
-  const policy = hub.policy;
+  // "허용"은 사용자가 직접 말한 일에만 쓴다. AI 가 고른 외부 작업은 말을 잘못 알아들었거나 읽은 글에 끌려갔을 수 있어 늘 카드로 묻는다.
+  // (Claude 에게 묻기는 앞에서 보낼 글을 따로 걸러 냈으므로 그대로 둔다)
+  const policy = offered && hub.policy === 'none' && tool.external && tool.name !== 'claude_ask' ? 'required' : hub.policy;
   if (policy === 'blocked') return { kind: 'blocked', message: hub.reason ?? say(ctx, '이 작업은 차단 등급이라 하지 않아요.', '이건 차단 등급이라 안 해.'), events: [] };
   if (policy === 'required') {
     const plan: ApprovalPlan = tool.plan ? await tool.plan(ctx, args) : { title: tool.label, what: tool.label, where: '-', reversible: '확인 필요' };
@@ -412,10 +421,15 @@ async function* executeAndAnswer(ctx: ToolContext, toolName: string, args: Recor
     text = r.message ?? '';
     if (r.kind !== 'invalid') yield { type: 'state', state: 'alert' };
   }
+  // D-85: 말로 만든 일정 카드도 "아니 5시로"처럼 이어서 고칠 수 있다
+  const card = r.kind === 'approval' ? r.events.find((e) => e.type === 'approval') : undefined;
+  const kept = card?.type === 'approval' ? await rememberCard(ctx, card.task.id) : null;
+  if (kept?.replaced) text += say(ctx, ' 같은 일정의 앞 카드는 취소했어요.', ' 같은 일정의 앞 카드는 취소했어.');
   yield { type: 'state', state: 'speaking' };
   for (const c of chunks(text)) yield { type: 'delta', text: c };
   if (sources.length) yield { type: 'sources', sources };
   for (const e of r.events) yield e;
+  if (kept) yield { type: 'dialog', state: kept.state };
   // R45-03: 보여 준 목록을 기억(“두 번째 거”)
   if (r.output?.list?.length) {
     const st = await rememberList(ctx, r.output.list);
@@ -464,7 +478,7 @@ async function* llmLoop(ctx: ToolContext, recent: Turn[], link: ChatEvent[]): As
       for (const call of res.toolCalls.slice(0, 2)) {
         const tool = getTool(call.name);
         yield { type: 'state', state: faceFor(call.name), tool: tool?.label ?? call.name };
-        const r = await step(ctx, call.name, call.arguments);
+        const r = await step(ctx, call.name, call.arguments, tools.map((t) => t.name));
         if (r.kind === 'approval' || r.kind === 'blocked') {
           // 승인·차단은 LLM 문장 없이 바로 카드로 끝낸다
           yield { type: 'state', state: 'alert' };
@@ -557,11 +571,23 @@ export type { Json };
  * R41-05 모델 경로 평가용: 규칙을 거치지 않고 실제 대화와 같은 시스템 문장·도구 목록으로 모델이 처음 고르는 도구만 본다.
  * 실행·저장·승인은 하지 않는다(평가 스크립트에서 명시적으로만 부른다)
  */
-export async function modelFirstChoice(env: Env, settings: SettingsDto, text: string): Promise<{ tools: string[]; text: string; model: string }> {
-  const tools: LlmTool[] = toolsFor(text).map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
+export async function modelFirstChoice(env: Env, settings: SettingsDto, text: string): Promise<ModelChoice> {
+  const offered = toolsFor(text);
+  const tools: LlmTool[] = offered.map((t) => ({ name: t.name, description: `${t.description} (위험 등급 ${t.risk})`, parameters: t.parameters }));
   const res = await workersAiChat(env, [
     { role: 'system', content: SYSTEM(settings, new Date()) },
     { role: 'user', content: text },
   ], tools);
-  return { tools: res.toolCalls.map((c) => c.name), text: res.text ?? '', model: res.model };
+  return {
+    calls: res.toolCalls.map((c) => ({ name: c.name, offered: offered.some((t) => t.name === c.name), validArgs: getTool(c.name)?.input.safeParse(c.arguments).success ?? false })),
+    text: res.text ?? '',
+    model: res.model,
+  };
+}
+export interface ModelChoice {
+  /** offered: 이번에 보여 준 도구인가. validArgs: 인자가 도구 형식에 맞는가 */
+  calls: { name: string; offered: boolean; validArgs: boolean }[];
+  text: string;
+  /** 실제로 답한 모델 */
+  model: string;
 }

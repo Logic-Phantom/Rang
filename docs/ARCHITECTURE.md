@@ -61,6 +61,7 @@
 말·화면 ─► parser(규칙) ─► dialog/engine(이어 말하기: 목록·선택·초안, 10분) ─► tools ─► policy(A0~A4)
                                                                         └ A2·A3 → 승인 카드(인자 해시·대상 버전·24시간)
                                                                               └ 승인 직전 재조회 → 실행(멱등 키) → verify/check 재조회 → 확인됨/일부/확인 불가
+AI 가 고른 도구 ─► 이번에 보여 준 도구인가 → 인자 검사 → 외부 작업이면 "허용"이어도 승인 카드(D-85)
 Agenda(DO 알람 1개) ─► schedule/jobs(일마다 잠금·백오프·격리): 리마인더 · 생활 마감 · 자동화 · 저녁 정리 · 알림 · 상황 판단 · 보고서 집계 · 정리
                         └ 감시: 알람 · 접속 시 ensure · (선택) 외부 스케줄러
 ```
@@ -71,6 +72,7 @@ Agenda(DO 알람 1개) ─► schedule/jobs(일마다 잠금·백오프·격리)
 | 다중 등록·기록·이어 말하기·알림 (4.5) | `life/multi.ts` `search/` `dialog/` `alerts/` `evening/` | `inbox_links` `dialog_drafts` `alert_items` `alert_prefs` `evening_reviews` |
 | 상황 판단·재계획·자동화·모드·프로젝트 (5.0) | `insight/` `replan/` `plan/slots.ts` `automation/` `personal/` `projects/engine.ts` | `insights` `insight_dismissals` `automations` `automation_runs` `observations` `projects` `project_events` |
 | 보고서·목표 추적·관계·인수인계 (6.0) | `report/` `goaltrack/` `relations/graph.ts` `projects/handoff.ts` `agent/tools/returns.ts` | `monthly_rollups` `goal_step_meta` `relations` |
+| 평가 (D-85) | `eval/bank.ts`(문제은행) `eval/dialogs.ts`(대본) `eval/model.ts`(모델 채점) → `docs/RANG6_EVAL.md` `src/app/evalSummary.json` | 없음(Worker 에 실리지 않음) |
 | 개인 운영 (D-67) | `ops/` `alerts/store.ts` | `alert_items`(열 추가) `alert_history` `decisions` `commitments` `record_history` |
 
 화면은 `/today`·`/history` 가 새로 생겼고, 작업함·생활·설정의 새 구역은 모두 열 때 불러온다. 기능마다 `lib/features.ts` 의 플래그와 자기 표가 있어야 켜진다(표가 없으면 그 기능만 이유와 함께 꺼짐).

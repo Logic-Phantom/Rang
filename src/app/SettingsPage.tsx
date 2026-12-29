@@ -13,6 +13,7 @@ import { ConnectorHubSection, GoalsSection, ProactiveSection, SystemSection, Tas
 import { patchSettings, refreshSession, type SessionDto } from './session';
 const AutomationSection = lazy(() => import('./AutomationSection').then((m) => ({ default: m.AutomationSection })));
 const PersonalSection = lazy(() => import('./PersonalSection').then((m) => ({ default: m.PersonalSection })));
+const EvalSection = lazy(() => import('./EvalSection').then((m) => ({ default: m.EvalSection })));
 const BackupSection = lazy(() => import('./BackupSection').then((m) => ({ default: m.BackupSection })));
 
 interface Holding {
@@ -169,6 +170,9 @@ export function SettingsPage({ session }: { session: SessionDto }) {
         <GoalsSection onMsg={setMsg} />
         <ProactiveSection onMsg={setMsg} />
         <SystemSection />
+        <Suspense fallback={null}>
+          <EvalSection />
+        </Suspense>
         <Suspense fallback={null}>
           <BackupSection />
         </Suspense>

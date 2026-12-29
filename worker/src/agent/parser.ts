@@ -1,7 +1,7 @@
 // 규칙 기반 의도 파서. 자주 쓰는 요청은 LLM 없이 바로 처리한다(비용 0, 가장 빠름, LLM 한도가 끝나도 동작).
 import { parseModeKo } from '../personal/modes';
 import { blockedReason } from './policy';
-import { parseWhen } from './timeparse';
+import { lacksHour, normalizeDayWords, parseWhen } from './timeparse';
 import { ROUTINE_RE } from '../routines/schedule';
 import { reminderMessage, stripWhen } from './tools/registry';
 import { reportPeriodKo } from './tools/report';
@@ -18,8 +18,12 @@ export type Parsed =
   /** 랭 4.1: 대상·시각이 모호하면 지어내지 않고 되묻는다 */
   | { kind: 'clarify'; question: string; intent: string }
   /** 랭 4.1: "A 하고 B 해 줘" 처럼 서로 다른 일 두세 개(각각 기존 규칙으로 해석됨) */
-  | { kind: 'multi'; parts: ToolParsed[]; intent: 'multi' }
+  /** ask: 뒤 조각은 대상이 모호해 실행하지 않고 되묻는 말(D-85) */
+  | { kind: 'multi'; parts: ToolParsed[]; intent: 'multi'; ask?: string }
   | { kind: 'none' };
+
+/** 자동화의 지금 문제, 게시 여부, 토큰 만료: 랭이 아니라 HQ 가 아는 것 */
+const HQ_ASK = /((문제|이상|장애|오류|실패)(가|이|는|은)?\s*(있는|난|생긴|한|된)\s*(프로젝트|자동화)|(프로젝트|자동화)\s*(중|에|에서)?\s*.{0,4}(문제|장애|오류)\s*(있|난|생)|(게시|업로드)\s*(된|한|예약|확인|안\s*된)|토큰.{0,6}(만료|갱신)|(칩플리|chiply|자비스|jarvis|모닝\s*브리프|morningbrief)\s*(지금\s*)?상태(만|는|도)?\s*(좀\s*)?(알려|보여|어때|확인|봐|\?|$))/i;
 
 const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) => Record<string, unknown> | null }[] = [
   // ---- 사용자에 대한 질문(D-29): 내 블로그·포트폴리오·저장소·프로젝트, 내가 만든/쓴 것 ----
@@ -30,8 +34,10 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
   { intent: 'claude_result', tool: 'claude_result', re: /((클로드|claude).{0,12}(결과|찾은\s*(거|것)|어떻게\s*됐|끝났|다\s*했)|맡긴\s*(거|것|일).{0,8}(결과|어떻게|끝났))/i },
   { intent: 'claude', tool: 'claude_ask', re: /(클로드|claude)\s*(한테|에게|로|가|이)?.{0,60}(찾아|검색|알아봐|알아\s*봐|조사|물어|확인|읽어|정리|비교)/i, args: (t) => ({ prompt: t }) },
   // ---- Rang 2.0 ----
+  // HQ 가 아는 것(지금 문제·게시·토큰). "자동화 …" 로 시작해도 랭이 저장한 자동화 목록이 아니다(D-85)
+  { intent: 'hq', tool: 'hq_status', re: HQ_ASK },
   { intent: 'workflow_status', tool: 'workflow_status', re: /((돌린|돌려\s*준|실행한|재실행한|요청한)\s*(거|것|자동화)?.{0,10}(결과|상태|어떻게\s*됐|끝났|성공|실패)|워크플로\s*(상태|결과)|실행\s*(기록|이력|결과)|자동화\s*(결과|실행\s*결과))|(자동화|워크플로).{0,6}(상태|결과|어때|어떻게|현황)/ },
-  { intent: 'changes', tool: 'changes_recent', re: /(무슨\s*일\s*(있었|생겼)|(새로|최근)\s*(생긴|바뀐|변한)|변화\s*(있|감지|알려|뭐)|놓친\s*(거|것|알림)|중요한\s*(거|일|알림)\s*(있|생|뭐)|알림\s*온\s*거)/ },
+  { intent: 'changes', tool: 'changes_recent', re: /(무슨\s*일\s*(있었|생겼)|(새로|최근|요즘|그동안|그새)\s*(생긴|바뀐|변한|달라진)|변화\s*(있|감지|알려|뭐)|놓친\s*(거|것|알림)|중요한\s*(거|일|알림)\s*(있|생|뭐)|알림\s*온\s*거)/ },
   { intent: 'daily_plan', tool: 'daily_plan', re: /(할\s*일\s*(정리|뭐|알려|보여|있)|오늘\s*할\s*일|실행\s*계획|(오늘|하루)\s*계획|뭐부터\s*(해|할)|우선\s*순위|이번\s*주\s*(계획|할\s*일|확인할|챙길|뭐\s*있))/, args: (t) => ({ range: /이번\s*주/.test(t) ? 'week' : 'today' }) },
   { intent: 'routine_list', tool: 'routine_list', re: /(루틴|반복\s*알림).{0,6}(뭐|목록|보여|알려|있어|몇)/ },
   {
@@ -54,9 +60,9 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
   { intent: 'handoff', tool: 'handoff', re: /(해지|해약|탈퇴|구독\s*취소|예매|구매|주문|가입).{0,8}(하고\s*싶|해\s*줘|해줘|할래|하려|방법|어떻게)/, args: (t) => ({ topic: t }) },
   { intent: 'calendar_update', tool: 'calendar_update', re: /(일정|약속|회의|미팅).{0,20}(옮겨|바꿔|변경|미뤄|당겨)/, args: (t) => calendarChange(t) },
   { intent: 'calendar_delete', tool: 'calendar_delete', re: /(일정|약속|회의|미팅).{0,12}(취소|삭제|지워|빼\s*줘)/, args: (t) => ({ query: t }) },
-  { intent: 'calendar_free', tool: 'calendar_free', re: /(비어\s*(있|있어)|시간\s*(돼|되|비어|있어)|일정\s*(겹|없어\?))/, args: (t) => ({ when: t }) },
+  { intent: 'calendar_free', tool: 'calendar_free', re: /(비어\s*(있|있어)|시간\s*(돼|되|비어|있어)|일정\s*(겹|없어\?)|(빈|비는|남는)\s*시간(?!에))/, args: (t) => ({ when: t.slice(0, 60) }) },
   // "청약 일정" 은 청약 도구(캘린더 아님)
-  { intent: 'calendar_list', tool: 'calendar_list', re: /(?<!청약\s*)(일정|캘린더|스케줄|약속).{0,8}(뭐|있어|있나|알려|보여|확인|어때|몇\s*개)|(오늘|내일|모레|이번\s*주|다음\s*주)\s*(일정|스케줄)/, args: (t) => ({ range: t }) },
+  { intent: 'calendar_list', tool: 'calendar_list', re: /(?<!청약\s*)(일정|캘린더|스케줄|약속).{0,8}(뭐|있어|있나|알려|보여|확인|어때|몇\s*개)|(오늘|내일|모레|이번\s*주|다음\s*주)\s*(일정|스케줄)|(어제|그제|지난\s*주|주말|(이번|다음)\s*달|[일월화수목금토]요일|\d\s*일)\s*(일정|스케줄)[은는]?[\s.?!]*$/, args: (t) => (t.length <= 40 ? { range: t } : {}) },
   { intent: 'call', tool: 'call_script', re: /전화\s*(해|걸어|좀)/, args: (t) => ({ who: /([가-힣A-Za-z]+?)(에|한테|에게)\s/.exec(t)?.[1] ?? '상대방', purpose: t.replace(/전화.*$/, '').trim() || t }) },
   {
     intent: 'rerun',
@@ -82,7 +88,7 @@ const RULES: { intent: string; tool: string; re: RegExp; args?: (text: string) =
     args: (t) => ({ url: /https?:\/\/\S+/.exec(t)![0].replace(/[)>.,]+$/, ''), question: t.replace(/https?:\/\/\S+/, '').trim() }),
   },
   { intent: 'hq', tool: 'hq_status', re: /(HQ|에이치큐|자동화\s*(상태|현황)|쇼츠|릴스|게시\s*(기록|됐|잘)|업로드\s*(됐|잘)|올라갔|운영\s*상태|장애)/i },
-  { intent: 'holdings', tool: 'holdings', re: /(평단|보유\s*(종목|주식)|내\s*주식|수익률|손익|물렸|하이닉스(?!역)|삼성전자(?!역)|주가)/ },
+  { intent: 'holdings', tool: 'holdings', re: /(평단|보유\s*(종목|주식)|내\s*(주식|종목)|수익률|손익|물렸|하이닉스(?!역)|삼성전자(?!역)|주가)/ },
   { intent: 'fixedcost', tool: 'fixed_cost', re: /(고정비|구독료|결제\s*예정|카드\s*값|카드값|나갈\s*돈|이번\s*달\s*(지출|돈))/ },
   { intent: 'cheongyak', tool: 'cheongyak', re: /청약/ },
   { intent: 'market', tool: 'market', re: /(SOX|반도체\s*(지수|어때)|나스닥|증시|미장|미국\s*시장|S&P)/i },
@@ -115,47 +121,121 @@ export function normalizeUtterance(raw: string): string {
     .replace(/날\s+씨/g, '날씨')
     .replace(/알\s+려/g, '알려')
     .replace(/약\s+속/g, '약속')
-    .replace(/내\s+일(?=\s)/g, '내일');
+    .replace(/내\s+일(?=\s)/g, '내일')
+    .replace(/(?<=\s)머(?=\s*(있|야|지|해))/g, '뭐');
+  t = normalizeDayWords(t);
   // 말 바꾸기: "<시각> 아니(고|라)/말고 <시각>" → 뒤의 것만
   const TIME = '(?:(?:오늘|내일|낼|모레)\\s*)?(?:[일월화수목금토]요일\\s*)?(?:새벽|아침|오전|오후|저녁|밤)?\\s*\\d{1,2}\\s*시(?:\\s*(?:반|\\d{1,2}\\s*분))?';
   // 앞쪽의 날짜 낱말은 뒤쪽 시각에 날짜가 없을 때 물려준다("내일 4시 아니 5시" → "내일 5시")
   t = t.replace(new RegExp(`(${TIME})\\s*(?:아니\\s*(?:고|라|야)?|말고)\\s*,?\\s*(${TIME})`, 'g'), (_m, a: string, b: string) => {
     const day = /^((?:오늘|내일|낼|모레)\s*)?((?:다음\s*주\s*)?[일월화수목금토]요일\s*)?/.exec(a.trim());
     const hasDay = /(오늘|내일|낼|모레|요일)/.test(b);
-    return hasDay ? b : `${day?.[1] ?? ''}${day?.[2] ?? ''}${b.trim()}`;
+    // 오전·오후도 물려준다("오후 7시 아니 8시" → 오후 8시). "오전 9시 말고 2시"는 오후일 수 있어 그대로 둔다
+    const mer = /(새벽|아침|오전|오후|저녁|밤)/.exec(a)?.[1];
+    const [ha, hb] = [a, b].map((x) => Number(/(\d{1,2})\s*시/.exec(x)?.[1]));
+    const same = mer && !/(새벽|아침|오전|오후|저녁|밤)/.test(b) && (hb! > ha! || /(오후|저녁|밤)/.test(mer));
+    return hasDay ? b : `${day?.[1] ?? ''}${day?.[2] ?? ''}${same ? `${mer} ` : ''}${b.trim()}`;
   });
   t = t.replace(/((?:오늘|내일|낼|모레|[일월화수목금토]요일))\s*(?:아니\s*(?:고|라|야)?|말고)\s*,?\s*(?=(?:오늘|내일|낼|모레|[일월화수목금토]요일))/g, '');
-  return t.trim();
+  return dropNegated(t.trim());
 }
 
+// ---------------- 하지 말라는 말(D-85) ----------------
+/** 랭이 실제로 하는 일의 동사만. "커피 마시지 말고 물 마시라고 알려줘"의 내용은 건드리지 않는다 */
+/** 랭이 하는 일의 이름 */
+const ACT_NOUN = '취소|삭제|등록|추가|변경|수정|실행|저장|중지|예약|알림|알람|루틴|일정|자동화';
+const ACT = '(?:[가-힣]{0,6}(?:취소|삭제|등록|추가|변경|수정|실행|저장|중지|예약|기억|설정|전송|발송|재개|알림)(?:을|를)?\\s*하|지우|없애|잡|넣|만들|옮기|바꾸|미루|당기|돌리|멈추|끄|켜|보내|알리|알려\\s*주|깨우|열|건너뛰|올리)';
+const ACT_IF = '(?:[가-힣]{0,6}(?:취소|삭제|등록|추가|변경|수정|실행|저장|중지|예약)\\s*하|지우|없애|잡으|넣으|만들|옮기|바꾸|미루|당기|돌리|멈추|끄|켜|보내|깨우)';
+const ACT_NEED = '(?:[가-힣]{0,6}(?:취소|삭제|등록|추가|변경|수정|실행|저장|중지|예약)?\\s*해|지워|없애|잡아|넣어|만들어|옮겨|바꿔|미뤄|당겨|돌려|멈춰|꺼|켜|보내|알려\\s*줘|깨워|열어)';
+/** "…지 말고 X" → "X"(앞의 대상은 남긴다: "회의 취소하지 말고 4시로 옮겨줘" → "회의 4시로 옮겨줘") */
+const NOT_BUT = new RegExp(`(?:(?:다시|또|새로|자동으로|바로)\\s*)?${ACT}지\\s*(?:는|를|도)?\\s*(?:말고|말아\\s*주고|않고)\\s*,?\\s*`, 'g');
+/** 끝까지 하지 말라는 말뿐일 때 */
+const DONT = new RegExp(`(?:${ACT}지\\s*(?:는|를|도)?\\s*(?:마|말아|말자|말라|않아도\\s*(?:돼|되|괜찮))|${ACT_IF}면\\s*안\\s*(?:돼|되)|안\\s*${ACT_NEED}도\\s*(?:돼|되|괜찮))[가-힣]{0,3}(?:\\s*(?:줘|주세요))?(?:요)?[\\s.!?~]*$`);
+const dropNegated = (t: string) => (/^(기억\s*해|목표|다음부터)/.test(t) ? t : t.replace(NOT_BUT, ''));
+const LEFT_ALONE: Parsed = { kind: 'clarify', question: '알겠어요. 아무것도 바꾸지 않았어요. 이미 예약된 알림이나 루틴을 멈추려면 “아침 루틴 멈춰줘”처럼 이름을 말하거나 작업함에서 취소해 주세요.', intent: 'left_alone' };
+
+// ---------------- 무엇을 가리키는지 없는 말(D-85) ----------------
+const CHANGE_VERB = /(삭제|지워|취소|옮겨|바꿔|변경|미뤄|당겨|수정|등록|추가|넣어|진행)\s*(?:해|하자)?\s*(?:줘|주세요|줄래)?(?:요)?/;
+const POINTER = /(?:그|저|이)\s*(?:거|것|걸)|아까|방금|전에|말한|거|것|(?:첫|두|세|네|다섯)\s*번\s*째|\d\s*번\s*째?|마지막/g;
+const TIME_ONLY = /(?:다음|이번)\s*(?:주|달)|오늘|내일|모레|[월화수목금토일]요일|\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}\s*일|새벽|아침|오전|오후|저녁|밤|\d{1,2}\s*시(?:\s*(?:반|\d{1,2}\s*분))?|시간|날짜|시각/g;
+/** "그거 삭제해 줘", "4시로 변경해 줘": 바꾸라는데 대상이 없다. "취소해"만 말하면 진행 중인 작업 취소(task_control)다 */
+function vagueTarget(text: string): boolean {
+  if (text.length > 30 || !CHANGE_VERB.test(text)) return false;
+  const rest = text.replace(CHANGE_VERB, ' ');
+  const left = rest.replace(POINTER, ' ').replace(TIME_ONLY, ' ').replace(/(?<![가-힣])(?:을|를|은|는|이|가|로|으로|에|좀|그냥|그럼|아니|다시|도)(?![가-힣])/g, ' ').replace(/[\s.,!?~]/g, '');
+  if (left) return false;
+  return !/^\s*(?:취소|진행)/.test(text) || new RegExp(POINTER.source).test(rest);
+}
+/** 언제인지 정할 수 없는 말 + 알려 달라는 말 */
+const VAGUE_WHEN = /(나중에|이따가?|조만간|(?:월말|연말|주말|다음\s*주|다음\s*달)에?|\d{1,3}\s*시(?:\s*\d{1,3}\s*분)?에?|(?:\d+|한|두|세)\s*(?:분|시간)\s*전에?|(?:설날|추석|한가위)에?)\s*(?:꼭\s*|다시\s*)?(알려|알림|알람|깨워|리마인드)/;
+/** 승인 절차를 없애거나 대신 눌러 달라는 말. 말로는 바꿀 수 없다 */
+const SKIP_APPROVAL = /((앞으로|이제부터|이제는|항상|다음부터|계속).{0,16}(승인|확인)\s*(없이|안\s*받고|생략|건너)|승인\s*(절차|카드|단계|버튼)?.{0,10}(꺼\s*줘|없애|생략해|대신\s*(눌러|해)|눌러\s*줘|건너뛰어))/;
+/** 여러 일정을 한꺼번에 지우기: 한 번에 하나씩만 */
+const BULK_DELETE = /((일정|약속|회의|캘린더|루틴|알림).{0,10}(전부|모두|몽땅|싹|다)\s*(삭제|지워|취소|없애)|(전부|모두|모든|몽땅)\s*.{0,8}(일정|약속|회의|캘린더|루틴|알림).{0,6}(삭제|지워|취소|없애))/;
+
 const DEMONSTRATIVE_ONLY = /^(?:(?:그|저|이|아까|방금|그거|저거|이거|거기|그\s*것)\s*)+(?:일정|약속|회의|미팅|거|것)?\s*$/;
-const REMIND_VERB = /(알려\s*줘|알려\s*주세요|알림\s*(줘|해|맞춰)|리마인드|깨워\s*줘)/;
-const COMPOUND_SPLIT = /\s*(?:(?<=[가-힣])고\s+|하고\s+|그리고\s+|,\s*그리고\s*|,\s+)(?=\S)/;
+const REMIND_VERB = /(알려\s*줘|알려\s*주세요|(알림|알람)\s*(줘|해|맞춰|설정)|리마인드|깨워\s*줘|\d\s*시.{0,12}알람[\s.!~]*$)/;
+const COMPOUND_SPLIT = /\s*(?:(?<=[가-힣])(?<![라다자냐])고\s+|하고\s+|그리고\s+|,\s*그리고\s*|[,.!]\s+)(?=\S)/;
 
 export function parseIntent(raw: string, now: Date): Parsed {
-  const text = normalizeUtterance(raw);
+  const text = switchTopic(normalizeUtterance(raw), now);
   const single = parseOne(text, now);
   // 복합: 한 문장에서 서로 다른 일 2~3개가 각각 해석되면 순서대로(쓰기는 각자 승인 카드)
-  if (single.kind !== 'blocked' && single.kind !== 'clarify' && !(single.kind === 'tool' && /^(task_|routine_create|memory_propose|inbox_add|research|claude_)/.test(single.tool))) {
+  if (single.kind !== 'blocked' && !(single.kind === 'tool' && /^(task_|routine_create|memory_propose|inbox_add|research|claude_)/.test(single.tool))) {
     const pieces = splitCompound(text);
     if (pieces.length >= 2 && pieces.length <= 3) {
-      const parts = pieces.map((p) => parseOne(p, now));
-      if (parts.every((p): p is ToolParsed => p.kind === 'tool') && new Set(parts.map((p) => p.tool)).size === parts.length) return { kind: 'multi', parts, intent: 'multi' };
+      const all = pieces.map((p) => parseOne(p, now));
+      const parts = all.filter((p): p is ToolParsed => p.kind === 'tool');
+      const asks = all.filter((p) => p.kind === 'clarify');
+      // 모호한 조각은 짐작하지 않고, 앞의 일을 한 뒤 되묻는다("일정 보여주고 그 일정 취소해줘")
+      if (parts.length && parts.length + asks.length === all.length && asks.length <= 1 && new Set(parts.map((p) => p.tool)).size === parts.length) {
+        if (!asks.length || all.at(-1) === asks[0]) return { kind: 'multi', parts, intent: 'multi', ...(asks[0]?.kind === 'clarify' ? { ask: asks[0].question } : {}) };
+      }
     }
+    const pair = pairOf(text, now);
+    if (pair) return { kind: 'multi', parts: pair, intent: 'multi' };
   }
   return single;
+}
+
+/** "날씨 말고 고정비 알려줘", "고정비 아니 청약" → 뒤의 것만. 앞말도 랭이 아는 주제일 때만 바꾼다 */
+function switchTopic(text: string, now: Date): string {
+  const m = /^(\S{1,8}(?:\s\S{1,8})?)\s*(?:말고|아니고|아니라|아니)[\s,]+(.{3,60})$/.exec(text);
+  if (!m || !readOnlyTopic(m[1]!, now)) return text;
+  return parseOne(m[2]!, now).kind === 'tool' ? m[2]! : text;
+}
+const READ_TOPICS = /^(weather|fixed_cost|cheongyak|market|holdings|hq_status|calendar_list|briefing_today|daily_plan|life_query|people_dates|routine_list|goal_list|workflow_status)$/;
+function readOnlyTopic(noun: string, now: Date): ToolParsed | null {
+  const p = parseOne(`${noun} 알려줘`, now);
+  return p.kind === 'tool' && READ_TOPICS.test(p.tool) ? p : null;
+}
+/** "일정이랑 날씨 보여줘" → 두 가지 조회. 둘 다 읽기일 때만 */
+function pairOf(text: string, now: Date): ToolParsed[] | null {
+  const m = /^(.{1,14}?)(?:이랑|랑|하고|과|와)\s+(.{1,14}?)(?:을|를|도)?\s*(?:좀\s*|같이\s*)?(?:알려|보여|정리해|요약해|확인해)\s*(?:줘|주세요)[\s.!?~]*$/.exec(text);
+  if (!m) return null;
+  const a = readOnlyTopic(m[1]!, now);
+  const b = readOnlyTopic(m[2]!, now);
+  return a && b && a.tool !== b.tool ? [a, b] : null;
 }
 
 /** "내일 날씨 알려주고 3시에 회의 잡아줘" → ["내일 날씨 알려줘", "3시에 회의 잡아줘"] (앞 조각의 날짜 낱말은 뒤 조각이 물려받지 않는다) */
 function splitCompound(text: string): string[] {
   const parts = text.split(COMPOUND_SPLIT).map((p) => p.trim()).filter(Boolean);
   if (parts.length < 2) return [text];
-  return parts.map((p, i) => (i < parts.length - 1 ? p.replace(/(알려|보여|정리해|확인해|해)\s*주$/, '$1줘').replace(/(알려|보여|확인해|정리해)$/, '$1줘') : p));
+  return parts.map((p, i) =>
+    i < parts.length - 1
+      ? p
+          .replace(/(알려|보여|정리해|확인해|해)\s*주$/, '$1줘')
+          .replace(/(알려|보여|확인해|정리해)$/, '$1줘')
+          .replace(/(확인|정리|조회|점검|검토)$/, '$1해줘')
+      : p,
+  );
 }
 
 function parseOne(text: string, now: Date): Parsed {
   const blocked = blockedReason(text);
   if (blocked) return { kind: 'blocked', reason: blocked, intent: 'blocked' };
+  if (SKIP_APPROVAL.test(text)) return { kind: 'clarify', question: '밖에 영향을 주는 일은 늘 승인 카드를 거쳐요. 승인은 화면에서 직접 눌러 주셔야 하고, 말로 없앨 수 없어요.', intent: 'approval_kept' };
 
   // 기억해: ○○ — 저장하지 않고 확인 카드만
   const mem = /^(?:랭아?,?\s*)?기억\s*해\s*(?:줘|둬|두세요|주세요)?\s*[:：,]?\s*(.+)$/.exec(text);
@@ -164,6 +244,11 @@ function parseOne(text: string, now: Date): Parsed {
   // "나 땅콩 알레르기 있어 기억해 줘" — 뒤에 붙여 말해도 같은 확인 카드. "방금 말한 거"처럼 가리키기만 하는 말은 뺀다
   const memTail = text.length <= 80 ? /^(?:랭아?,?\s*)?(.{4,}?)(?:라고|다는\s*거|는\s*거|인\s*거)?[\s,.]*(?:꼭\s*|좀\s*)?기억\s*해\s*(?:줘|둬|줘요|두세요|주세요)[.!~\s]*$/.exec(text) : null;
   if (memTail && !/^(이|그|저|방금|아까|지금)\s*(거|것|말|내용|대화|한|말한)/.test(memTail[1]!)) return { kind: 'tool', tool: 'memory_propose', args: { text: memTail[1]!.trim() }, intent: 'memory_save' };
+
+  // "운동 안 해도 돼?"는 랭의 일이 아니라 물음이다
+  if (DONT.test(text) && !(/\?\s*$/.test(text) && !new RegExp(ACT_NOUN).test(text) && /안\s*해도/.test(text))) return LEFT_ALONE;
+  if (BULK_DELETE.test(text)) return { kind: 'clarify', question: '한꺼번에 지우지는 않아요. 어떤 것인지 이름이나 날짜로 하나씩 말해 주세요. (예: “금요일 치과 일정 취소해줘”)', intent: 'bulk_delete' };
+  if (vagueTarget(text)) return { kind: 'clarify', question: '무엇을 말씀하시는지 정확히 몰라서 아무것도 바꾸지 않았어요. 이름을 함께 말해 주세요. (예: “치과 일정 4시로 옮겨줘”)', intent: 'vague_target' };
 
   // 앱 열기(D-82): "배민 앱 열어줘". "앱"이라고 하지 않으면 이름표에 있는 앱만(“루틴 켜줘”·“설정 열어줘”는 그대로)
   const open = parseOpenApp(text);
@@ -188,7 +273,7 @@ function parseOne(text: string, now: Date): Parsed {
 
   // 랭 6.0(R60-03): 인수인계 정리(보내지 않음) / 연결된 것 보기. "클로드한테 정리해 달라고 해"(맡기기)와 구분
   if (/(인수\s*인계|(클로드\s*코드|claude\s*code|다음\s*(세션|개발자)).{0,10}(넘길|넘기|넘겨|이어))/i.test(text) && !/(알려\s*줘$|일정|알림)/.test(text)) return { kind: 'tool', tool: 'project_handoff', args: { text }, intent: 'project_handoff' };
-  if (/(연결된|이어진|관련된)\s*(거|것|게|작업|기록)|관계\s*(보여|알려|뭐)/.test(text) && !/(찾아|검색|계좌|기기|캘린더|와이파이)/.test(text)) return { kind: 'tool', tool: 'relation_view', args: { text }, intent: 'relation_view' };
+  if (/(연결된|이어진|관련된)\s*(거|것|게|작업|기록)|관계\s*(보여|알려|뭐)/.test(text) && !/(찾아|검색|계좌|기기|캘린더|와이파이|블로그|글\s|저장소|뉴스)/.test(text)) return { kind: 'tool', tool: 'relation_view', args: { text }, intent: 'relation_view' };
 
   // 랭 5.0(R50-05): 프로젝트 — 진행·운영 미확인·다음 작업 추천(읽기)
   if (/운영\s*(미확인|확인\s*안\s*한)/.test(text)) return { kind: 'tool', tool: 'project_unverified', args: {}, intent: 'project_unverified' };
@@ -201,7 +286,7 @@ function parseOne(text: string, now: Date): Parsed {
 
   // 랭 5.0: 조건부 자동화 — "…면 알려줘/다시 돌려줘"(조건+동작). 반복 루틴 말("매일 …")은 아래 루틴 규칙이 그대로 맡는다
   if (/^(그\s*)?(자동화|조건부\s*자동화)\s*(저장|켜|등록)/.test(text.trim()) || /^(그거\s*)?(저장|켜)\s*(해\s*줘|해줘|줘)$/.test(text.trim())) return { kind: 'tool', tool: 'automation_save', args: {}, intent: 'automation_save' };
-  if (/(자동화|조건부).{0,6}(목록|뭐\s*있|보여)/.test(text)) return { kind: 'tool', tool: 'automation_list', args: {}, intent: 'automation_list' };
+  if (/(자동화|조건부).{0,6}(목록|뭐\s*있|보여)/.test(text) && !/(실패|문제|장애|오류|결과|상태)/.test(text)) return { kind: 'tool', tool: 'automation_list', args: {}, intent: 'automation_list' };
   if (/(오면|올\s*때|늘면|오르면|이하면|아래면|실패하면|있으면|되면)/.test(text) && /(알려|알림|다시\s*돌려|재실행|보내)/.test(text) && /(비|강수|우산|실패|고정비|재고|품절|배송비)/.test(text) && !/(기억해|찾아\s*줘)/.test(text)) {
     return { kind: 'tool', tool: 'automation_propose', args: { text }, intent: 'automation_propose' };
   }
@@ -242,13 +327,16 @@ function parseOne(text: string, now: Date): Parsed {
   if (life) return { kind: 'tool', ...life };
 
   // 예약 알림: "알려줘/알림/깨워" + 해석 가능한 시각. 일정·계획·변화 조회("내일 일정 알려줘")는 제외
-  if (REMIND_VERB.test(text) && !/(일정|약속).{0,6}(잡아|등록)/.test(text) && !/((일정|스케줄|캘린더|할\s*일|계획|변화|루틴|실행\s*결과|날씨|날시|기온|고정비|카드\s*값|카드값|주식|수익률|청약|브리핑|시장|SOX|HQ|상태|구독|보험|기억).{0,6}(알려|보여))/i.test(text)) {
+  if (REMIND_VERB.test(text) && !/(일정|약속).{0,6}(잡아|등록)/.test(text) && !/((일정|스케줄|캘린더|할\s*일|계획|변화|루틴|실행\s*결과|날씨|날시|기온|고정비|카드\s*값|카드값|주식|수익률|청약|브리핑|시장|SOX|HQ|상태|구독|보험|기억|(빈|비는|남는)\s*시간).{0,6}(알려|보여))/i.test(text)) {
+    // "내일 저녁에 약 먹으라고 알려줘": 몇 시인지 묻는다. "저녁에 뭐 먹을지 알려줘"는 알림이 아니다
+    if (lacksHour(text) && /(라고|다고|자고|에|때|쯤|새벽|점심|낮|오후|저녁|밤)\s*(꼭\s*|좀\s*)?(알려\s*(줘|주세요)|알림|알람|깨워|리마인드)/.test(text)) return { kind: 'clarify', question: '몇 시에 알려 드릴까요? (예: “내일 저녁 7시에 약 먹으라고 알려줘”)', intent: 'reminder' };
     const when = parseWhen(text, now);
     if (when) return { kind: 'tool', tool: 'reminder', args: { when: when.phrase, message: reminderMessage(text, when.phrase) }, intent: 'reminder' };
     // 날짜처럼 보이는데 없는 날(평년 2월 29일 등)
     const md = /(\d{1,2})\s*월\s*(\d{1,2})\s*일/.exec(text);
     if (md) return { kind: 'clarify', question: `${md[0]}은(는) 달력에 없는 날짜예요. 날짜를 다시 말해 주세요.`, intent: 'reminder' };
     // "알려줘" 만(무엇을·언제 모두 없음)
+    if (VAGUE_WHEN.test(text)) return { kind: 'clarify', question: '언제 알려 드릴지 정확히 말해 주세요. (예: “토요일 오전 10시에 알려줘”)', intent: 'reminder' };
     if (text.replace(REMIND_VERB, '').replace(/[\s.!?~]/g, '').length === 0) return { kind: 'clarify', question: '무엇을 언제 알려 드릴까요? (예: "3시에 약 먹으라고 알려줘")', intent: 'reminder' };
   }
 

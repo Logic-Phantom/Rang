@@ -40,7 +40,7 @@ Claude 앱(claude.ai)과 Claude Code 같은 AI 앱에서 랭의 자료를 읽는
 |---|---|---|
 | `today_briefing` | `generatedAt`, `sections[]`(`section`, `ready`, `state`, `lines[]`), `excluded` | 청약 줄에는 관심 단지와 일정이 있다 |
 | `upcoming_events` | `days`, `count`, `events[]`(`title`, `start`, `end`, `allDay`) | **가장 민감하다.** 제목의 사람 이름, 병원, 약속이 그대로 나간다 |
-| `hq_status` | `generatedAt`, `projects[]`(`name`, `status`), `openIncidents[]`(`title`, `severity`, `since`), `recentPublications[]`(`channel`, `title`, `status`, `at`), `expiringTokens[]`(`name`, `expiresAt`) | 프로젝트 이름과 토큰 이름이 나간다. 토큰 값은 없다 |
+| `hq_status` | `generatedAt`, `projects[]`(`name`, `status`), `openIncidents[]`(`title`, `severity`, `since`), `recentPublications[]`(`channel`, `title`, `status`, `at`), `expiringTokens[]`(`name`, `expiresAt`), 게시 기록이 없으면 `publicationNote`(확인되지 않았다는 설명) | 프로젝트 이름과 토큰 이름이 나간다. 토큰 값은 없다 |
 | `rang_tasks` | `scope`, `count`, `tasks[]`(`title`, `status`, `outcome`, `step`, `createdAt`, `completedAt`, `waitingReason`, `result`, `error`, `steps[]`, `withheld`) | 조사 결과 글이 최대 1,500자까지 나간다 |
 | `get_project_handoff` | `project`, `checkedAt`, `markdown`, `truncated`, `unknown[]` | 직접 적은 메모와 저장소·배포 주소가 나간다 |
 | 제안 도구 | `state`, `next`, 알림은 `at` | 저장된 다른 자료는 돌려주지 않는다 |

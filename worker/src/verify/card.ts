@@ -4,7 +4,7 @@ import type { AppDeps, Env } from '../env';
 import { first, run, type Db } from '../lib/db';
 import { argsHash } from '../lib/hash';
 import { featureOn } from '../lib/features';
-import { getEvent } from '../connectors/gcal';
+import { CalendarNotConnected, getEvent, notConnectedText } from '../connectors/gcal';
 
 /** A2·A3 카드의 기본 유효 시간(기존 작업 단계 카드 24시간과 같다) */
 export const CARD_TTL_MS = 24 * 3600_000;
@@ -49,9 +49,9 @@ export async function checkCard(env: Env, deps: AppDeps, cardId: string): Promis
       const e = await getEvent(env, deps, row.target_ref.slice(5));
       if (!e) res = { ok: false, code: 'target_missing', reason: '대상 일정이 그사이 지워져 실행하지 않았어요.', reissue: false };
       else if (row.target_version && e.etag && e.etag !== row.target_version) res = { ok: false, code: 'target_changed', reason: '승인하기 직전에 대상 일정이 바뀌었어요. 바뀐 내용으로 새 카드를 만들었으니 다시 확인해 주세요.', reissue: true };
-    } catch {
-      // 대상을 확인할 수 없으면 실행하지 않는다(덮어쓰기 위험)
-      res = { ok: false, code: 'target_missing', reason: '대상 일정을 다시 확인하지 못해 실행하지 않았어요. 잠시 뒤 다시 승인해 주세요.', reissue: false };
+    } catch (err) {
+      // 대상을 확인할 수 없으면 실행하지 않는다(덮어쓰기 위험). 연결이 끊긴 것이면 기다려도 안 되므로 다시 연결하라고 말한다
+      res = { ok: false, code: 'target_missing', reason: err instanceof CalendarNotConnected ? `실행하지 않았어요. ${notConnectedText(err.reason)}` : '대상 일정을 다시 확인하지 못해 실행하지 않았어요. 잠시 뒤 다시 승인해 주세요.', reissue: false };
     }
   }
   if (!res.ok && res.code !== 'target_missing') {

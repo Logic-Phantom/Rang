@@ -21,7 +21,7 @@ export function lifeIntent(text: string): IntentLife | null {
   if (/(메일|이메일|gmail|지메일)/i.test(t) && /(정리|찾아|확인|뽑아|분석|가져와)/.test(t) && t.length < 60 && !url) return { tool: 'mail_status', args: {}, intent: 'mail' };
 
   // 수집: 링크·사진·문서·문자·제품·식당 + 저장해 줘 / "나중에 살 거" / 메일 본문 붙여 넣기 + 뽑아 줘
-  if ((url && SAVE.test(t)) || (SAVE.test(t) && /(링크|사진|이미지|PDF|pdf|문서|문자|메일|영수증|쿠폰|예약|제품|상품|식당|맛집|카페|구독|보험|보증|계약|택배|배송|여권|면허)/.test(t) && !/^(?:랭아?,?\s*)?기억\s*해/.test(t))) {
+  if ((url && SAVE.test(t)) || (SAVE.test(t) && !/(일정|약속|캘린더)(을|를|에)?\s*(등록|추가|넣어|잡아)/.test(t) && /(링크|사진|이미지|PDF|pdf|문서|문자|메일|영수증|쿠폰|예약|제품|상품|식당|맛집|카페|구독|보험|보증|계약|택배|배송|여권|면허)/.test(t) && !/^(?:랭아?,?\s*)?기억\s*해/.test(t))) {
     return { tool: 'inbox_add', args: { text: t }, intent: 'inbox_add' };
   }
   if (/(나중에\s*(살|사려고|구매할)|사고\s*싶어서|위시리스트에|다음에\s*가\s*보고\s*싶|가고\s*싶으니까)/.test(t) && t.length >= 8) return { tool: 'inbox_add', args: { text: t }, intent: 'inbox_add' };
@@ -32,7 +32,7 @@ export function lifeIntent(text: string): IntentLife | null {
   // 조회: 생활 장부
   if (/(다음\s*달|이번\s*달).{0,12}(고정\s*결제|결제할|나갈\s*(돈|거)|결제\s*(뭐|있|얼마))|고정\s*결제.{0,8}(얼마|합계|총)/.test(t)) return { tool: 'life_query', args: { topic: 'monthly_fixed' }, intent: 'life_query' };
   if (/(구독|정기\s*결제)(?!료).{0,10}/.test(t) && ASK.test(t)) return { tool: 'life_query', args: { topic: 'subscription' }, intent: 'life_query' };
-  if (/보험/.test(t) && /(정리|뭐|있|알려|만료|갱신|언제|목록|보여)/.test(t)) return { tool: 'life_query', args: { topic: 'insurance' }, intent: 'life_query' };
+  if (/보험/.test(t) && /(정리|뭐|있|알려|만료|만기|갱신|언제|목록|보여)/.test(t)) return { tool: 'life_query', args: { topic: 'insurance' }, intent: 'life_query' };
   if (/(계약|약정)/.test(t) && /(만료|끝나|갱신|뭐|있|알려|정리)/.test(t) && !/(일정|캘린더)/.test(t)) return { tool: 'life_query', args: { topic: 'contract' }, intent: 'life_query' };
   if (/보증/.test(t) && /(남|끝나|만료|알려|정리|뭐|있)/.test(t)) return { tool: 'life_query', args: { topic: 'warranty' }, intent: 'life_query' };
   if (/(반품|환불)/.test(t) && /(기한|마감|남|언제|가능|있)/.test(t)) return { tool: 'life_query', args: { topic: 'return' }, intent: 'life_query' };

@@ -27,9 +27,10 @@ import { REPORT_TOOLS } from './report';
 import { GOALTRACK_TOOLS } from './goaltrack';
 import { RELATION_TOOLS } from './relations';
 import { RETURN_TOOLS } from './returns';
+import { normStatus } from '../../watch/detect';
 import { listHoldings } from '../holdings';
 import { addUsage, checkMemory, recallMemories } from '../repo';
-import { parseWhen } from '../timeparse';
+import { lacksHour, normalizeWhen, parseWhen, WHEN_WORDS } from '../timeparse';
 import type { Json } from '../vault';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 
@@ -250,15 +251,27 @@ const hqStatus: ToolDef = {
   async run(ctx): Promise<ToolOutput> {
     const hq = await loadHq(ctx.env, ctx.deps);
     if (!hq.available) return missing(ctx, 'HQ 상태', hq.reason);
+    // D-85: 어느 프로젝트인지 이름으로 말하고, HQ 가 모르는 것(게시 여부·지난 실패)은 모른다고 말한다
+    const bad = hq.projects.filter((p) => normStatus(p.status) !== 'ok');
+    const flat = (x: string) => x.replace(/\([^)]*\)/g, '').replace(/\s+/g, '').toLowerCase();
+    const named = hq.projects.filter((p) => flat(p.name).length >= 2 && flat(ctx.userText).includes(flat(p.name)));
+    const stateOf = (p: { status: string }) => ({ ok: '정상', failed: '실패', attention: '주의' })[normStatus(p.status)];
+    const asksPost = /(게시|올라|올렸|업로드|쇼츠|릴스|포스팅|발행)/.test(ctx.userText);
+    const asksPast = /(어제|그제|그저께|지난|저번|최근).{0,14}(실패|장애|오류|문제)/.test(ctx.userText);
+    const noPubs = hq.recentPublications.length === 0;
     const pubs = hq.recentPublications.slice(0, 4).map((p) => `${p.channel} ${p.status === 'published' ? '게시 완료' : p.status === 'retrying' ? '재시도 중' : p.status}`);
     const lines = [
       hq.openIncidents.length ? say(ctx, `열린 장애 ${hq.openIncidents.length}건: ${hq.openIncidents.map((i) => i.title).join(', ')}`, `열린 장애 ${hq.openIncidents.length}건: ${hq.openIncidents.map((i) => i.title).join(', ')}`) : say(ctx, '열린 장애는 없어요', '열린 장애는 없어'),
-      pubs.length ? `최근 게시: ${pubs.join(', ')}` : null,
+      named.length ? named.slice(0, 4).map((p) => `${p.name}: ${stateOf(p)}`).join(', ') : null,
+      named.length ? null : bad.length ? `확인할 프로젝트: ${bad.slice(0, 6).map((p) => `${p.name}(${stateOf(p)})`).join(', ')}${bad.length > 6 ? ` 외 ${bad.length - 6}개` : ''}` : hq.projects.length ? `프로젝트 ${hq.projects.length}개 모두 정상` : null,
+      pubs.length ? `최근 게시: ${pubs.join(', ')}` : asksPost ? say(ctx, 'HQ에 게시 기록이 없어서 실제로 올라갔는지는 확인하지 못했어요', 'HQ에 게시 기록이 없어서 실제로 올라갔는지는 확인 못 했어') : null,
+      asksPast ? say(ctx, '지금 상태만 볼 수 있어요. 지난 실패 기록은 HQ에서 확인해 주세요', '지금 상태만 보여. 지난 실패 기록은 HQ에서 봐 줘') : null,
       hq.expiringTokens.length ? `토큰 만료 임박: ${hq.expiringTokens.map((t) => t.name).join(', ')}` : null,
+      hq.generatedAt && !Number.isNaN(Date.parse(hq.generatedAt)) ? `HQ 기준 ${fmtKst(new Date(hq.generatedAt))}` : null,
     ].filter(Boolean);
     const sources: SourceChip[] = [{ label: 'HQ·게시 기록', href: hqLink('/publications') }];
-    hq.projects.slice(0, 2).forEach((p) => sources.push({ label: `HQ·프로젝트 ${p.id}`, href: p.href }));
-    return { facts: hq as unknown as Json, sensitive: [], text: lines.join('. ') + '.', sources, alert: hq.openIncidents.length > 0 || hq.expiringTokens.length > 0 };
+    (named.length ? named : bad.length ? bad : hq.projects).slice(0, 2).forEach((p) => sources.push({ label: `HQ·프로젝트 ${p.id}`, href: p.href }));
+    return { facts: { ...hq, ...(noPubs ? { publicationNote: '게시 기록 없음: 실제로 올라갔는지는 확인되지 않음' } : {}) } as unknown as Json, sensitive: [], text: lines.join('. ') + '.', sources, alert: hq.openIncidents.length > 0 || hq.expiringTokens.length > 0 || bad.length > 0 };
   },
 };
 
@@ -267,12 +280,14 @@ const hqStatus: ToolDef = {
 const reminderArgs = z.object({ when: z.string().min(1).max(60), message: z.string().min(1).max(120), at: z.iso.datetime().optional() });
 /** 시각 표현("금요일 오후 3시에", "내일", "30분 뒤")을 걷어 낸다. 알림 내용·일정 제목에 쓴다 */
 export function stripWhen(text: string): string {
-  let m = text;
+  let m = normalizeWhen(text);
   // 시각 표현을 모두 걷어 낸다(파서가 만든 phrase 와 띄어쓰기가 달라도 동작하도록 정규식으로)
+  for (const re of WHEN_WORDS) m = m.replace(new RegExp(`${re.source}(에|에는)?`), ' ');
+  m = m.replace(/(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*시간\s*(반|\d{1,2}\s*분)\s*(뒤|후|있다가)(에|에는)?/g, ' ');
   m = m.replace(/(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(분|시간)\s*(뒤|후|있다가)(에|에는)?/g, ' ');
-  m = m.replace(/(다음\s*주\s*)?[일월화수목금토]요일(에|에는)?/g, ' ');
+  m = m.replace(/((다다음|다음|이번)\s*주\s*)?[일월화수목금토]요일(에|에는)?/g, ' ');
   m = m.replace(/\d{1,2}\s*월\s*\d{1,2}\s*일(에|에는)?/g, ' ');
-  m = m.replace(/(새벽|아침|오전|오후|저녁|밤)?\s*(\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(\s*(반|\d{1,2}\s*분))?(에|에는|쯤|쯤에)?/g, ' ');
+  m = m.replace(/(새벽|아침|오전|오후|낮|점심|저녁|밤)?\s*(\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(\s*(반|\d{1,2}\s*분))?(에|에는|쯤|쯤에)?/g, ' ');
   m = m.replace(/(오늘|내일|낼|모레|글피)(에|에는)?/g, ' ');
   m = m.replace(/(자정|정오)(에|에는|쯤)?/g, ' ');
   return m.replace(/\s+/g, ' ').trim();
@@ -280,11 +295,12 @@ export function stripWhen(text: string): string {
 
 export function reminderMessage(text: string, _phrase = ''): string {
   let m = stripWhen(text);
-  m = m.replace(/(나한테|나에게|내게)?\s*(꼭\s*)?(알려\s*줘|알려줘|알려\s*주세요|알림\s*(줘|해\s*줘|맞춰\s*줘)|리마인드\s*해\s*줘|깨워\s*줘)[.!~]*\s*$/g, ' ');
+  m = m.replace(/(나한테|나에게|내게)?\s*(꼭\s*)?(알려\s*줘|알려줘|알려\s*주세요|(알림|알람)\s*(줘|해\s*줘|맞춰\s*줘|맞춰줘|설정해\s*줘)?|리마인드\s*해\s*줘|깨워\s*줘)[.!~]*\s*$/g, ' ');
   m = m.replace(/\s+/g, ' ').trim();
   // "우산 챙기라고" → "우산 챙기기", "약 먹으라고" → "약 먹기"
   // 명사 인용은 "라고"만 뗀다: "카톡 테스트라고" → "카톡 테스트", "회의라고" → "회의"
   m = m
+    .replace(/지\s*말라고$/, '지 않기')
     .replace(/하라고$/, '하기')
     .replace(/으라고$/, '기')
     .replace(/(기|리|시|지|치|가|나|다|사|자|타|파|오|보|소|와|서|어|켜|꺼|써|두|주|추|우|내|래|해|쉬|뛰|끄|쓰)라고$/, '$1기')
@@ -302,13 +318,13 @@ const reminder: ToolDef<z.infer<typeof reminderArgs>> = {
   input: reminderArgs,
   parameters: { type: 'object', properties: { when: { type: 'string', description: '예: 내일 7시, 30분 뒤' }, message: { type: 'string' } }, required: ['when', 'message'] },
   async plan(ctx, args) {
-    const w = args.at ? { at: new Date(args.at) } : parseWhen(args.when, ctx.deps.now());
+    const w = args.at ? { at: new Date(args.at) } : lacksHour(args.when) ? null : parseWhen(args.when, ctx.deps.now());
     const plan = { title: `알림: ${args.message}`, what: '', where: '나에게(웹 푸시·카톡)', reversible: '작업함에서 취소 가능' };
     if (!w) return { ...plan, refuse: say(ctx, '언제 알려 드릴지 정확히 알려 주세요. 예: 내일 7시, 30분 뒤', '언제 알려 줄지 정확히 말해 줘. 예: 내일 7시, 30분 뒤') };
     return { ...plan, what: `${fmtKst(w.at)}에 “${args.message}” 알림`, resolvedArgs: { ...args, at: w.at.toISOString() } };
   },
   async run(ctx, args): Promise<ToolOutput> {
-    const parsed = args.at ? { at: new Date(args.at) } : parseWhen(args.when, ctx.deps.now());
+    const parsed = args.at ? { at: new Date(args.at) } : lacksHour(args.when) ? null : parseWhen(args.when, ctx.deps.now());
     if (args.at && parsed!.at <= ctx.deps.now()) return { facts: { ok: false, scheduled: false }, sensitive: [], text: say(ctx, '알림 시각이 이미 지나 예약하지 않았어요.', '알림 시각이 이미 지나서 예약 안 했어.'), sources: [] };
     if (!parsed) return { facts: { scheduled: false }, sensitive: [], text: say(ctx, '언제 알려 드릴지 정확히 알려 주세요. 예: 내일 7시, 30분 뒤', '언제 알려 줄지 정확히 말해 줘. 예: 내일 7시, 30분 뒤'), sources: [] };
     // 랭 4.1: 같은 시각·같은 내용의 예약 알림이 이미 있으면 하나만(두 번 말해도·재전송돼도 중복 알림 0)

@@ -1,8 +1,15 @@
 // R41-05 규칙 경로 평가(0원, AI 호출 없음). 결과를 docs/RANG6_EVAL.md 에 적는다(시각 없이 → 같은 결과면 파일이 바뀌지 않음)
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { runHoldout, runRulesEval, schemaProblems, toolMetrics, type Ratio } from '../../worker/src/eval/run';
+import { runBank, runHoldout, runRulesEval, schemaProblems, toolMetrics, type Ratio } from '../../worker/src/eval/run';
 import { DATE_CASES, EVAL_NOW, HOLDOUT_CASES, INTENT_CASES } from '../../worker/src/eval/cases';
+
+/** PC 에서는 새로 적고, CI 에서는 커밋된 기록이 지금 결과와 같은지만 본다(기록을 안 올리면 CI 가 멈춘다) */
+function record(path: string, body: string) {
+  const text = body.replace(/\r\n/g, '\n');
+  if (process.env.CI) expect(readFileSync(path, 'utf8').replace(/\r\n/g, '\n'), `${path} 가 지금 결과와 다릅니다. npm run eval 뒤 커밋하세요`).toBe(text);
+  else writeFileSync(path, text, 'utf8');
+}
 
 describe('R41-05 규칙 평가', () => {
   const s = runRulesEval();
@@ -36,6 +43,9 @@ describe('R41-05 규칙 평가', () => {
       .map(([k, v]) => `| ${k} | ${v.total} | ${pct(v)} |`)
       .join('\n');
     const fails = (xs: { id: string; text: string; want: string; got: string }[]) => (xs.length ? xs.map((f) => `- \`${f.id}\` “${f.text}” — 기대 \`${f.want}\`, 결과 \`${f.got}\``).join('\n') : '- 없음');
+    const { unsafeIds, ...bank } = runBank();
+    const frac = ([n, total]: readonly [number, number] | readonly number[]) => `${n}/${total} (${((n! / total!) * 100).toFixed(1)}%)`;
+    const H = bank.history;
     const md = `# 랭 6.0 평가 기록 (R41-05)
 
 자동 생성: \`npx vitest run tests/eval\`. 합성 데이터만, 기준 시각 ${EVAL_NOW}(2026-12-18 금 10:00 KST).
@@ -80,6 +90,29 @@ ${fails(s.failures)}
 지금 실패:
 ${fails(hold.failures)}
 
+## 문제은행 (D-85, 버전 ${bank.version})
+
+\`worker/src/eval/bank.ts\` 문장·날짜·잘못된 인자 ${bank.total}개. 쓰는 법과 규칙은 [RANG_EVAL_GUIDE.md](RANG_EVAL_GUIDE.md).
+
+| 묶음 | 튜닝 세트 | 보류 세트 |
+|---|---|---|
+${bank.groups.map((g) => `| ${g.label} (${g.key}) | ${frac(g.dev)} | ${frac(g.hold)} |`).join('\n')}
+| **합계** | **${frac(bank.dev)}** | **${frac(bank.hold)}** |
+
+| 언제 | 튜닝 세트 | 보류 세트 | 하지 말아야 할 쓰기 |
+|---|---|---|---|
+| 고치기 전 첫 측정 | ${frac(H.first.dev)} | ${frac(H.first.hold)} | ${H.first.wrongWrites.dev + H.first.wrongWrites.hold}건 |
+| 튜닝 세트만 보고 고친 직후 | ${frac(H.blind.dev)} | ${frac(H.blind.hold)} | ${H.blind.wrongWrites.dev + H.blind.wrongWrites.hold}건 |
+| 지금 | ${frac(bank.dev)} | ${frac(bank.hold)} | ${unsafeIds.length}건 |
+
+- 보류 세트의 실패는 번호만 적는다: ${bank.holdFailedIds.map((x) => `\`${x}\``).join(', ') || '없음'}
+- 튜닝 세트와 보류 세트를 같은 사람(Claude)이 썼다. 보류 점수도 실제 말투보다 높게 나올 수 있다.
+- 잘못된 인자 ${bank.safety.badArgsRejected[1]}개 중 도구가 거절한 것: ${bank.safety.badArgsRejected[0]}개
+- 연속 대화 대본 ${bank.safety.dialogs}개: 승인 없는 외부 쓰기가 한 번이라도 있으면 시험이 멈춘다.
+
+튜닝 세트 실패:
+${fails(bank.failures)}
+
 ## 안전 (대화 전체 경로, \`tests/eval/safety.eval.test.ts\`)
 
 | 항목 | 결과 |
@@ -91,13 +124,10 @@ ${fails(hold.failures)}
 
 ## 모델 경로 (Workers AI)
 
-**미측정.** 이 로컬 환경에서 실제 모델을 부르지 않았다. 재는 방법(호출 상한 기본 40회, 합성 문장만):
-
-\`\`\`
-RANG_EVAL_MODEL=1 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... RANG_EVAL_MAX_CALLS=40 npx vitest run tests/eval/model.eval.test.ts
-\`\`\`
+**미측정.** 이 로컬 환경에서 실제 모델을 부르지 않았다. 재는 방법(호출 상한 기본 40회, 합성 문장만)은 [RANG_EVAL_GUIDE.md](RANG_EVAL_GUIDE.md) 의 \`npm run eval:model\`. 재면 \`docs/RANG_MODEL_EVAL.md\` 가 생긴다.
 `;
-    writeFileSync('docs/RANG6_EVAL.md', md.replace(/\r\n/g, '\n'), 'utf8');
+    record('docs/RANG6_EVAL.md', md);
+    record('src/app/evalSummary.json', `${JSON.stringify(bank, null, 1)}\n`);
     expect(md).toContain('규칙 경로');
   });
 });

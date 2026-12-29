@@ -12,7 +12,7 @@ import { getTaskRow, setTaskStatus } from '../agent/repo';
 import { parseWhen } from '../agent/timeparse';
 import { linkEventReminder } from '../agent/tools/eventReminder';
 import { say, type ToolContext } from '../agent/tools/types';
-import { parseFollowUp, vagueShift, type FollowUp } from './followup';
+import { HOUR, parseFollowUp, vagueShift, type FollowUp } from './followup';
 import { clearDialog, DialogConflict, loadDialog, saveDialog } from './store';
 
 export interface DialogReply {
@@ -28,6 +28,8 @@ export interface DialogReply {
 export type MakeCard = (args: Record<string, unknown>, tool: 'calendar_update' | 'calendar_create' | 'calendar_delete') => Promise<{ taskId: string | null; text: string; events: ChatEvent[] }>;
 
 const CAL: SourceChip = { label: 'Google 캘린더·일정', href: null };
+/** 말로 만든 등록 카드에서 온 후보(생활 장부 기록이 아님) */
+const NEW = 'new:';
 const mins = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60}시간` : `${m}분`);
 const when = (iso: string) => fmtKst(new Date(iso));
 const numbered = (list: DialogItem[]) => list.map((e, i) => `${i + 1}. ${e.title} ${e.allDay ? `${e.start.slice(5, 10).replace('-', '/')} 종일` : when(e.start)}`);
@@ -53,6 +55,22 @@ function applyDay(dayText: string, hasTime: boolean, base: Date, now: Date): Dat
   const d = kstParts(p);
   const b = kstParts(base);
   return fromKst(d.y, d.m, d.d, b.h, b.min);
+}
+
+/** 시각만 바꾸기: 날짜는 그대로. 오전·오후를 말하지 않았으면 지금 시각에 가까운 쪽(카드에 적힌 시각을 보고 승인한다) */
+function applyTime(text: string, base: Date): Date | null {
+  const m = /^(새벽|아침|오전|오후|낮|저녁|밤)?\s*(\d{1,2}|[가-힣]+?)\s*시(?:\s*(반|\d{1,2}))?/.exec(text);
+  const h = m ? (HOUR[m[2]!] ?? Number(m[2])) : NaN;
+  const min = m?.[3] === '반' ? 30 : Number(m?.[3] ?? 0);
+  if (!m || !(h >= 0 && h <= 24) || min > 59) return null;
+  const b = kstParts(base);
+  if (m[1]) {
+    const p = parseWhen(`오늘 ${text}`, fromKst(b.y, b.m, b.d, 0, 0));
+    return p?.at ?? null;
+  }
+  const at = (hour: number) => fromKst(b.y, b.m, b.d, hour, min);
+  if (h === 0 || h >= 12) return at(h);
+  return Math.abs(at(h).getTime() - base.getTime()) <= Math.abs(at(h + 12).getTime() - base.getTime()) ? at(h) : at(h + 12);
 }
 
 /**
@@ -133,14 +151,14 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       const t = await getTaskRow(db, state.draft.taskId);
       const eventId = t?.status === 'done' ? /"eventId":"([^"]+)"/.exec(t.result_json ?? '')?.[1] : undefined;
       if (eventId) {
-        const made: DialogItem = { ...item, kind: 'event', ref: `cal:${eventId}`, id: eventId, start: state.draft.start ?? item.start, end: state.draft.end ?? item.end, lifeId: item.id };
+        const made: DialogItem = { ...item, kind: 'event', ref: `cal:${eventId}`, id: eventId, start: state.draft.start ?? item.start, end: state.draft.end ?? item.end, ...(item.id.startsWith(NEW) ? {} : { lifeId: item.id }) };
         // 저장은 이 말을 다 처리한 뒤 한 번만(버전 확인)
         state = { ...state, list: state.list.map((x) => (x.ref === item!.ref ? made : x)), selectedRef: made.ref, draft: null };
         item = made;
       }
     }
     let draft = state.draft && state.draft.ref === item.ref ? state.draft : null;
-    if (state.draft && state.draft.ref !== item.ref && (item.kind === 'slot' || f.remove || f.shiftMin !== null || f.dayText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
+    if (state.draft && state.draft.ref !== item.ref && (item.kind === 'slot' || f.remove || f.shiftMin !== null || f.dayText !== null || f.timeText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
     // 실행이 끝난(또는 거절·만료된) 카드의 초안은 더 이어 붙이지 않는다 — 다음 변경은 지금 원본에서 시작
     if (draft?.taskId) {
       const t = await getTaskRow(db, draft.taskId);
@@ -164,6 +182,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
         if (!d) return { text: say(ctx, `“${f.dayText}”을(를) 날짜로 이해하지 못했어요.`, `“${f.dayText}” 날짜를 못 알아들었어.`), events: [], sources: [], state };
         start = d;
       }
+      if (f.timeText) start = applyTime(f.timeText, start) ?? start;
       if (f.shiftMin !== null) start = new Date(start.getTime() + f.shiftMin * 60_000);
       const end = new Date(start.getTime() + dur);
       const remind = f.remindBeforeMin ?? draft?.remindBeforeMin ?? null;
@@ -178,7 +197,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       const hit = overlaps((await listEvents(ctx.env, ctx.deps, new Date(start.getTime() - day), new Date(end.getTime() + day), { fresh: true })).filter((e) => !e.allDay), start.toISOString(), end.toISOString());
       if (hit.length) return await stop(`${fmtKst(start)}에는 “${hit[0]!.title}” 일정과 겹쳐서 카드를 만들지 않았어요. 다른 시각을 말해 주세요.`, `${fmtKst(start)}에는 “${hit[0]!.title}” 일정이랑 겹쳐서 카드 안 만들었어. 다른 시각을 말해 줘.`);
       await cancelDraftCard(draft);
-      const card = await makeCard({ title: slot.title.slice(0, 80), when: fmtKst(start), start: start.toISOString(), end: end.toISOString(), allDay: false, lifeId: slot.id, ...(remind !== null ? { remindBeforeMin: Math.min(remind, 1440) } : {}) }, 'calendar_create');
+      const card = await makeCard({ title: slot.title.slice(0, 80), when: fmtKst(start), start: start.toISOString(), end: end.toISOString(), allDay: false, ...(slot.id.startsWith(NEW) ? {} : { lifeId: slot.id }), ...(remind !== null ? { remindBeforeMin: Math.min(remind, 1440) } : {}) }, 'calendar_create');
       await save({ list: state.list, selectedRef: slot.ref, draft: card.taskId ? { ref: slot.ref, tool: 'calendar_create', start: start.toISOString(), end: end.toISOString(), remindBeforeMin: remind, taskId: card.taskId } : null, pending: null });
       const text = card.taskId ? say(ctx, `“${slot.title}” ${fmtKst(start)}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정은 없어요. 승인하면 이 시각 그대로 등록할게요.`, `“${slot.title}” ${fmtKst(start)}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정 없어. 승인하면 이 시각 그대로 등록할게.`) : card.text;
       return { text: [text, prevCancelled ? say(ctx, '앞 카드는 취소했어요.', '앞 카드는 취소했어.') : ''].filter(Boolean).join('\n'), events: card.events, sources: [CAL], state };
@@ -207,11 +226,11 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
     }
 
     // 고르기만("두 번째 거")
-    if (f.shiftMin === null && f.dayText === null && f.remindBeforeMin === null) {
+    if (f.shiftMin === null && f.dayText === null && f.timeText === null && f.remindBeforeMin === null) {
       await save({ list, selectedRef: cur.ref, draft, pending: null });
       return { text: [note, say(ctx, `“${cur.title}” ${when(cur.start)}을(를) 골랐어요. 어떻게 바꿀까요?`, `“${cur.title}” ${when(cur.start)} 골랐어. 어떻게 바꿀까?`)].filter(Boolean).join('\n'), events: [], sources: [], state };
     }
-    if (cur.allDay && (f.shiftMin !== null || f.dayHasTime || f.remindBeforeMin !== null)) {
+    if (cur.allDay && (f.shiftMin !== null || f.dayHasTime || f.timeText !== null || f.remindBeforeMin !== null)) {
       return { text: say(ctx, '종일 일정은 날짜만 옮길 수 있어요(예: “목요일로”).', '종일 일정은 날짜만 옮길 수 있어(예: “목요일로”).'), events: [], sources: [], state };
     }
 
@@ -223,6 +242,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       if (!d) return { text: say(ctx, `“${f.dayText}”을(를) 날짜로 이해하지 못했어요.`, `“${f.dayText}” 날짜를 못 알아들었어.`), events: [], sources: [], state };
       start = d;
     }
+    if (f.timeText) start = applyTime(f.timeText, start) ?? start;
     if (f.shiftMin !== null) start = new Date(start.getTime() + f.shiftMin * 60_000);
     const remind = f.remindBeforeMin ?? draft?.remindBeforeMin ?? null;
     const timeChanged = start.toISOString() !== new Date(cur.start).toISOString();
@@ -263,6 +283,46 @@ export async function rememberList(ctx: ToolContext, list: DialogItem[]): Promis
   const draft = live?.draft && keep(live.draft.ref) ? live.draft : null;
   try {
     return await saveDialog(ctx.env.DB, ctx.session, now, { list, selectedRef, draft, pending: null }, live ? live.version : null);
+  } catch (e) {
+    if (e instanceof DialogConflict) return null;
+    throw e;
+  }
+}
+
+/**
+ * 목록 없이 말로 만든 일정 카드도 이어서 고칠 수 있게 기억한다(D-85): "치과 4시로 옮겨줘" → "아니 5시로".
+ * 같은 일정의 앞 카드가 아직 기다리면 취소한다(한 일정에 서로 다른 카드 두 장이 남지 않게).
+ */
+export async function rememberCard(ctx: ToolContext, taskId: string): Promise<{ state: DialogStateDto; replaced: boolean } | null> {
+  const db = ctx.env.DB;
+  if (!ctx.session || !(await featureOn(db, 'dialog'))) return null;
+  const t = await getTaskRow(db, taskId);
+  if (!t || (t.tool !== 'calendar_create' && t.tool !== 'calendar_update' && t.tool !== 'calendar_delete')) return null;
+  const a = JSON.parse(t.plan_json ?? '{}') as { title?: string; eventId?: string; start?: string; end?: string; allDay?: boolean; remindBeforeMin?: number };
+  let item: DialogItem | null = null;
+  if (t.tool === 'calendar_create') {
+    if (a.start && a.end && !a.allDay) item = { ref: `slot:${NEW}${t.id}`, kind: 'slot', id: `${NEW}${t.id}`, title: a.title ?? '일정', start: a.start, end: a.end, allDay: false, etag: null };
+  } else if (a.eventId) {
+    const e = await getEvent(ctx.env, ctx.deps, a.eventId).catch(() => null);
+    if (e) item = { ref: `cal:${e.id}`, kind: 'event', id: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay, etag: e.etag ?? null };
+  }
+  if (!item) return null;
+  const now = ctx.deps.now();
+  const cur = await loadDialog(db, ctx.session, now);
+  const live = cur && !cur.expired ? cur.state : null;
+  let replaced = false;
+  if (live?.draft?.ref === item.ref && live.draft.taskId && live.draft.taskId !== taskId) {
+    const old = await getTaskRow(db, live.draft.taskId);
+    if (old?.status === 'awaiting_approval') {
+      await setTaskStatus(db, now, old.id, 'cancelled');
+      replaced = true;
+    }
+  }
+  const known = live?.list.some((x) => x.ref === item.ref);
+  const list = known ? live!.list.map((x) => (x.ref === item.ref ? item : x)) : [...(live?.list ?? []), item];
+  try {
+    const state = await saveDialog(db, ctx.session, now, { list, selectedRef: item.ref, draft: { ref: item.ref, tool: t.tool, start: a.start ?? null, end: a.end ?? null, remindBeforeMin: a.remindBeforeMin ?? null, taskId }, pending: null }, live ? live.version : null);
+    return { state, replaced };
   } catch (e) {
     if (e instanceof DialogConflict) return null;
     throw e;
