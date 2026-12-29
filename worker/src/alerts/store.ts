@@ -1,6 +1,6 @@
 // R45-04 알림 저장: 같은 원인(cause_key)은 열린 사건 하나로 묶는다(12시간 창). 원문 대신 짧은 근거 줄만 남긴다.
 import { audit } from '../lib/kv';
-import { ALERT_PRIORITIES, type AlertAction, type AlertDto, type AlertKindPrefDto, type AlertPriority, type AlertSourceRef, type AlertStatus } from '../../../shared/alerts';
+import { ALERT_PRIORITIES, type AlertAction, type AlertDto, type AlertKindPrefDto, type AlertPriority, type AlertSourceRef, type AlertStatus, type Via } from '../../../shared/alerts';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
 import { featureOn } from '../lib/features';
@@ -19,6 +19,8 @@ export interface AlertCandidate {
   priority?: AlertPriority;
   /** 사건 제목(여러 원본이 묶일 때 쓰는 공통 제목) */
   incidentTitle?: string;
+  /** 모닝브리핑·HQ 카톡으로 이미 오는 내용이면 앱 안에만 남긴다(D-84) */
+  via?: Via;
 }
 
 type StoredState = AlertStatus | 'in_progress';
@@ -99,7 +101,7 @@ export interface Raised {
 export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promise<Raised> {
   const pref = await kindPref(env, c.kind);
   const pri: AlertPriority = pref.priority ?? c.priority ?? DEFAULT_PRIORITY[c.kind] ?? 'P2';
-  const src: AlertSourceRef = { kind: c.kind, ref: c.ref ?? null, title: c.title.slice(0, 120), detail: c.detail?.slice(0, 200) ?? null, at: now.toISOString() };
+  const src: AlertSourceRef = { kind: c.kind, ref: c.ref ?? null, title: c.title.slice(0, 120), detail: c.detail?.slice(0, 200) ?? null, at: now.toISOString(), ...(c.via ? { via: c.via } : {}) };
   const cur = await first<Row>(env.DB, `SELECT * FROM alert_items WHERE cause_key = ? AND status IN ('open','snoozed')`, c.causeKey);
   if (cur && now.getTime() - new Date(cur.last_at).getTime() > INCIDENT_WINDOW_MS) {
     // 오래 떨어진 같은 원인은 다른 사건: 앞 사건을 닫는다
@@ -116,6 +118,8 @@ export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promis
     const takeover = curAppOnly && !appOnly;
     const merged = appOnly && !curAppOnly ? cur.priority : takeover ? pri : higher(cur.priority, pri);
     const escalated = takeover || merged !== cur.priority;
+    // 다른 카톡으로 이미 온 소식이 붙어 중요도가 올랐다고 다시 보내지 않는다
+    const resend = escalated && !c.via;
     // 보냈는데 아무 조치 없이 같은 원인이 또 왔다 = 무시(발송 실패와 구분: delivery_error 가 있으면 세지 않는다)
     const ignored = !appOnly && cur.delivered_at && !cur.delivery_error && same >= 0 ? cur.ignored_count + 1 : cur.ignored_count;
     const final: AlertPriority = !escalated && ignored >= IGNORE_DEMOTE_AFTER && (merged === 'P2' || merged === 'P1') && !pref.priority ? 'P3' : merged;
@@ -132,12 +136,12 @@ export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promis
       now.toISOString(),
       ignored,
       c.dueAt ?? null,
-      escalated ? 1 : 0,
+      resend ? 1 : 0,
       cur.id,
     );
     // 새 근거가 왔으므로 인박스에서 다시 읽지 않은 것으로 둔다(D-67)
     if (await featureOn(env.DB, 'ops').catch(() => false)) await run(env.DB, `UPDATE alert_items SET read_at = NULL WHERE id = ?`, cur.id);
-    return { id: cur.id, created: false, needsDelivery: escalated };
+    return { id: cur.id, created: false, needsDelivery: resend };
   }
   const id = newId('alr');
   await run(
@@ -154,7 +158,7 @@ export async function raiseAlert(env: Env, now: Date, c: AlertCandidate): Promis
     now.toISOString(),
     now.toISOString(),
   );
-  return { id, created: true, needsDelivery: true };
+  return { id, created: true, needsDelivery: !c.via };
 }
 
 /** 원인 ID 에 날짜가 있는 알림이 더는 볼 필요가 없어졌는가. 결제는 그날이 지나면, 저녁 정리와 시장 변동은 다음 날까지 보여 주고 닫는다.

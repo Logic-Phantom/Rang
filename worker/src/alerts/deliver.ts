@@ -10,7 +10,7 @@ import { lifeForKakao } from '../life/kakaoDetail';
 import type { AlertSourceRef } from '../../../shared/alerts';
 import type { KakaoItem } from '../notify/kakaoText';
 import { getNotifyPrefs, isQuietHour, notifyMe } from '../notify/notify';
-import { APP_ONLY_KINDS, BUNDLE_INTERVAL_MS, decide } from './policy';
+import { APP_ONLY_KINDS, BUNDLE_INTERVAL_MS, decide, SENDABLE_SQL } from './policy';
 import { closeStaleAlerts, EXPLICIT_KINDS, getAlertRow, kindPref, logTransition, raiseAlert, type AlertCandidate } from './store';
 
 const BUNDLE_KEY = 'alerts.last_bundle_at';
@@ -98,7 +98,9 @@ export async function deliverAlerts(env: Env, deps: AppDeps): Promise<AlertDeliv
       await logTransition(env, now, r.id, 'snoozed', 'resolved', 'system', st === 'expired' ? '마감이 지남' : '원인이 해결됨');
       rep.closed++;
     } else {
-      await run(env.DB, `UPDATE alert_items SET status = 'open', snooze_until = NULL, delivered_at = NULL WHERE id = ?`, r.id);
+      // 사용자가 다시 알려 달라고 한 것이므로 모닝브리핑·HQ 에서 온 내용이어도 이번에는 보낸다
+      const sources = (JSON.parse(r.source_refs) as AlertSourceRef[]).map((s) => ({ ...s, via: undefined }));
+      await run(env.DB, `UPDATE alert_items SET status = 'open', snooze_until = NULL, delivered_at = NULL, source_refs = ? WHERE id = ?`, JSON.stringify(sources), r.id);
       await logTransition(env, now, r.id, 'snoozed', 'open', 'system', '다시 볼 시각');
       if (await featureOn(env.DB, 'ops').catch(() => false)) await run(env.DB, `UPDATE alert_items SET read_at = NULL WHERE id = ?`, r.id);
       rep.reopened++;
@@ -113,7 +115,7 @@ export async function deliverAlerts(env: Env, deps: AppDeps): Promise<AlertDeliv
   let count = await sentToday(env, now);
   // 랭 5.0(R50-04): 집중·수면·회의·업무 모드 동안 보류(끝날 때 유효한 것만 요약)
   const policy = await modePolicy(env, now);
-  for (const r of await all<Row>(env.DB, `SELECT * FROM alert_items WHERE status = 'open' AND delivered_at IS NULL ORDER BY priority, first_at LIMIT 50`)) {
+  for (const r of await all<Row>(env.DB, `SELECT * FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND ${SENDABLE_SQL} ORDER BY priority, first_at LIMIT 50`)) {
     if (APP_ONLY_KINDS.has(r.kind)) continue;
     if (holds(policy, r.priority, EXPLICIT_KINDS.has(r.kind))) {
       rep.held++;
@@ -157,7 +159,7 @@ export async function nextAlertAt(env: Env, now: Date): Promise<number> {
   const snooze = await first<{ t: string | null }>(env.DB, `SELECT MIN(snooze_until) AS t FROM alert_items WHERE status = 'snoozed'`);
   let t = snooze?.t ? new Date(snooze.t).getTime() : Infinity;
   const policy = await modePolicy(env, now);
-  const pending = (await all<{ priority: string; kind: string }>(env.DB, `SELECT priority, kind FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND priority IN ('P0','P1','P2') LIMIT 50`)).filter((p) => !APP_ONLY_KINDS.has(p.kind) && !holds(policy, p.priority, EXPLICIT_KINDS.has(p.kind)));
+  const pending = (await all<{ priority: string; kind: string }>(env.DB, `SELECT priority, kind FROM alert_items WHERE status = 'open' AND delivered_at IS NULL AND priority IN ('P0','P1','P2') AND ${SENDABLE_SQL} LIMIT 50`)).filter((p) => !APP_ONLY_KINDS.has(p.kind) && !holds(policy, p.priority, EXPLICIT_KINDS.has(p.kind)));
   if (pending.length) {
     const prefs = await getNotifyPrefs(env);
     if (isQuietHour(now, prefs) && !pending.some((p) => EXPLICIT_KINDS.has(p.kind) || (p.priority === 'P0' && prefs.criticalAtNight))) t = Math.min(t, quietEndAt(now, prefs.quietEnd).getTime());

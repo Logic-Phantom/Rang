@@ -124,6 +124,7 @@ Agenda(DO 알람 1개) ─► schedule/jobs(일마다 잠금·백오프·격리)
  HQ·브리핑·청약·고정비·시장·시스템 ─► watch/detect.ts ─► change_events(지문 UNIQUE)
                                                                  │  notify: 중요=즉시, 나머지=3시간 묶음,
                                                                  │  조용한 시간·분류 끄기
+                                                                 │  모닝브리핑·HQ 카톡으로 온 것은 앱 안에만(D-84)
                                                                  ▼
  일정·리마인더·승인 대기·기억·루틴 ─► plan/dailyPlan.ts(규칙 점수) ─► "오늘 할 일 정리" · 첫 화면 안부
                                                                           · 루틴(daily_plan)

@@ -39,8 +39,9 @@ describe('R45-04 통합 알림', () => {
     expect(inc.detail).toContain('마지막 수집 2026-12-17'); // 오래된 수치를 오늘 것처럼 말하지 않음
     expect(inc.priority).toBe('P0');
     expect(list.find((a) => a.causeKey === 'hq:project:9')).toBeTruthy();
-    // 사건마다 한 번씩만 보냄(묶인 원본마다 따로 보내지 않음)
-    expect(notes(h)).toHaveLength(2);
+    // 랭이 돌린 실행의 실패가 든 사건만 한 번 보냄. HQ 만 알린 장애는 HQ 카톡으로 오므로 앱 안에만(D-84)
+    expect(notes(h)).toHaveLength(1);
+    expect(notes(h)[0]).toContain('칩플리 장애');
     // 복구(같은 워크플로 성공) → 사건 닫힘
     await recordChange(h.env.DB, NOW, { source: 'workflow:chiply', category: 'workflow', kind: 'run_completed', severity: 'normal', title: '칩플리 완료', ref: 'x2', fingerprint: 'workflow:x2:completed' });
     await deliverPendingChanges(h.env, h.deps);

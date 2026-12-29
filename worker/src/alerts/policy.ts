@@ -73,6 +73,9 @@ export const DEFAULT_PRIORITY: Record<string, AlertPriority> = {
 /** 앱 안에만 보이는 종류(D-67). 중요도를 올려도 푸시·카카오로 보내지 않는다 */
 export const APP_ONLY_KINDS: ReadonlySet<string> = new Set(['health', 'commitment', 'decision']);
 
+/** 밖으로 보낼 근거가 하나라도 있는 알림(SQL 조건). 원본이 모두 모닝브리핑·HQ 카톡으로 이미 온 것(via, D-84)이거나 앱 안 전용이면 앱 안에만 둔다 */
+export const SENDABLE_SQL = `(json_array_length(source_refs) = 0 OR EXISTS (SELECT 1 FROM json_each(source_refs) s WHERE json_extract(s.value, '$.via') IS NULL AND json_extract(s.value, '$.kind') NOT IN (${[...APP_ONLY_KINDS].map((k) => `'${k}'`).join(',')})))`;
+
 export const RANK: Record<AlertPriority, number> = { P0: 0, P1: 1, P2: 2, P3: 3, P4: 4 };
 export const higher = (a: AlertPriority, b: AlertPriority): AlertPriority => (RANK[a] <= RANK[b] ? a : b);
 

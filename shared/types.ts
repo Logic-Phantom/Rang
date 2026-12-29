@@ -1,3 +1,4 @@
+import type { Via } from './alerts';
 import type { Freshness } from './freshness';
 // 프런트·Worker 공용 정의(타입·상수만 — zod 스키마는 shared/schemas.ts, 프런트 번들에 넣지 않음).
 // 문자열 값은 D1에 그대로 저장되므로 바꾸지 않는다.
@@ -235,6 +236,8 @@ export interface ChangeEventDto {
   detectedAt: string;
   notifyState: 'pending' | 'sent' | 'muted' | 'skipped';
   acknowledgedAt: string | null;
+  /** 모닝브리핑·HQ 카톡으로 이미 오는 내용(D-84) */
+  via?: Via | null;
 }
 
 /** 알림 정책(설정 → 알림 정책). 서버가 판단한다. */
@@ -345,6 +348,8 @@ export interface PlanItemDto {
   at: string | null;
   score: number;
   href: string | null;
+  /** 모닝브리핑·HQ 카톡으로 이미 오는 내용. 화면에는 보이고 카톡으로는 보내지 않는다(D-84) */
+  via?: Via | null;
 }
 export interface DailyPlanDto {
   range: 'today' | 'week';

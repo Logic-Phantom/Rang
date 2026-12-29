@@ -9,6 +9,7 @@ import type { AppDeps, Env } from '../env';
 import { all, first, run, type Db } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
 import { fromKst, kstParts, newId } from '../lib/time';
+import { coveredBy } from '../notify/elsewhere';
 import { getNotifyPrefs, isQuietHour, notifyMe } from '../notify/notify';
 
 export interface ChangeInput {
@@ -64,7 +65,7 @@ interface ChangeRow {
   notified_at: string | null;
   acknowledged_at: string | null;
 }
-const toDto = (r: ChangeRow): ChangeEventDto => ({ id: r.id, category: r.category, kind: r.kind, severity: r.severity, title: r.title, detail: r.detail, href: r.href, detectedAt: r.detected_at, notifyState: r.notify_state, acknowledgedAt: r.acknowledged_at });
+const toDto = (r: ChangeRow): ChangeEventDto => ({ id: r.id, category: r.category, kind: r.kind, severity: r.severity, title: r.title, detail: r.detail, href: r.href, detectedAt: r.detected_at, notifyState: r.notify_state, acknowledgedAt: r.acknowledged_at, via: coveredBy(r) });
 
 export async function listChanges(db: Db, opts: { limit?: number; unackedOnly?: boolean; sinceIso?: string } = {}): Promise<ChangeEventDto[]> {
   const where = [opts.unackedOnly ? 'acknowledged_at IS NULL' : '1=1', opts.sinceIso ? 'detected_at >= ?' : '1=1'].join(' AND ');
@@ -120,9 +121,10 @@ export async function deliverPendingChanges(env: Env, deps: AppDeps): Promise<De
       const a = changeToAlert(r, map);
       if (a && 'resolve' in a) await resolveCause(env, now, a.resolve);
       else if (a) await raiseAlert(env, now, a.candidate);
-      // 'sent' = 알림 후보로 넘김(실제 발송·수신 여부는 alert_items 에)
-      await mark([r.id], 'sent');
-      rep.sent++;
+      // 'sent' = 알림 후보로 넘김(실제 발송·수신 여부는 alert_items 에). 모닝브리핑·HQ 카톡으로 이미 온 것은 앱 안에만 남는다
+      const covered = !!coveredBy(r);
+      await mark([r.id], covered ? 'skipped' : 'sent');
+      rep[covered ? 'skipped' : 'sent']++;
     }
     return rep;
   }
@@ -132,7 +134,7 @@ export async function deliverPendingChanges(env: Env, deps: AppDeps): Promise<De
     if (!prefs.categories[r.category]) {
       await mark([r.id], 'muted');
       rep.muted++;
-    } else if (r.severity === 'info' || r.acknowledged_at || now.getTime() - new Date(r.detected_at).getTime() > STALE_MS) {
+    } else if (r.severity === 'info' || coveredBy(r) || r.acknowledged_at || now.getTime() - new Date(r.detected_at).getTime() > STALE_MS) {
       await mark([r.id], 'skipped');
       rep.skipped++;
     } else if (r.severity === 'critical' || r.category === 'workflow') immediate.push(r);
