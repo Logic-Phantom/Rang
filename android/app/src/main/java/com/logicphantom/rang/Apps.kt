@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import org.json.JSONException
+import org.json.JSONObject
 
 /** 설치된 앱 찾기·열기 */
 object Apps {
@@ -22,6 +24,26 @@ object Apps {
             .map { InstalledApp(it.loadLabel(pm).toString(), it.activityInfo.packageName, it.activityInfo.name) }
             .filter { it.pkg != context.packageName }
     }
+
+    /** 말한 것(음성이면 후보 여러 개)에 맞는 앱 */
+    fun resolve(context: Context, said: List<String>): OpenResult = names(context).resolveAny(said, installed(context), taught(context))
+
+    fun find(context: Context, name: String): OpenResult = names(context).find(OpenRequest(name, explicit = true), installed(context), taught(context))
+
+    // ---------------- 직접 골라 알려 준 이름 ----------------
+    private const val TAUGHT = "taught"
+
+    /** 말한 이름 → 앱. 폰 안에만 둔다 */
+    fun taught(context: Context): Map<String, String> = try {
+        Vault.get(context, TAUGHT)?.let { JSONObject(it) }?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } }.orEmpty()
+    } catch (_: JSONException) {
+        emptyMap()
+    }
+
+    fun teach(context: Context, name: String, app: InstalledApp) =
+        Vault.put(context, TAUGHT, JSONObject(taught(context) + (AppNames.key(name) to app.id)).toString())
+
+    fun forgetTaught(context: Context) = Vault.put(context, TAUGHT, null)
 
     /** 앱을 연다. 그새 지워졌거나 막혀 있으면 false */
     fun launch(context: Context, app: InstalledApp): Boolean = start(

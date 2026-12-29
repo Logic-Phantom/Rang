@@ -37,6 +37,23 @@ internal object PlainCipher : TextCipher {
     override fun open(sealed: String) = sealed
 }
 
+/** 홈 화면에 아이콘이 있는 앱이 깔린 것처럼 */
+internal fun installApp(app: Application, label: String, pkg: String) {
+    val info = ActivityInfo().apply {
+        packageName = pkg
+        name = "$pkg.Main"
+        nonLocalizedLabel = label
+        applicationInfo = ApplicationInfo().apply { packageName = pkg; nonLocalizedLabel = label }
+    }
+    val pm = shadowOf(app.packageManager)
+    pm.installPackage(PackageInfo().apply { packageName = pkg; applicationInfo = info.applicationInfo })
+    pm.addOrUpdateActivity(info)
+    pm.addIntentFilterForActivity(
+        ComponentName(pkg, info.name),
+        IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+    )
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "ko-rKR-w411dp-h891dp-xhdpi")
 class FlowTest {
@@ -47,6 +64,7 @@ class FlowTest {
         Vault.cipher = PlainCipher
         Asker.clear(app)
         Api.forget(app)
+        Apps.forgetTaught(app)
         app.showAnswer = true
         install("배달의민족", "com.sampleapp")
         install("카카오톡", "com.kakao.talk")
@@ -55,21 +73,7 @@ class FlowTest {
         while (shadowOf(app).nextStartedService != null) Unit
     }
 
-    private fun install(label: String, pkg: String) {
-        val info = ActivityInfo().apply {
-            packageName = pkg
-            name = "$pkg.Main"
-            nonLocalizedLabel = label
-            applicationInfo = ApplicationInfo().apply { packageName = pkg; nonLocalizedLabel = label }
-        }
-        val pm = shadowOf(app.packageManager)
-        pm.installPackage(PackageInfo().apply { packageName = pkg; applicationInfo = info.applicationInfo })
-        pm.addOrUpdateActivity(info)
-        pm.addIntentFilterForActivity(
-            ComponentName(pkg, info.name),
-            IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
-        )
-    }
+    private fun install(label: String, pkg: String) = installApp(app, label, pkg)
 
     private fun link() = Vault.put(app, "session", JSONObject().put("token", "t").put("csrf", "c").toString())
     private fun open(action: String, text: String? = null) = Robolectric.buildActivity(
@@ -130,6 +134,46 @@ class FlowTest {
         assertEquals(listOf("카카오 열어줘", "어떤 앱을 열까요?", "카카오톡", "카카오뱅크", "앱 말고 랭에게 물어보기"), a.card())
         a.findViewById<ViewGroup>(R.id.buttons).getChildAt(1).performClick()
         assertEquals("com.kakaobank.channel", shadowOf(app).nextStartedActivity.component?.packageName)
+    }
+
+    private fun AskActivity.press(label: String) {
+        val list = findViewById<ViewGroup>(R.id.buttons)
+        (0 until list.childCount).map { list.getChildAt(it) as TextView }.single { it.text.toString() == label }.performClick()
+    }
+
+    @Test
+    fun `영어 이름 앱도 한글로 말하면 열린다`() {
+        install("Chrome", "com.android.chrome")
+        install("KREAM", "com.fstudio.kream")
+        open(AskActivity.TYPE).type("크림열어달라니까")
+        assertEquals("com.fstudio.kream", shadowOf(app).nextStartedActivity.component?.packageName)
+        Robolectric.buildActivity(OpenAppActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.parse("rangwidget://open?app=${Uri.encode("크림")}"))).create()
+        assertEquals("웹앱의 버튼도 같다", "com.fstudio.kream", shadowOf(app).nextStartedActivity.component?.packageName)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test
+    fun `못 알아들은 이름은 목록에서 한 번 고르면 다음부터 바로 열린다`() {
+        link()
+        install("Zx-900", "odd.app")
+        val a = open(AskActivity.TYPE)
+        a.type("회사 메신저 열어줘")
+        assertTrue(a.card().any { it.contains("찾지 못했어요") })
+        assertTrue(a.card().contains("앱 말고 랭에게 물어보기"))
+        assertNull("설명을 글로 답하지 않게 바로 랭에게 보내지 않는다", shadowOf(app).nextStartedService)
+        a.press("폰에 있는 앱에서 고르기")
+        assertTrue(a.card().containsAll(listOf("배달의민족", "카카오톡", "Zx-900")))
+        a.press("Zx-900")
+        assertEquals("odd.app", shadowOf(app).nextStartedActivity.component?.packageName)
+
+        open(AskActivity.TYPE).type("회사 메신저 켜줘")
+        assertEquals("odd.app", shadowOf(app).nextStartedActivity.component?.packageName)
+
+        val setup = Robolectric.buildActivity(SetupActivity::class.java).setup().get()
+        assertEquals(View.VISIBLE, setup.findViewById<View>(R.id.taught).visibility)
+        setup.findViewById<View>(R.id.taught).performClick()
+        assertEquals(View.GONE, setup.findViewById<View>(R.id.taught).visibility)
+        assertTrue(Apps.taught(app).isEmpty())
     }
 
     @Test

@@ -9,7 +9,7 @@ class OpenAppActivity : Activity() {
         super.onCreate(savedInstanceState)
         val name = intent?.data?.getQueryParameter("app")?.trim()?.take(30).orEmpty()
         if (name.isNotEmpty()) {
-            when (val r = Apps.names(this).find(OpenRequest(name, explicit = true), Apps.installed(this))) {
+            when (val r = Apps.find(this, name)) {
                 is OpenResult.Launch -> if (!Apps.launch(this, r.app)) startActivity(AskActivity.openApp(this, name))
                 else -> startActivity(AskActivity.openApp(this, name))
             }

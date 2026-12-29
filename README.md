@@ -31,7 +31,7 @@
 - **글 답변**: 한 글자씩 이어서 나온다. 누르면 바로 다 보인다(D-81).
 - **음성**: 두상 길게 누르기(누르는 동안 받아쓰기, 답은 글로), 앱이 열려 있을 때 웨이크워드 “랭”으로 물으면 음성으로 답(TTS 입 모양 연동). 답한 뒤 8초 동안은 “랭” 없이 이어 말하기, 음성으로 만든 승인 카드는 “승인”/“거절”로 처리(A1~A3, 2분 안, D-26).
 - **PWA**: 홈 화면 설치, 앱 셸 오프라인.
-- **홈 화면 위젯**(안드로이드 앱, 실기기 미확인): 구글 검색 막대처럼 홈 화면에서 말이나 글로 묻고 답을 본다. "배민 앱 열어줘"라고 하면 폰의 앱을 연다. 설치는 [아래](#홈-화면-위젯-안드로이드)(D-82).
+- **홈 화면 위젯**(안드로이드 앱): 구글 검색 막대처럼 홈 화면에서 말이나 글로 묻고 답을 본다. "배민 앱 열어줘"라고 하면 폰의 앱을 연다. 설치는 [아래](#홈-화면-위젯-안드로이드)(D-82).
 
 ## Rang 4.1~6.0
 2026-12-18 원격 D1 에 `0009`~`0012` 를 적용하고 배포했다. 로그인한 운영 화면에서 시험하며 찾은 문제를 고쳐 다시 배포했다(`e060cb8f`). ID 별 상태와 시험은 [RANG6_PROGRESS](docs/RANG6_PROGRESS.md), 운영에서 확인할 것은 [RANG6_OPS_CHECK](docs/RANG6_OPS_CHECK.md), 결정은 [DECISIONS](docs/DECISIONS.md) D-47~D-61.
@@ -119,7 +119,8 @@ npm run dev:demo
 3. **마이크 허용** → **위젯 놓기**. 길게 눌러 크기를 줄이면 한 줄 막대가 된다.
 
 - 막대를 누르면 글로, 마이크를 누르면 말로 묻는다. 창을 닫아도 약 3분까지는 답을 받아 위젯에 보인다.
-- 앱 이름이 다르게 불리면 [shared/appNames.json](shared/appNames.json) 에 별명을 더한다(웹과 위젯이 같이 쓴다).
+- 폰에 있는 앱이면 영어 이름도 한글로 말해 연다("크림" → KREAM). 못 찾으면 목록에서 한 번 고른다. 다음부터는 그 이름으로 바로 열린다(D-83).
+- 소리가 전혀 다른 별명은 [shared/appNames.json](shared/appNames.json) 에 더한다(웹과 위젯이 같이 쓴다).
 - 다른 서버로 시험할 때: `powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 "assembleRelease -PrangUrl=https://…"`
 - 명령: `npm run android`(APK), `npm run android:test`(시험), `npm run android:install`(설치). JDK 17·Android SDK 자리는 [scripts/android-build.ps1](scripts/android-build.ps1).
 

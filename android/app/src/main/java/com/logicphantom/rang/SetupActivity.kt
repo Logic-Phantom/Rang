@@ -38,6 +38,10 @@ class SetupActivity : Activity() {
         findViewById<Button>(R.id.link).setOnClickListener { if (Api.session(this) == null) link() else unlink() }
         findViewById<Button>(R.id.mic).setOnClickListener { allowMic() }
         findViewById<Button>(R.id.pin).setOnClickListener { pin() }
+        findViewById<Button>(R.id.taught).setOnClickListener {
+            Apps.forgetTaught(this)
+            render()
+        }
         findViewById<Switch>(R.id.showAnswer).apply {
             isChecked = showAnswer
             setOnCheckedChangeListener { _, on ->
@@ -134,6 +138,11 @@ class SetupActivity : Activity() {
         findViewById<Button>(R.id.link).setText(if (linked) R.string.unlink else R.string.link_now)
         findViewById<TextView>(R.id.micState).setText(if (micAllowed) R.string.mic_ok else R.string.mic_why)
         findViewById<View>(R.id.mic).visibility = if (micAllowed) View.GONE else View.VISIBLE
+        val taught = Apps.taught(this).size
+        findViewById<Button>(R.id.taught).apply {
+            text = getString(R.string.taught, taught)
+            visibility = if (taught == 0) View.GONE else View.VISIBLE
+        }
         findViewById<TextView>(R.id.message).apply {
             text = message
             visibility = if (message.isBlank()) View.GONE else View.VISIBLE

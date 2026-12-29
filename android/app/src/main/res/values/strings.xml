@@ -25,7 +25,10 @@
 
     <!-- 앱 열기 -->
     <string name="choose_app">어떤 앱을 열까요?</string>
-    <string name="app_missing">이 폰에서 “%1$s” 앱을 찾지 못했어요.</string>
+    <string name="app_missing">이 폰에서 “%1$s” 앱을 찾지 못했어요. 목록에서 고르면 다음부터 바로 열어요.</string>
+    <string name="app_missing_similar">이 폰에서 “%1$s” 앱을 찾지 못했어요. 혹시 이 앱인가요? 고르면 다음부터 바로 열어요.</string>
+    <string name="all_apps">폰에 있는 앱에서 고르기</string>
+    <string name="teach_app">고른 앱을 다음부터 “%1$s”(으)로 열어요.</string>
     <string name="find_in_store">Play 스토어에서 찾기</string>
     <string name="open_failed">열지 못했어요.</string>
     <string name="ask_rang">앱 말고 랭에게 물어보기</string>
@@ -69,6 +72,7 @@
     <string name="pin_why">놓은 뒤 길게 눌러 크기를 바꾸면 한 줄 막대로도 쓸 수 있어요.</string>
     <string name="pin">위젯 놓기</string>
     <string name="pin_by_hand">홈 화면 빈 곳을 길게 누르고 위젯 → 랭 위젯을 골라 주세요.</string>
+    <string name="taught">알려 준 앱 이름 %1$d개 지우기</string>
     <string name="show_answer">위젯에 답 보이기</string>
     <string name="show_answer_why">끄면 홈 화면에는 “답변이 왔어요”만 보여요.</string>
 </resources>
