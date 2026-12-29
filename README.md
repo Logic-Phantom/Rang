@@ -188,7 +188,7 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
 | 운영 배포 | 2026-12-22 `e1a287d4`, DB 변경 없음 |
 
-## 하지 말라는 말 지키기와 평가 (2026-12-29, 배포 전)
+## 하지 말라는 말 지키기와 평가 (2026-12-29, 배포 `983aef1b`)
 랭이 말을 잘못 알아듣고 움직이는 경우를 재고 고쳤다([D-85](docs/DECISIONS.md), 재는 법은 [RANG_EVAL_GUIDE](docs/RANG_EVAL_GUIDE.md)).
 - **하지 말라는 말**: "칩플리 다시 돌리지 말고 상태만 알려줘"에 자동화를 돌리지 않는다. 재실행을 "허용"으로 두었을 때 승인 없이 돌던 결함이었다.
 - **AI 가 고른 외부 작업**: "허용"이어도 승인 카드로 묻는다. 허용은 직접 말한 일에만 쓴다.
@@ -205,7 +205,8 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | 하지 말아야 할 말에 쓰기 도구 선택 | 13건 → 0건 |
 | 타입 검사 · 린트 · 빌드 · 드라이런 | 통과. 첫 화면 JS 96.2KB gzip |
 | `npm run check:layout` · `check:screens` | 6건 · 48건 통과, 외부 호출 0건 |
-| **미확인** | 실제 AI 모델의 도구 선택, 운영 HQ·캘린더에서의 새 답변 |
+| 운영 반영 | [PR #36](https://github.com/Logic-Phantom/Rang/pull/36) 병합, 배포 `983aef1b`(DB 변경 없음). 상태 점검 정상, 로그인 없는 `/mcp` 는 401, 운영 `hq_status` 에 게시 기록 없음 설명 확인 |
+| **미확인** | 실제 AI 모델의 도구 선택, 운영 대화 화면에서의 새 답변 |
 
 ## 점검 근거, MCP 제안, 빠른 이동 (2026-12-23, 배포 `45718abb`)
 - **시스템 상태**: 항목마다 판단 근거와 마지막 성공 시각을 보인다. 24시간 안에 성공한 기록이 없으면 정상이라고 적지 않는다([D-69](docs/DECISIONS.md)).
