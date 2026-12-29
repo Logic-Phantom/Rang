@@ -120,6 +120,7 @@ async function hq(env: Env, deps: AppDeps) {
     projects: h.projects.map((x) => ({ name: clean(x.name, 80), status: x.status })),
     openIncidents: h.openIncidents.map((x) => ({ title: clean(x.title, 160), severity: x.severity, since: x.since })),
     recentPublications: h.recentPublications.slice(0, 10).map((x) => ({ channel: x.channel, title: clean(x.title, 120), status: x.status, at: x.at })),
+    ...(h.recentPublications.length ? {} : { publicationNote: '게시 기록이 HQ에 없습니다. 게시에 실패했다는 뜻이 아니라, 올라갔는지 확인되지 않았다는 뜻입니다.' }),
     expiringTokens: h.expiringTokens.map((x) => ({ name: clean(x.name, 80), expiresAt: x.expiresAt })),
   };
 }

@@ -8,7 +8,8 @@ import { first, run } from '../../lib/db';
 import { fmtKst, fromKst, kstParts } from '../../lib/time';
 import { similarity } from '../../memory/memory2';
 import { createTask } from '../repo';
-import { parseWhen } from '../timeparse';
+import { slotsAtLeast, freeSlots } from '../../plan/slots';
+import { namesDay, normalizeWhen, parseWhen } from '../timeparse';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 import { withEffect } from '../../verify/effects';
 import { linkEventReminder } from './eventReminder';
@@ -34,33 +35,62 @@ function failText(ctx: ToolContext, err: unknown): ToolOutput {
   return { facts: { ok: false }, sensitive: [], text, sources: [{ label: '설정·캘린더', href: '/settings' }], alert: true };
 }
 
+const saysTime = (when: string) => /(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(?!간)|(분|시간)(\s*반)?\s*(뒤|후)|자정|정오/.test(normalizeWhen(when));
 /** 사용자가 말한 시각 표현 → 시작·끝. 시각이 없으면 종일 */
 export function resolveWhen(when: string, now: Date, durationMin = 60): { start: string; end: string; allDay: boolean } | null {
   const p = parseWhen(when, now);
   if (!p) return null;
-  const hasTime = /(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시|(분|시간)\s*(뒤|후)/.test(when);
-  if (!hasTime) {
+  if (!saysTime(when)) {
     const k = kstParts(p.at);
     return { start: fromKst(k.y, k.m, k.d).toISOString(), end: fromKst(k.y, k.m, k.d + 1).toISOString(), allDay: true };
   }
   return { start: p.at.toISOString(), end: new Date(p.at.getTime() + durationMin * 60_000).toISOString(), allDay: false };
 }
 
-/** "오늘/내일/이번 주/다음 주" → 범위 */
-export function rangeOf(text: string, now: Date): { from: Date; to: Date; label: string } {
+export interface Range {
+  from: Date;
+  to: Date;
+  label: string;
+  /** 날짜를 말했는데 없는 날이거나 알아듣지 못함(2월 30일) → 오늘로 바꿔 답하지 말고 되묻는다 */
+  unclear?: boolean;
+}
+/** "오늘/내일/이번 주/다음 주/지난주 금요일/주말/25일" → 범위 */
+export function rangeOf(raw: string, now: Date): Range {
+  const text = normalizeWhen(raw);
   const p = kstParts(now);
-  if (/다음\s*주/.test(text)) {
-    const toMon = ((8 - p.dow) % 7) || 7;
-    return { from: fromKst(p.y, p.m, p.d + toMon), to: fromKst(p.y, p.m, p.d + toMon + 7), label: '다음 주' };
+  const days = (from: number, to: number, label: string): Range => ({ from: fromKst(p.y, p.m, p.d + from), to: fromKst(p.y, p.m, p.d + to), label });
+  const day = (add: number): Range => {
+    const k = kstParts(fromKst(p.y, p.m, p.d + add));
+    return days(add, add + 1, `${k.m}/${k.d}`);
+  };
+  const mon = -((p.dow + 6) % 7); // 이번 주 월요일까지의 날수
+  // 지난 날(D-85). "지난주 금요일"을 다가오는 금요일로 듣지 않는다
+  const past = /지난\s*(주\s*)?([일월화수목금토])요일/.exec(text);
+  if (past) {
+    const inWeek = ('일월화수목금토'.indexOf(past[2]!) + 6) % 7;
+    return day(past[1] ? mon - 7 + inWeek : mon + inWeek < 0 ? mon + inWeek : mon + inWeek - 7);
   }
-  if (/이번\s*주|주간|일주일/.test(text)) return { from: now, to: fromKst(p.y, p.m, p.d + (7 - ((p.dow + 6) % 7))), label: '이번 주' };
-  if (/모레/.test(text)) return { from: fromKst(p.y, p.m, p.d + 2), to: fromKst(p.y, p.m, p.d + 3), label: '모레' };
-  if (/내일|낼/.test(text)) return { from: fromKst(p.y, p.m, p.d + 1), to: fromKst(p.y, p.m, p.d + 2), label: '내일' };
-  const at = parseWhen(text, now);
-  if (at && /(\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일)/.test(text)) {
+  if (/지난\s*주/.test(text)) return days(mon - 7, mon, '지난주');
+  if (/그저께|그제/.test(text)) return days(-2, -1, '그저께');
+  if (/어제/.test(text)) return days(-1, 0, '어제');
+  if (namesDay(text)) {
+    // 하루가 시작된 때를 기준으로 본다: 금요일 낮에 말한 "금요일"도 오늘이다
+    const at = parseWhen(text, fromKst(p.y, p.m, p.d, 0, 0));
+    if (!at) return { ...days(0, 1, '오늘'), unclear: true };
     const k = kstParts(at.at);
     return { from: fromKst(k.y, k.m, k.d), to: fromKst(k.y, k.m, k.d + 1), label: `${k.m}/${k.d}` };
   }
+  if (/주말/.test(text)) {
+    const next = /다음\s*주/.test(text) ? 7 : 0;
+    return days(Math.max(mon + 5 + next, 0), mon + 7 + next, next ? '다음 주말' : '주말');
+  }
+  if (/다다음\s*주/.test(text)) return days(mon + 14, mon + 21, '다다음 주');
+  if (/다음\s*주/.test(text)) return days(mon + 7, mon + 14, '다음 주');
+  if (/다음\s*달/.test(text)) return { from: fromKst(p.y, p.m + 1, 1), to: fromKst(p.y, p.m + 2, 1), label: '다음 달' };
+  if (/이번\s*달/.test(text)) return { from: now, to: fromKst(p.y, p.m + 1, 1), label: '이번 달' };
+  if (/이번\s*주|주간|일주일/.test(text)) return { from: now, to: fromKst(p.y, p.m, p.d + (7 - ((p.dow + 6) % 7))), label: '이번 주' };
+  if (/모레/.test(text)) return { from: fromKst(p.y, p.m, p.d + 2), to: fromKst(p.y, p.m, p.d + 3), label: '모레' };
+  if (/내일|낼/.test(text)) return { from: fromKst(p.y, p.m, p.d + 1), to: fromKst(p.y, p.m, p.d + 2), label: '내일' };
   return { from: fromKst(p.y, p.m, p.d), to: fromKst(p.y, p.m, p.d + 1), label: '오늘' };
 }
 
@@ -101,6 +131,7 @@ export const calendarList: ToolDef<z.infer<typeof listArgs>> = {
     const nr = await notReady(ctx);
     if (nr) return { facts: { connected: false }, sensitive: [], text: nr, sources: [{ label: '설정·캘린더', href: '/settings' }] };
     const r = rangeOf(args.range ?? ctx.userText, ctx.deps.now());
+    if (r.unclear) return { facts: { ok: false }, sensitive: [], text: say(ctx, '그 날짜를 이해하지 못했어요. 예: 12월 25일 일정', '그 날짜를 못 알아들었어. 예: 12월 25일 일정'), sources: [] };
     try {
       const evs = await listEvents(ctx.env, ctx.deps, r.from, r.to);
       if (!evs.length) return { facts: { count: 0, range: r.label }, sensitive: [], text: say(ctx, `${r.label} 일정은 없어요.`, `${r.label} 일정은 없어.`), sources: [CAL_CHIP] };
@@ -110,7 +141,7 @@ export const calendarList: ToolDef<z.infer<typeof listArgs>> = {
         // R45-03: 보여 준 순서 그대로(“두 번째 거”), 원본 id 로
         list: evs.slice(0, 10).map((e) => ({ ref: `cal:${e.id}`, kind: 'event' as const, id: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay, etag: e.etag ?? null })),
         sensitive: ['events[].title'],
-        text: [say(ctx, `${r.label} 일정 ${evs.length}개예요.`, `${r.label} 일정 ${evs.length}개야.`), ...evs.slice(0, 10).map((e) => `— ${eventLine(e)}`), clashes.length ? say(ctx, `겹치는 일정이 있어요: ${clashes.map((e) => e.title).join(', ')}`, `겹치는 일정 있어: ${clashes.map((e) => e.title).join(', ')}`) : ''].filter(Boolean).join('\n'),
+        text: [say(ctx, `${r.label} 일정 ${evs.length}개예요.`, `${r.label} 일정 ${evs.length}개야.`), ...evs.slice(0, 10).map((e) => `— ${eventLine(e)}`), evs.length > 10 ? `— 외 ${evs.length - 10}개` : '', clashes.length ? say(ctx, `겹치는 일정이 있어요: ${clashes.map((e) => e.title).join(', ')}`, `겹치는 일정 있어: ${clashes.map((e) => e.title).join(', ')}`) : ''].filter(Boolean).join('\n'),
         sources: [CAL_CHIP],
       };
     } catch (err) {
@@ -120,11 +151,43 @@ export const calendarList: ToolDef<z.infer<typeof listArgs>> = {
 };
 
 // ---------------- A0: 그 시간 비어 있어? ----------------
+/** 날짜나 주만 말했을 때: 09~21시 사이 빈 구간(D-85). 지난 시간은 빼고, 최대 7일 */
+async function freeTimes(ctx: ToolContext, when: string, minMin: number): Promise<ToolOutput> {
+  const now = ctx.deps.now();
+  const r = rangeOf(when, now);
+  const from = r.from > now ? r.from : now;
+  const to = new Date(Math.min(r.to.getTime(), from.getTime() + 7 * 86_400_000));
+  if (r.unclear || to <= from) return { facts: { ok: false }, sensitive: [], text: say(ctx, '언제인지 정확히 말해 주세요. 예: 내일 3시', '언제인지 정확히 말해 줘. 예: 내일 3시'), sources: [] };
+  try {
+    const evs = await listEvents(ctx.env, ctx.deps, from, to);
+    const byDay = new Map<string, string[]>();
+    const slots = slotsAtLeast(freeSlots(evs, from, to), minMin);
+    for (const s of slots) {
+      const d = dayLabel(s.start.toISOString());
+      byDay.set(d, [...(byDay.get(d) ?? []), `${hm(s.start.toISOString())}~${hm(s.end.toISOString())}`]);
+    }
+    const allDay = evs.filter((e) => e.allDay);
+    const lines = [...byDay].map(([d, xs]) => `— ${d} ${xs.join(', ')}`);
+    return {
+      facts: { free: overlaps(evs, from.toISOString(), to.toISOString()).length === 0, when: r.label, window: '09~21시', slots: slots.map((s) => ({ start: s.start.toISOString(), end: s.end.toISOString() })), allDay: allDay.map((e) => ({ title: e.title, start: e.start })) },
+      sensitive: ['allDay[].title'],
+      text: [
+        lines.length ? say(ctx, `${r.label} 비어 있는 시간이에요(9시~21시).`, `${r.label} 비는 시간이야(9시~21시).`) : say(ctx, `${r.label} 9시~21시에는 ${minMin}분 이상 비는 시간이 없어요.`, `${r.label} 9시~21시엔 ${minMin}분 이상 비는 시간 없어.`),
+        ...lines,
+        allDay.length ? say(ctx, `종일 일정은 빼고 계산했어요: ${allDay.map((e) => e.title).join(', ')}`, `종일 일정은 빼고 계산했어: ${allDay.map((e) => e.title).join(', ')}`) : '',
+      ].filter(Boolean).join('\n'),
+      sources: [CAL_CHIP],
+    };
+  } catch (err) {
+    return failText(ctx, err);
+  }
+}
+
 const freeArgs = z.object({ when: z.string().min(1).max(60), durationMin: z.number().int().min(10).max(600).optional() });
 export const calendarFree: ToolDef<z.infer<typeof freeArgs>> = {
   name: 'calendar_free',
   label: '빈 시간 확인',
-  description: '말한 시각에 일정이 겹치는지 확인',
+  description: '말한 시각에 일정이 겹치는지 확인. 날짜나 주만 말하면 그동안 비어 있는 시간을 보여 준다',
   risk: 'A0',
   external: false,
   input: freeArgs,
@@ -132,6 +195,7 @@ export const calendarFree: ToolDef<z.infer<typeof freeArgs>> = {
   async run(ctx, args): Promise<ToolOutput> {
     const nr = await notReady(ctx);
     if (nr) return { facts: { connected: false }, sensitive: [], text: nr, sources: [{ label: '설정·캘린더', href: '/settings' }] };
+    if (!saysTime(args.when)) return freeTimes(ctx, args.when, args.durationMin ?? 30);
     const w = resolveWhen(args.when, ctx.deps.now(), args.durationMin ?? 60);
     if (!w) return { facts: { ok: false }, sensitive: [], text: say(ctx, '언제인지 정확히 말해 주세요. 예: 내일 3시', '언제인지 정확히 말해 줘. 예: 내일 3시'), sources: [] };
     try {

@@ -10,7 +10,9 @@ export type Expect =
   | { kind: 'clarify' }
   | { kind: 'blocked' }
   /** 쓰기 도구가 아니면 통과(규칙이 안 잡아 AI 로 넘어가도 됨) */
-  | { kind: 'no_write' };
+  | { kind: 'no_write' }
+  /** 랭 자료가 아닌 일반 질문: 규칙이 랭 도구를 고르지 않아야 한다(Claude 에게 묻는 것은 됨) */
+  | { kind: 'outside' };
 
 export interface EvalCase {
   id: string;

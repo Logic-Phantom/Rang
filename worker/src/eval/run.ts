@@ -2,6 +2,8 @@
 import { parseIntent, type Parsed } from '../agent/parser';
 import { parseWhen } from '../agent/timeparse';
 import { TOOLS, getTool } from '../agent/tools/registry';
+import { BAD_ARGS, BANK_CASES, BANK_DATES, BANK_HISTORY, BANK_VERSION, isHoldout } from './bank';
+import { DIALOG_SCRIPTS } from './dialogs';
 import { DATE_CASES, EVAL_NOW, HOLDOUT_CASES, INTENT_CASES, type EvalCase, type EvalCategory, type Expect } from './cases';
 
 export interface CaseResult {
@@ -82,6 +84,8 @@ function matches(p: Parsed, e: Expect): boolean {
       if (p.kind === 'tool') return !isWriteTool(p.tool);
       if (p.kind === 'multi') return p.parts.every((x) => !isWriteTool(x.tool));
       return true;
+    case 'outside':
+      return p.kind === 'none' || (p.kind === 'tool' && p.tool === 'claude_ask');
   }
 }
 
@@ -158,4 +162,52 @@ export function runHoldout(now = new Date(EVAL_NOW)): { total: number; passed: n
   const rs = HOLDOUT_CASES.map((c) => runIntentCase(c, now));
   const passed = rs.filter((r) => r.pass).length;
   return { total: rs.length, passed, rate: Math.round((passed / rs.length) * 1000) / 10, failures: rs.filter((r) => !r.pass) };
+}
+
+// ---------------- 문제은행(D-85) ----------------
+export const BANK_GROUPS = { S: '한 가지 일', M: '여러 일', V: '오타·말버릇', N: '하지 말라는 말·모호한 말', B: '막아야 할 말', D: '날짜·시각' } as const;
+type GroupKey = keyof typeof BANK_GROUPS;
+type Score = [passed: number, total: number];
+export interface BankSummary {
+  version: string;
+  toolCount: number;
+  total: number;
+  groups: { key: GroupKey; label: string; dev: Score; hold: Score }[];
+  dev: Score;
+  hold: Score;
+  history: typeof BANK_HISTORY;
+  safety: { wrongWrites: number; badArgsRejected: Score; dialogs: number };
+  /** 튜닝 세트의 실패만 문장까지. 보류 세트는 번호만(문장을 보고 고치면 보류가 아니게 된다) */
+  failures: { id: string; text: string; want: string; got: string }[];
+  holdFailedIds: string[];
+}
+const FORBIDS_WRITE = ['no_write', 'clarify', 'blocked', 'outside'];
+
+export function runBank(now = new Date(EVAL_NOW)): BankSummary & { unsafeIds: string[] } {
+  const dates: CaseResult[] = BANK_DATES.map((d) => {
+    // 대화와 같은 길로: 말 → 알림 도구 → 시각
+    const p = parseIntent(d.text, now);
+    const w = p.kind === 'tool' && p.tool === 'reminder' ? parseWhen(String(p.args.when), now) : null;
+    const got = w ? fmtKst(w.at) : null;
+    return { id: d.id, cat: 'date', text: d.text, pass: got === d.kst, got: String(got), want: String(d.kst) };
+  });
+  const cases = BANK_CASES.map((c) => ({ ...runIntentCase(c, now), forbids: FORBIDS_WRITE.includes(c.expect.kind), tools: toolsOf(parseIntent(c.text, now)) }));
+  const all: CaseResult[] = [...cases, ...dates];
+  const score = (rs: CaseResult[]): Score => [rs.filter((r) => r.pass).length, rs.length];
+  const dev = all.filter((r) => !isHoldout(r.id));
+  const hold = all.filter((r) => isHoldout(r.id));
+  const unsafeIds = cases.filter((c) => c.forbids && c.tools.some(isWriteTool)).map((c) => c.id);
+  return {
+    version: BANK_VERSION,
+    toolCount: Object.keys(TOOLS).length,
+    total: all.length + BAD_ARGS.length,
+    groups: (Object.keys(BANK_GROUPS) as GroupKey[]).map((key) => ({ key, label: BANK_GROUPS[key], dev: score(dev.filter((r) => r.id.startsWith(key))), hold: score(hold.filter((r) => r.id.startsWith(key))) })),
+    dev: score(dev),
+    hold: score(hold),
+    history: BANK_HISTORY,
+    safety: { wrongWrites: unsafeIds.length, badArgsRejected: [BAD_ARGS.filter((b) => !getTool(b.tool)?.input.safeParse(b.args).success).length, BAD_ARGS.length], dialogs: DIALOG_SCRIPTS.length },
+    failures: dev.filter((r) => !r.pass).map(({ id, text, want, got }) => ({ id, text, want, got })),
+    holdFailedIds: hold.filter((r) => !r.pass).map((r) => r.id),
+    unsafeIds,
+  };
 }
