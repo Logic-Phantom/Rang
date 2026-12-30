@@ -20,7 +20,7 @@ const hm = (iso: string) => {
   const p = kstParts(new Date(iso));
   return `${String(p.h).padStart(2, '0')}:${String(p.min).padStart(2, '0')}`;
 };
-const dayLabel = (iso: string) => {
+export const dayLabel = (iso: string) => {
   const p = kstParts(new Date(iso));
   return `${p.m}/${p.d}(${'일월화수목금토'[p.dow]})`;
 };

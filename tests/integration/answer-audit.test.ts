@@ -13,7 +13,7 @@ describe('날씨와 브리핑', () => {
     const at = '2026-12-30T07:00:00+09:00';
     const digest = (key: 'jarvis' | 'cheongyak' | 'fixedcost', over: Record<string, unknown> = {}) => ({ ...DEMO_DIGESTS[key], date: '2026-12-30', ...over });
     const services = [
-      { key: 'jarvis', name: '자비스', state: 'ok', fetched_at: at, digest: digest('jarvis', { headline: '-3°~4° ☀️ 우산 필요 없음', lines: ['👕 두꺼운 패딩'], metrics: {} }), report: { location: '서울' } },
+      { key: 'jarvis', name: '자비스', state: 'ok', fetched_at: at, digest: digest('jarvis', { headline: '-3°~4° ☀️ 우산 필요 없음', lines: ['👕 두꺼운 패딩'], metrics: [] }), report: { location: '서울' } },
       { key: 'cheongyak', name: '청약', state: 'ok', fetched_at: at, digest: digest('cheongyak', { headline: '청약 접수중 1 · 예정 5', lines: ['가나 아파트 접수중 ~12/30 마감 D-day'] }), report: null },
     ];
     const payload = await encryptSecret({ current: share }, JSON.stringify({ schema: 'rang-export.v1', generated_at: at, services }), 'rang-export');
@@ -39,6 +39,63 @@ describe('날씨와 브리핑', () => {
     expect(t).toContain('날씨: -3°~4° 우산 필요 없음');
     expect(t).toContain('청약: 접수중 1');
     expect(t).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+});
+
+// 자비스 보고서에 날짜별 예보(weather.daily)가 들어오면 물은 날로 답한다. 오늘은 2026-12-30(수), 예보는 1/2(토)까지
+describe('내일 이후 날씨', () => {
+  const DAILY = [
+    { date: '2026-12-31', tmin: -8, tmax: 2, pop: 43, umbrella: 'later' },
+    { date: '2027-01-01', tmin: -13, tmax: -7, pop: 0, umbrella: 'not_needed' },
+    { date: '2027-01-02', tmin: -10, tmax: -3, pop: null, umbrella: 'unknown' },
+  ];
+  let turn = 0;
+  const open = async (daily: unknown = DAILY) => {
+    const now = new Date(NOW.getTime() + ++turn * 6 * 60_000); // 브리핑은 5분 동안 캐시된다
+    const share = bytesToBase64(crypto.getRandomValues(new Uint8Array(32)));
+    const digest = { ...DEMO_DIGESTS.jarvis, date: '2026-12-30', headline: '-3°~4° ☀️ 우산 필요 없음', lines: ['👕 두꺼운 패딩'], metrics: [{ label: '최저', value: -3, unit: '°' }, { label: '최고', value: 4, unit: '°' }, { label: '강수확률', value: 30, unit: '%' }] };
+    const services = [{ key: 'jarvis', name: '자비스', state: 'ok', fetched_at: now.toISOString(), digest, report: { location: '서울', weather: { umbrella: 'not_needed', daily } } }];
+    const payload = await encryptSecret({ current: share }, JSON.stringify({ schema: 'rang-export.v1', generated_at: now.toISOString(), services }), 'rang-export');
+    const h = await createHarness({ now, fetch: mockFetch(() => new Response(payload)).fn, env: { RANG_READ_TOKEN: 't', RANG_SHARE_KEY: share } as never });
+    await h.login();
+    return async (q: string) => answerText(await h.chat(q));
+  };
+  const D31 = '12/31(목) -8°~2° · 강수확률 43% · 우산 챙기세요';
+  const D1 = '1/1(금) -13°~-7° · 강수확률 0% · 우산은 없어도 돼요';
+  const TODAY = '오늘 -3°~4° · 강수확률 30% · 우산은 없어도 돼요';
+
+  it('물은 날의 기온·강수확률·우산으로 답한다', async () => {
+    const ask = await open();
+    expect(await ask('내일 날씨 알려줘')).toBe('내일 -8°~2°. 강수확률 43%. 우산 챙기세요.');
+    expect(await ask('모레 날씨 알려줘')).toBe('모레 -13°~-7°. 강수확률 0%. 우산은 없어도 돼요.');
+    expect(await ask('금요일 비 와?')).toBe('금요일 -13°~-7°. 강수확률 0%. 우산은 없어도 돼요.');
+    expect(await ask('이틀 뒤 날씨 알려줘')).toBe('1/1(금) -13°~-7°. 강수확률 0%. 우산은 없어도 돼요.');
+    // 강수확률과 우산을 모르면 지어내지 않는다
+    expect(await ask('글피 날씨 알려줘')).toBe('글피 -10°~-3°.');
+    expect(await ask('오늘 날씨 알려줘')).toBe('-3°~4°. 강수확률 30%. 우산은 없어도 돼요. 옷은 두꺼운 패딩 정도가 좋겠어요.');
+  });
+  it('여러 날을 물으면 날마다 말하고, 예보가 없는 날부터는 없다고 한다', async () => {
+    const ask = await open();
+    expect(await ask('이번 주 날씨 어때')).toBe([TODAY, D31, D1, '1/2(토) -10°~-3°', '1/3(일) 예보는 아직 받아 오지 않아요.'].join('\n'));
+    expect(await ask('내일이랑 모레 날씨 알려줘')).toBe([D31, D1].join('\n'));
+    expect(await ask('내일부터 모레까지 날씨 알려줘')).toBe([D31, D1].join('\n'));
+    expect(await ask('오늘이랑 내일 날씨 알려줘')).toBe([TODAY, D31].join('\n'));
+    expect(await ask('다음 달 날씨 알려줘')).toBe([D1, '1/2(토) -10°~-3°', '1/3(일)부터는 아직 받아 오지 않아요.'].join('\n'));
+    expect(await ask('어제보다 내일 추워?')).toBe([D31, '어제 날씨는 알 수 없어요.'].join('\n'));
+  });
+  it('예보 기간 밖이나 지난 날은 다른 날 값으로 답하지 않는다', async () => {
+    const ask = await open();
+    for (const q of ['다음 주 날씨 어때', '다음 주 월요일 날씨 알려줘', '일주일 뒤 날씨 알려줘']) {
+      const t = await ask(q);
+      expect(t, q).toMatch(/^(다음 주|다음 주 월요일|일주일 뒤) 예보는 아직 받아 오지 않아요\. 아침 브리핑에는 1\/2\(토\)까지만 있어요/);
+      expect(t, q).not.toMatch(/-8°|-13°/);
+    }
+    for (const q of ['어제 날씨 어땠어?', '어제보다 오늘 추워?']) expect(await ask(q), q).toMatch(/^어제 날씨는 알 수 없어요.*\(오늘: -3°~4°/);
+  });
+  it.each([[undefined], [[]], [[{ date: '2026-12-31', tmin: null, tmax: null }]], ['x']])('예보가 없거나 비었으면 전처럼 아직 없다고 한다: %j', async (daily) => {
+    const ask = await open(daily ?? null);
+    expect(await ask('내일 날씨 알려줘')).toBe('내일 예보는 아직 받아 오지 않아요. 아침 브리핑에는 오늘 날씨만 있어요(오늘: -3°~4° 우산 필요 없음).');
+    expect(await ask('오늘이랑 내일 날씨 알려줘')).toMatch(/^내일 예보는 아직 받아 오지 않아요/);
   });
 });
 
