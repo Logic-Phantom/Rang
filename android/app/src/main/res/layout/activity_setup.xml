@@ -100,11 +100,47 @@
             android:layout_height="wrap_content"
             android:text="@string/pin" />
 
+        <TextView
+            style="@style/Step"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/step_call" />
+
+        <TextView
+            android:id="@+id/callState"
+            style="@style/Note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/call_why" />
+
+        <Button
+            android:id="@+id/call"
+            style="@style/Action"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/call_set" />
+
+        <Switch
+            android:id="@+id/speakAnswer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="32dp"
+            android:minHeight="48dp"
+            android:text="@string/speak_answer"
+            android:textColor="@color/text"
+            android:textSize="18sp" />
+
+        <TextView
+            style="@style/Note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/speak_answer_why" />
+
         <Switch
             android:id="@+id/showAnswer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="32dp"
+            android:layout_marginTop="20dp"
             android:minHeight="48dp"
             android:text="@string/show_answer"
             android:textColor="@color/text"

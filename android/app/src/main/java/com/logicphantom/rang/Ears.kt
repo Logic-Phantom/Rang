@@ -16,6 +16,9 @@ class Ears(private val context: Context, private val on: Events) {
         /** 가능성이 높은 순서 */
         fun heard(candidates: List<String>)
         fun failed(message: String)
+
+        /** 아무 말도 듣지 못했다 */
+        fun nothingHeard()
     }
 
     private var recognizer: SpeechRecognizer? = null
@@ -68,14 +71,14 @@ class Ears(private val context: Context, private val on: Events) {
 
         override fun onResults(results: Bundle?) = end {
             val all = texts(results)
-            if (all.isEmpty()) on.failed(context.getString(R.string.not_heard)) else on.heard(all)
+            if (all.isEmpty()) on.nothingHeard() else on.heard(all)
         }
 
         override fun onError(error: Int) = end {
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return@end on.nothingHeard()
             on.failed(
                 context.getString(
                     when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> R.string.not_heard
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> R.string.mic_blocked
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> R.string.voice_offline
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> R.string.no_korean

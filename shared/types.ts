@@ -101,7 +101,7 @@ export type ChatEvent =
   | { type: 'memory_confirm'; kind: MemoryKind; text: string; category?: MemoryCategory; importance?: MemoryImportance; expiresAt?: string | null; conflict?: { id: string; text: string } | null }
   | { type: 'handoff'; title: string; links: SourceChip[]; checklist: string[]; /** 카드 첫 문장(없으면 기본 문구) */ lead?: string }
   | { type: 'budget'; saving: boolean }
-  | { type: 'done'; provider: string }
+  | { type: 'done'; provider: string; /** 지금 모드에서는 소리로 읽지 않는다(회의·수면·프라이버시). 모드를 모르는 위젯 앱이 본다(D-87) */ mute?: boolean }
   // 랭 3.0: 장기 작업 카드(진행 단계·현재 상태). 기존 이벤트는 그대로
   | { type: 'agent_task'; task: AgentTaskDto }
   // 랭 4.5(R45-03): 이어 말하기 상태(목록·고른 대상·초안). null 이면 지움

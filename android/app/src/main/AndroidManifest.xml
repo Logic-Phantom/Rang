@@ -17,6 +17,9 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
@@ -46,6 +49,25 @@
             android:taskAffinity=""
             android:theme="@style/Rang.Overlay"
             android:windowSoftInputMode="adjustResize|stateHidden" />
+
+        <!-- 측면 버튼(디지털 비서)과 "랭에게 말하기" 아이콘. 듣기만 시작하고, 밖에서 온 글은 받지 않는다 -->
+        <activity
+            android:name=".TalkActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/call_name"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <!-- 랭 웹 화면의 "○○ 열기" 버튼. 설치된 앱을 여는 것만 하고 질문은 받지 않는다 -->
         <activity

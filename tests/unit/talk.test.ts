@@ -1,4 +1,5 @@
 // 실시간 음성: 말 끝 알아채기, 답하는 동안 마이크 놓기, 끼어들기, 스스로 끄기. 가짜 인식기로 흐름만 본다(실제 인식률은 재지 않는다).
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { speechParts, spokenText, TALK_MAX } from '../../src/voice/spoken';
 import { heardStop, isNoiseText, isTalkEnd, isTalkStart } from '../../src/voice/wake';
@@ -231,6 +232,11 @@ describe('읽기', () => {
     for (const p of parts) expect(p.length).toBeLessThanOrEqual(120);
     expect(parts.join(' ').replace(/\s/g, '')).toBe(text.replace(/\s/g, ''));
     expect(parts.some((p) => /3\.$/.test(p))).toBe(false);
+  });
+  it('위젯 앱(Spoken.kt)과 같은 예문을 같게 읽는다', () => {
+    const cases = JSON.parse(readFileSync('tests/fixtures/spoken.ko.json', 'utf8')) as { text: string; spoken: string }[];
+    expect(cases.length).toBeGreaterThan(10);
+    for (const c of cases) expect(spokenText(c.text, TALK_MAX), c.text).toBe(c.spoken);
   });
   it('화면용 날짜와 시각을 말로 바꾸고, 분수·비율은 그대로 둔다', () => {
     expect(spokenText('— 12/28(월) 14:00~15:30 팀 주간 회의')).toBe('12월 28일 월요일 오후 2시부터 오후 3시 30분까지 팀 주간 회의');

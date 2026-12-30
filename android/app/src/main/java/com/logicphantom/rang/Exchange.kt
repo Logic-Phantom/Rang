@@ -9,6 +9,34 @@ data class Link(val label: String, val url: String)
 /** 저장할지 묻는 기억. 사용자가 눌러야 저장된다 */
 data class MemoryAsk(val body: JSONObject, val text: String, val conflictId: String?, val conflictText: String?)
 
+/** 승인할 일 하나. [state] 가 ASKED 인 동안만 단추가 보인다 */
+data class Approval(
+    val id: String,
+    val title: String,
+    val what: String,
+    val where: String = "",
+    val reversible: String = "",
+    val state: State = State.ASKED,
+    /** 누른 뒤의 결과나, 다시 눌러야 하는 까닭 */
+    val note: String? = null,
+) {
+    enum class State { ASKED, SENDING, APPROVED, REJECTED, CLOSED }
+
+    val open get() = state == State.ASKED || state == State.SENDING
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("what", what).put("where", where).put("reversible", reversible)
+        .put("state", state.name).put("note", note ?: JSONObject.NULL)
+
+    companion object {
+        fun of(o: JSONObject): Approval = Approval(
+            o.getString("id"), o.optString("title"), o.optString("what"), o.optString("where"), o.optString("reversible"),
+            // 누르다 앱이 꺼졌으면 다시 누를 수 있게 한다(서버는 두 번 실행하지 않는다)
+            State.entries.firstOrNull { it.name == o.optString("state") }?.takeIf { it != State.SENDING } ?: State.ASKED,
+            if (o.isNull("note")) null else o.getString("note"),
+        )
+    }
+}
+
 enum class Status { WAITING, DONE, FAILED, UNLINKED }
 
 /** 질문 하나와 그 답. 서버가 보내는 조각을 [plus] 로 이어 붙인다 */
@@ -20,11 +48,15 @@ data class Exchange(
     /** 기다리는 동안 하는 일("Claude · 찾는 중") */
     val doing: String? = null,
     val links: List<Link> = emptyList(),
-    /** 승인이 필요한 일. 승인은 랭 화면에서만 한다 */
-    val approval: String? = null,
+    /** 승인이 필요한 일. 묻는 창의 단추로만 승인한다(말로는 하지 않는다) */
+    val approvals: List<Approval> = emptyList(),
     val memory: MemoryAsk? = null,
     /** 묻는 창에서 본 답인가 */
     val seen: Boolean = false,
+    /** 말로 물었나 */
+    val voice: Boolean = false,
+    /** 회의·수면·프라이버시 모드라 소리로 읽지 않는다 */
+    val mute: Boolean = false,
 ) {
     val asksClaude get() = status == Status.WAITING && doing?.startsWith("Claude") == true
 
@@ -33,16 +65,13 @@ data class Exchange(
         "delta" -> copy(text = text + e.optString("text"))
         "sources" -> copy(links = links + linksOf(e.optJSONArray("sources"), base))
         "approval" -> {
-            val task = e.optJSONObject("task")
-            copy(
-                approval = listOfNotNull(task?.optString("title"), task?.optString("what")).filter { it.isNotBlank() }.distinct().joinToString("\n"),
-                links = links + Link("랭에서 확인하고 승인", "$base/tasks"),
-            )
+            val a = e.optJSONObject("task")?.takeIf { it.optString("id").isNotEmpty() }?.let(Approval::of)
+            if (a == null) this else copy(approvals = approvals.filter { it.id != a.id } + a, links = links + Link("작업함에서 보기", "$base/tasks"))
         }
         "handoff" -> copy(links = links + linksOf(e.optJSONArray("links"), base))
         "agent_task" -> copy(links = links + Link("진행 상황 보기", "$base/tasks"))
         "memory_confirm" -> copy(memory = memoryOf(e))
-        "done" -> copy(status = Status.DONE, doing = null, links = links.distinctBy { it.url }, text = text.trim())
+        "done" -> copy(status = Status.DONE, doing = null, links = links.distinctBy { it.url }, text = text.trim(), mute = e.optBoolean("mute"))
         else -> this
     }
 
@@ -62,7 +91,8 @@ data class Exchange(
 
     fun toJson(): String = JSONObject()
         .put("question", question).put("at", at).put("status", status.name).put("text", text).put("seen", seen)
-        .put("approval", approval ?: JSONObject.NULL)
+        .put("voice", voice).put("mute", mute)
+        .put("approvals", JSONArray(approvals.map { it.toJson() }))
         .put("links", JSONArray(links.map { JSONObject().put("label", it.label).put("href", it.url) }))
         .toString()
 
@@ -76,8 +106,10 @@ data class Exchange(
                 status = Status.valueOf(o.getString("status")),
                 text = o.getString("text"),
                 links = linksOf(o.optJSONArray("links"), ""),
-                approval = if (o.isNull("approval")) null else o.getString("approval"),
+                approvals = o.optJSONArray("approvals").let { l -> (0 until (l?.length() ?: 0)).map { Approval.of(l!!.getJSONObject(it)) } },
                 seen = o.optBoolean("seen"),
+                voice = o.optBoolean("voice"),
+                mute = o.optBoolean("mute"),
             )
         }
 

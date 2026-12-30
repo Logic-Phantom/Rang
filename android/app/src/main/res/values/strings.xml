@@ -23,6 +23,18 @@
     <string name="needs_approval">승인이 필요해요. 눌러서 확인하세요.</string>
     <string name="needs_memory">기억할지 정해 주세요. 눌러서 확인하세요.</string>
 
+    <!-- 승인 -->
+    <string name="approve">승인</string>
+    <string name="reject">거절</string>
+    <string name="approval_sending">처리하고 있어요.</string>
+
+    <!-- 소리로 답하기 -->
+    <string name="read_aloud">소리로 듣기</string>
+    <string name="stop_reading">그만 읽기</string>
+    <string name="sound_off">폰의 미디어 소리가 꺼져 있어서 읽지 못했어요.</string>
+    <string name="no_voice">이 폰의 읽기 기능이 답하지 않아요. 답은 글로 봐 주세요.</string>
+    <string name="no_korean_voice">이 폰에 한국어 목소리가 없어요. 폰 설정에서 “TTS”를 찾아 한국어를 받아 주세요.</string>
+
     <!-- 앱 열기 -->
     <string name="choose_app">어떤 앱을 열까요?</string>
     <string name="app_missing">이 폰에서 “%1$s” 앱을 찾지 못했어요. 목록에서 고르면 다음부터 바로 열어요.</string>
@@ -72,6 +84,14 @@
     <string name="pin_why">놓은 뒤 길게 눌러 크기를 바꾸면 한 줄 막대로도 쓸 수 있어요.</string>
     <string name="pin">위젯 놓기</string>
     <string name="pin_by_hand">홈 화면 빈 곳을 길게 누르고 위젯 → 랭 위젯을 골라 주세요.</string>
+    <string name="step_call">4. 측면 버튼으로 부르기(선택)</string>
+    <string name="call_why">폰의 “디지털 비서 앱”을 랭 위젯으로 바꾸면, 측면 버튼을 길게 누를 때 바로 들어요. 말이 없으면 조용히 닫혀요. 원래 쓰던 비서(제미나이 등)는 그 버튼에서 빠져요.</string>
+    <string name="call_ok">디지털 비서로 정했어요. 측면 버튼을 길게 눌러도 랭이 안 나오면 폰 설정에서 “측면 버튼”을 찾아 길게 누르기를 디지털 비서로 바꿔 주세요.</string>
+    <string name="call_set">디지털 비서 설정 열기</string>
+    <string name="call_by_hand">폰 설정에서 “디지털 비서”를 찾아 랭 위젯을 골라 주세요.</string>
+    <string name="call_name">랭에게 말하기</string>
+    <string name="speak_answer">말로 물으면 소리로 답하기</string>
+    <string name="speak_answer_why">글로 물은 답은 읽지 않아요. 회의·수면·프라이버시 모드에서도 읽지 않아요. 답 옆의 스피커를 누르면 언제든 들을 수 있어요.</string>
     <string name="taught">알려 준 앱 이름 %1$d개 지우기</string>
     <string name="show_answer">위젯에 답 보이기</string>
     <string name="show_answer_why">끄면 홈 화면에는 “답변이 왔어요”만 보여요.</string>

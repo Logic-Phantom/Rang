@@ -47,6 +47,35 @@ class LiveServerTest {
         assertTrue(brief.text.length > 10)
         println("답: ${brief.text}")
 
+        // 일정 추가 → 승인·거절 단추(D-87). 데모 서버의 가짜 캘린더에만 등록된다
+        fun ask(q: String) = Exchange(q, 0, voice = true).let { var x = it; Api.chat(app, q, voice = true, onOpen = {}) { l -> x = x.plus(l, Api.BASE) }; x }
+        fun decide(q: String, yes: Boolean): Approval {
+            val x = ask(q)
+            Asker::class.java.getDeclaredField("last").apply { isAccessible = true }.set(null, x)
+            println("카드: ${Spoken.answer(x)}")
+            var end: Approval? = null
+            Asker.decide(app, x.approvals.single().id, yes) { end = it }
+            val limit = System.currentTimeMillis() + 15_000
+            while (end == null && System.currentTimeMillis() < limit) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+            return end!!.also { println("결과: ${it.state} ${it.note}") }
+        }
+        val name = "위젯시험${System.currentTimeMillis() % 100000}"
+        assertEquals(Approval.State.REJECTED, decide("내일 오후 8시에 ${name}거절 일정 추가해줘", false).state)
+        val yes = decide("내일 오후 9시에 ${name}승인 일정 추가해줘", true)
+        assertEquals(Approval.State.APPROVED, yes.state)
+        assertTrue(yes.note, yes.note!!.contains(name))
+        val tomorrow = ask("내일 일정 알려줘").text
+        assertTrue(tomorrow, tomorrow.contains("${name}승인") && !tomorrow.contains("${name}거절"))
+        try {
+            Api.post(app, "/api/tasks/${yes.id}/approve", JSONObject())
+            fail("한 번 승인한 일을 또 실행하면 안 된다")
+        } catch (x: ApiException) {
+            assertEquals(409, x.status)
+        }
+
         val s = Api.session(app)!!
         Api.disconnect(app)
         assertNull(Api.session(app))

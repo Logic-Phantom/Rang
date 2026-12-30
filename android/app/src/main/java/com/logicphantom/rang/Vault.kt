@@ -73,4 +73,9 @@ object Vault {
     var Context.showAnswer: Boolean
         get() = prefs(this).getBoolean("showAnswer", true)
         set(v) = prefs(this).edit().putBoolean("showAnswer", v).apply()
+
+    /** 말로 물으면 소리로도 답할지 */
+    var Context.speakAnswer: Boolean
+        get() = prefs(this).getBoolean("speakAnswer", true)
+        set(v) = prefs(this).edit().putBoolean("speakAnswer", v).apply()
 }

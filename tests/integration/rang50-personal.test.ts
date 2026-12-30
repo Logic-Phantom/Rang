@@ -80,9 +80,12 @@ describe('R50-04 모드', () => {
     await deliverAlerts(h.env, h.deps);
     expect(notes(h)[0]).toBe('새 알림이 있어요(프라이버시 모드 — 랭에서 확인)');
     await h.request('DELETE', '/api/modes/privacy');
+    expect((await h.chat('안녕')).at(-1)).not.toHaveProperty('mute');
 
     const st = await data<{ state: ModeStateDto }>(h.request('POST', '/api/modes', { mode: 'meeting', minutes: 60 }));
     expect(st.state.policy.tts).toBe(false);
+    // 모드를 모르는 위젯 앱에는 답 끝에 읽지 말라고 알린다(D-87)
+    expect((await h.chat('안녕')).at(-1)).toMatchObject({ type: 'done', mute: true });
     await h.request('POST', '/api/modes', { mode: 'saving' });
     let aiCalls = 0;
     const env = { ...h.env, AI: { run: async () => (aiCalls++, { response: '...' }) } } as never;

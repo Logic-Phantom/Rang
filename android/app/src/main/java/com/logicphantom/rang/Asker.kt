@@ -18,6 +18,9 @@ object Asker {
     private val main = Handler(Looper.getMainLooper())
     private val listeners = mutableSetOf<() -> Unit>()
 
+    /** 시험에서 서버 대신 쓴다 */
+    internal var post: (Context, String, JSONObject) -> JSONObject = Api::post
+
     private class Job(@Volatile var connection: HttpURLConnection? = null, @Volatile var stopped: Boolean = false)
 
     private var job: Job? = null
@@ -49,7 +52,7 @@ object Asker {
         val mine = Job()
         job = mine
         loaded = true
-        set(app, Exchange(question, System.currentTimeMillis()), keep = true)
+        set(app, Exchange(question, System.currentTimeMillis(), voice = voice), keep = true)
         io.execute {
             var error: IOException? = null
             try {
@@ -108,6 +111,47 @@ object Asker {
             }
             main.post { onEnd(r.first, r.second) }
         }
+    }
+
+    /** 승인·거절. 웹의 단추와 같은 주소를 부른다. 서버가 한 번만 실행하므로 답을 못 받으면 다시 눌러도 된다 */
+    fun decide(context: Context, id: String, approve: Boolean, onEnd: (Approval) -> Unit) {
+        val app = context.applicationContext
+        if (last?.approvals?.firstOrNull { it.id == id }?.state != Approval.State.ASKED) return
+        change(app, id) { it.copy(state = Approval.State.SENDING, note = null) }
+        io.execute {
+            val (state, note) = try {
+                settled(post(app, "/api/tasks/$id/${if (approve) "approve" else "reject"}", JSONObject()))
+            } catch (e: ApiException) {
+                when (e.status) {
+                    // 이미 처리됨·만료·대상이 바뀜: 이 단추로는 더 할 일이 없다
+                    404, 409 -> Approval.State.CLOSED to e.message.orEmpty()
+                    401 -> Approval.State.ASKED to "랭과 연결이 끊겼어요. 랭 위젯 앱에서 다시 연결해 주세요."
+                    else -> Approval.State.ASKED to e.message.orEmpty()
+                }
+            } catch (_: IOException) {
+                Approval.State.ASKED to "답을 받지 못했어요. 인터넷을 확인하고 다시 눌러 주세요. 두 번 실행되지는 않아요."
+            }
+            main.post { change(app, id) { it.copy(state = state, note = note) }?.let(onEnd) }
+        }
+    }
+
+    /** 서버가 실행하고 다시 확인한 결과를 말로 */
+    internal fun settled(task: JSONObject): Pair<Approval.State, String> {
+        val events = task.optJSONArray("events")
+        val said = (0 until (events?.length() ?: 0)).map { events!!.getJSONObject(it) }.lastOrNull { it.optString("kind") in setOf("done", "failed") }?.optString("text").orEmpty()
+        return when (task.optString("status")) {
+            "cancelled" -> Approval.State.REJECTED to "거절했어요."
+            "failed" -> Approval.State.APPROVED to said.ifEmpty { "승인했지만 실행하지 못했어요." }
+            "done" -> Approval.State.APPROVED to said.ifEmpty { "승인했어요." }
+            else -> Approval.State.APPROVED to "승인했어요. 결과가 나오면 작업함에 남아요."
+        }
+    }
+
+    private fun change(app: Context, id: String, f: (Approval) -> Approval): Approval? {
+        val e = last ?: return null
+        if (e.approvals.none { it.id == id }) return null // 그새 다른 것을 물었다
+        set(app, e.copy(approvals = e.approvals.map { if (it.id == id) f(it) else it }), keep = true)
+        return last?.approvals?.firstOrNull { it.id == id }
     }
 
     private fun set(app: Context, e: Exchange?, keep: Boolean) {

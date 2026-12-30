@@ -94,7 +94,7 @@ class RangWidget : AppWidgetProvider() {
 
         internal fun answerLines(context: Context, e: Exchange): List<String> {
             val extra = when {
-                e.approval != null -> context.getString(R.string.needs_approval)
+                e.approvals.any { it.open } -> context.getString(R.string.needs_approval)
                 e.memory != null -> context.getString(R.string.needs_memory)
                 else -> null
             }
