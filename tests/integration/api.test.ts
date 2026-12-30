@@ -190,6 +190,27 @@ describe('MorningBrief 내보내기 읽기(운영 모드)', () => {
     expect(fc).toContain('확인이 필요');
     expect(fc).not.toContain('어제 것');
   });
+  it.each([
+    ['-5°~3° ☀️ 우산 필요 없음', 0, false],
+    ['-3°~2° ☂️ 우산 챙기기', 60, true],
+  ])('우산 안내는 대화·콘솔·오늘 계획이 모두 같다: %s', async (headline, rain, need) => {
+    const key = new Uint8Array(32);
+    crypto.getRandomValues(key);
+    const shareKey = bytesToBase64(key);
+    // 5분 캐시가 앞 시험의 자료를 돌려주지 않게 날을 다르게 둔다
+    const day = need ? '2027-02-02' : '2027-02-01';
+    const file = { schema: 'rang-export.v1', generated_at: `${day}T07:03:00+09:00`, services: [{ key: 'jarvis', state: 'ok', digest: { date: day, headline, lines: ['👕 두꺼운 패딩·목도리'], metrics: [{ label: '최저', value: -5, unit: '°' }, { label: '최고', value: 3, unit: '°' }, { label: '강수확률', value: rain, unit: '%' }] } }] };
+    const payload = await encryptSecret({ current: shareKey }, JSON.stringify(file), 'rang-export');
+    const h = await createHarness({ now: new Date(`${day}T10:00:00+09:00`), fetch: mockFetch(() => new Response(payload)).fn, env: { RANG_READ_TOKEN: 'test-read-token', RANG_SHARE_KEY: shareKey } });
+    await h.login();
+    const chat = answerText(await h.chat('오늘 날씨 알려 줘'));
+    expect(chat).toContain(`강수확률 ${rain}%`);
+    expect(chat.includes('우산 챙기세요')).toBe(need);
+    expect(chat.includes('우산은 없어도 돼요')).toBe(!need);
+    const readouts = JSON.stringify(await (await h.request('GET', '/api/readouts')).json());
+    expect(readouts.includes('-5°/3° 우산')).toBe(need);
+    expect(answerText(await h.chat('오늘 할 일 정리해 줘')).includes('우산 챙기기(오늘 비 예보)')).toBe(need);
+  });
   it('연결 전이면 지어내지 않고 이유를 말한다', async () => {
     const h = await createHarness({ now: NOW });
     await h.login();
