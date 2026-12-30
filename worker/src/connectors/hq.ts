@@ -46,7 +46,9 @@ export async function loadHq(env: Env, deps: AppDeps): Promise<HqSnapshot> {
     if (!res.ok) return empty(`HQ 스냅샷을 읽지 못했어요(HTTP ${res.status}).`);
     const body = (await res.json()) as { ok: boolean; data?: Omit<HqSnapshot, 'available' | 'reason'> };
     if (!body.ok || !body.data) return empty('HQ 스냅샷 형식이 올바르지 않아요.');
-    return { available: true, reason: null, ...body.data };
+    // 장애·프로젝트 칸이 없는 것을 "장애 없음"으로 읽지 않는다
+    if (!Array.isArray(body.data.projects) || !Array.isArray(body.data.openIncidents)) return empty('HQ 스냅샷 형식이 올바르지 않아요.');
+    return { available: true, reason: null, ...body.data, recentPublications: body.data.recentPublications ?? [], expiringTokens: body.data.expiringTokens ?? [] };
   } catch (err) {
     console.error('hq_snapshot_failed', logSafe((err as Error).message));
     return empty('HQ에 연결하지 못했어요.');

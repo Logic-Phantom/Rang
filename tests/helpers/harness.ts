@@ -90,8 +90,8 @@ export async function createHarness(opts: { now?: Date; fetch?: FetchFn; env?: P
     return res;
   };
   /** SSE 응답을 이벤트 배열로 */
-  const chat = async (text: string) => {
-    const res = await request('POST', '/api/chat', { text });
+  const chat = async (text: string, extra: { voice?: boolean } = {}) => {
+    const res = await request('POST', '/api/chat', { text, ...extra });
     const raw = await res.text();
     return raw
       .split('\n\n')

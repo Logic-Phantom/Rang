@@ -40,6 +40,12 @@ class AppNames(private val aliases: List<AppAlias>, notApps: List<String>) {
 
     fun resolve(text: String, apps: List<InstalledApp>, taught: Map<String, String> = emptyMap()): OpenResult {
         val req = parse(text) ?: return OpenResult.NotOpen
+        // "유니클로 들어가줘"의 "로"는 이름이다: 조사까지 붙여 본 이름이 폰에 그대로 있으면 그것을 연다
+        if (!req.explicit) for (p in listOf("로", "으로")) {
+            if (!NOT_KEY.replace(text, "").contains(key(req.name + p))) continue
+            val whole = find(req.copy(name = req.name + p), apps, taught)
+            if (whole is OpenResult.Launch) return whole
+        }
         return find(req, apps, taught)
     }
 
@@ -145,8 +151,13 @@ class AppNames(private val aliases: List<AppAlias>, notApps: List<String>) {
         private const val CLOSE = 0.15
 
         private val HEAD = Regex("""^(?:랭(?:아|야)?(?=[\s,.!?~])[\s,.!?~]*)?(?:(?:지금|빨리|얼른|그럼|그냥|아니|이제|나|좀|내|나의)\s+)*(?:(?:핸드폰|휴대폰|폰)(?:에서|에\s*있는|의)?\s+)?""")
-        private val TAIL = Regex("""\s*(?:(?:좀|빨리|얼른|한\s*번|바로|지금)\s*)*(열(?:어|기|자|래)|(?<![시비])켜|틀어|띄워|실행\s*(?:해|시켜|하자|하기)?|들어(?:가자|가|갈래)|접속\s*(?:해|하자)?|오픈\s*(?:해|하자)?)\s*(?:줘(?:요|봐|봐요)?|줄래(?:요)?|주세요|주라|달라(?:고|구|니까|니깐|는데)?(?:요)?|봐(?:요)?|라(?:고|니까)?|요|줄\s*수\s*있(?:어|나|니|을까)(?:요)?)?[\s.!~?]*$""")
+        private val TAIL = Regex("""\s*(?:(?:좀|빨리|얼른|한\s*번|바로|지금)\s*)*(열(?:어|기|자|래|려)|열(?=\s*고\s*싶)|여러(?=\s*줘)|(?<![시비])켜|켤래|(?<![시비지])키(?=\s*(?:줘|고\s*싶))|틀어|띄워|실행\s*(?:해|시켜|하자|하기)?|들어(?:가자|가|갈래)|드가|접속\s*(?:해|하자)?|오픈\s*(?:해|하자)?|가자|가(?=\s*(?:줘|주세요))|보여(?=\s*(?:줘|주세요)))\s*(?:줘(?:요|봐|봐요)?|줄래(?:요)?|주실래(?:요)?|주시겠(?:어|어요|습니까)|주세요|주라|죠|조|쥬|고\s*싶(?:어|어요|은데)|달라(?:고|구|니까|니깐|는데)?(?:요)?|봐(?:요)?|라(?:고|니까)?|요|줄\s*수\s*있(?:어|나|니|을까)(?:요)?)?(?:\s*(?:빨리|얼른|지금|당장|좀))?[\s.!~?]*$""")
         private val APP_WORD = Regex("""\s*(?:어플리케이션|애플리케이션|어플|앱|엡)(?:을|를|좀|도|으로|에)?$""")
+        /** "어플 배민 열어줘"처럼 앞에 붙인 것 */
+        private val APP_FIRST = Regex("""^(?:어플|앱)\s+(?!하나|아무|좀)(?=\S)""")
+        /** "은행 몇 시에 열어"는 앱이 아니라 물음이다 */
+        private val ASKS = Regex("""몇\s*시|언제|어디|누가|왜|어떻게""")
+        private val WAY = Regex("""(?:으로|로)$""")
         /** "크림 어플" 하고 만 말 */
         private val ONLY_APP = Regex("""(?:어플리케이션|애플리케이션|어플|앱|엡)(?:\s*좀)?[\s.!~?]*$""")
         private val OBJECT = Regex("""(?<=\S{2})(?:을|를)$""")
@@ -161,11 +172,15 @@ class AppNames(private val aliases: List<AppAlias>, notApps: List<String>) {
             val only = if (tail == null) ONLY_APP.find(t) ?: return null else null
             val verb = tail?.groupValues?.get(1).orEmpty()
             val said = (if (only != null) t.trimEnd(' ', '.', '!', '~', '?').removeSuffix("좀").trim() else t.substring(0, tail!!.range.first)).replaceFirst(HEAD, "").trim()
-            val name = said.replaceFirst(APP_WORD, "").trim()
-            if (name.isEmpty() || name.length > 30 || NOT_NAME.containsMatchIn(name)) return null
+            val name = said.replaceFirst(APP_FIRST, "").replaceFirst(APP_WORD, "").trim()
+            if (name.isEmpty() || name.length > 30 || NOT_NAME.containsMatchIn(name) || ASKS.containsMatchIn(name)) return null
             val explicit = name != said
-            val bare = if (explicit) name else name.replaceFirst(if (verb.startsWith("들어") || verb.startsWith("접속")) PLACE else OBJECT, "").trim()
-            return OpenRequest(bare, explicit, only != null || (!explicit && (verb == "켜" || verb == "틀어")))
+            // "배민 앱 보여줘"·"유튜브로 가줘"만. "날씨 보여줘"·"나가줘"는 앱 열기가 아니다
+            if ((verb == "보여" && !explicit) || (verb.startsWith("가") && !WAY.containsMatchIn(said))) return null
+            val place = listOf("들어", "드가", "접속", "가").any { verb.startsWith(it) }
+            val bare = if (explicit) name else name.replaceFirst(if (place) PLACE else OBJECT, "").trim()
+            val weak = only != null || verb.startsWith("가") || verb == "보여" || (!explicit && listOf("켜", "켤", "키", "틀어").any { verb.startsWith(it) })
+            return OpenRequest(bare, explicit, weak)
         }
 
         fun key(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().replace(NOT_KEY, "")

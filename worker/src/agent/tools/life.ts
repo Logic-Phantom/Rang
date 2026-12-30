@@ -134,7 +134,9 @@ export const lifeQuery: ToolDef<z.infer<typeof queryArgs>> = {
 };
 
 // ---------------- 조회: 기념일·약속(A0) ----------------
-const datesArgs = z.object({ days: z.number().int().min(1).max(400).default(31), familyOnly: z.boolean().optional() });
+const datesArgs = z.object({ days: z.number().int().min(1).max(400).default(31), familyOnly: z.boolean().optional(), who: z.string().max(20).optional() });
+/** 같은 사람을 부르는 말 */
+const SAME_PERSON = [['엄마', '어머니', '어머님', '모친'], ['아빠', '아버지', '아버님', '부친'], ['아내', '와이프', '집사람'], ['남편', '신랑']];
 export const peopleDates: ToolDef<z.infer<typeof datesArgs>> = {
   name: 'people_dates',
   label: '기념일',
@@ -142,7 +144,7 @@ export const peopleDates: ToolDef<z.infer<typeof datesArgs>> = {
   risk: 'A0',
   external: false,
   input: datesArgs,
-  parameters: { type: 'object', properties: { days: { type: 'number' }, familyOnly: { type: 'boolean' } }, required: [] },
+  parameters: { type: 'object', properties: { days: { type: 'number' }, familyOnly: { type: 'boolean' }, who: { type: 'string', description: '한 사람 것만 볼 때 이름이나 호칭' } }, required: [] },
   async run(ctx, args): Promise<ToolOutput> {
     const now = ctx.deps.now();
     let ds = (await listDates(ctx.env, now)).filter((d) => (d.daysLeft != null && d.daysLeft <= args.days) || (d.calendarType === 'lunar' && !d.nextDate));
@@ -150,6 +152,11 @@ export const peopleDates: ToolDef<z.infer<typeof datesArgs>> = {
       const { listPeople } = await import('../../life/store');
       const fam = new Set((await listPeople(ctx.env, now)).filter((p) => p.relationship === 'family' || p.relationship === 'spouse').map((p) => p.id));
       ds = ds.filter((d) => d.personId && fam.has(d.personId));
+    }
+    if (args.who) {
+      const names = SAME_PERSON.find((g) => g.includes(args.who!)) ?? [args.who];
+      ds = ds.filter((d) => names.some((n) => `${d.personName ?? ''} ${d.label}`.includes(n)));
+      if (!ds.length) return { facts: { count: 0 }, sensitive: [], text: say(ctx, `${args.who} 생일·기념일은 저장된 것이 없어요. “3월 5일이 ${args.who} 생일이야”처럼 알려 주시면 확인 후 저장해요.`, `${args.who} 생일·기념일은 저장된 게 없어. “3월 5일이 ${args.who} 생일이야”처럼 알려 주면 확인하고 저장할게.`), sources: [LIFE_CHIP] };
     }
     if (!ds.length) return { facts: { count: 0 }, sensitive: [], text: say(ctx, `${args.days}일 안에 저장한 기념일·약속은 없어요.`, `${args.days}일 안에 저장한 기념일·약속은 없어.`), sources: [LIFE_CHIP] };
     const lines = ds.slice(0, 10).map((d) => `— ${d.nextDate ? `${d.nextDate.slice(5).replace('-', '/')}(${d.daysLeft === 0 ? '오늘' : `D-${d.daysLeft}`})` : `음력 ${d.month}/${d.day}(올해 양력 날짜 확인 필요)`} ${d.personName ? `${d.personName} ` : ''}${d.label}`);

@@ -166,7 +166,7 @@ async function summarize(env: Env, deps: AppDeps, a: ActiveMode): Promise<ModeSu
 // ---------------- 말 해석 ----------------
 const NUM: Record<string, number> = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
 const WORD: [RegExp, Exclude<Mode, 'general'>][] = [
-  [/집중/, 'focus'],
+  [/집중(?!력|\s*(?:이|을)?\s*안)|방해\s*(?:금지|하지)/, 'focus'],
   [/(회의|미팅)/, 'meeting'],
   [/(수면|잘게|자러|잠\s*잘|잘\s*거)/, 'sleep'],
   [/(업무\s*모드|업무\s*시작|일할게|근무)/, 'work'],
@@ -204,13 +204,18 @@ export function parseModeKo(text: string, now: Date): ModeCommand | null {
   const t = text.trim();
   if (t.length > 60) return null;
   if (/(일정|잡아|예약|캘린더|알려\s*줘|찾아|추가|요약|기록)/.test(t)) return null;
-  if (/(지금|현재)\s*(무슨|어떤)\s*모드|모드\s*(상태|뭐야)/.test(t)) return { op: 'status' };
+  if (/(지금|현재)\s*(무슨|어떤)\s*모드|모드\s*(상태|뭐야|뭐\s*켜)|켜진\s*모드|모드.{0,4}켜져/.test(t)) return { op: 'status' };
   if (/^(일반\s*모드|모드\s*(다\s*)?(해제|꺼|끄|끝))/.test(t)) return { op: 'end', mode: null };
   const hit = WORD.find(([re]) => re.test(t));
   if (!hit) return null;
   const mode = hit[1];
-  if (/(끝|해제|종료|꺼\s*줘|끌게|그만|풀어|나왔|일어났)/.test(t)) return { op: 'end', mode };
-  if (!/(할게|할\s*거|시작|켜|들어가|들어갈|모드|중이야|갈게|잘게|나갈게|일할게|있을게)/.test(t)) return null;
+  // "회의 언제 끝나?"는 묻는 말이다. 모드를 끝내지 않는다
+  if (/(언제|몇\s*시)/.test(t)) return /모드/.test(t) ? { op: 'status' } : null;
+  // 모드에 대해 묻거나 지난 일을 말하는 것("회의 모드가 뭐야", "어제 회의 끝나고 뭐 하기로 했지")은 켜고 끄지 않는다
+  if (/(뭐야|뭔데|뭐지|왜|어때|어떻게|켜면|끄면|하면|끝나[고면]|하기로|어제|지난)/.test(t)) return null;
+  // "집에 나갈게 불 꺼줘"의 "꺼줘"는 모드를 끄는 말이 아니다
+  if (/(끝|해제|종료|그만|풀어|나왔|일어났|중단)/.test(t) || /(모드|금지|집중)(?:를|을)?\s*(?:다\s*|좀\s*)?(?:꺼|끄|끌|취소)/.test(t)) return { op: 'end', mode };
+  if (!/(할게|할래|할\s*거|시작|켜|들어가|들어갈|모드|중이야|갈게|잘게|나갈게|일할게|있을게)/.test(t)) return null;
   const until = parseUntil(t, now);
   return { op: 'start', mode, until: until ? until.toISOString() : null };
 }

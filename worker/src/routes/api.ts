@@ -155,7 +155,7 @@ export function apiRoutes(deps: AppDeps) {
     out.push({ key: 'sox', label: 'SOX', value: sox !== null ? `${sox < 0 ? '▼' : '▲'}${Math.abs(sox).toFixed(2)}%` : '확인 필요', state: st(sox !== null, fS), href: s.chiply?.digest?.report_url ?? null, freshness: fS });
     const cy = s.cheongyak?.digest;
     const fC = fr('cheongyak', 'cheongyak');
-    out.push({ key: 'cheongyak', label: '청약', value: cy ? cy.headline.replace('청약 ', '') : '확인 필요', state: st(!!cy, fC), href: cy?.report_url ?? null, freshness: fC });
+    out.push({ key: 'cheongyak', label: '청약', value: cy?.headline ? cy.headline.replace('청약 ', '') : '확인 필요', state: st(!!cy?.headline, fC), href: cy?.report_url ?? null, freshness: fC });
     // 오늘 확인할 것: 확인 안 한 중요 변화 + 승인 대기 + 진행 중 실행(계산은 DB 만, 외부 호출 없음)
     const since = new Date(deps.now().getTime() - 48 * 3600_000).toISOString();
     const [crit, waiting, running] = await Promise.all([

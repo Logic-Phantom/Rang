@@ -51,6 +51,13 @@ class AppNamesTest {
     }
 
     @Test
+    fun `이름 끝의 로는 조사로 떼지 않는다`() {
+        val uniqlo = app("유니클로", "com.uniqlo.kr")
+        assertEquals(OpenResult.Launch(uniqlo), opens("유니클로 들어가줘", phone + uniqlo))
+        assertEquals(OpenResult.Launch(youtube), opens("유튜브로 들어가줘"))
+    }
+
+    @Test
     fun `여러 개면 고르게 한다`() {
         assertEquals(OpenResult.Choose("카카오", listOf(talk, bank), orAsk = true), opens("카카오 열어줘"))
     }

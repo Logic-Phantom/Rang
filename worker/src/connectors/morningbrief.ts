@@ -57,13 +57,15 @@ export function normalize(file: ExportFile, today: string): BriefSnapshot {
   for (const s of file.services ?? []) {
     if (!(s.key in NAMES)) continue;
     const isToday = s.digest?.date === today;
+    // 빠진 칸이 있어도 답 전체가 멈추지 않게 빈 값으로 맞춘다. 비었다는 것은 쓰는 쪽에서 말한다
+    const digest = s.digest && { ...s.digest, headline: s.digest.headline ?? '', lines: s.digest.lines ?? [], metrics: s.digest.metrics ?? [] };
     const fresh = isToday && (s.state === 'ok' || s.state === 'partial');
     services[s.key] = {
       key: s.key,
       name: s.name ?? NAMES[s.key],
       // 오늘 것이 아니면 어제 값을 오늘처럼 쓰지 않도록 digest 를 비운다
-      state: isToday ? s.state : 'late',
-      digest: isToday ? s.digest : null,
+      state: isToday || s.state === 'error' || s.state === 'auth' ? s.state : 'late',
+      digest: isToday ? digest : null,
       report: isToday ? (s.report ?? null) : null,
       fetchedAt: s.fetched_at ?? null,
       fresh,

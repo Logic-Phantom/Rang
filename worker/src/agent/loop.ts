@@ -10,6 +10,7 @@ import type { AppDeps, Env } from '../env';
 import { getSetting } from '../lib/kv';
 import { fmtKst } from '../lib/time';
 import { ground } from './grounding';
+import { carryOver, fixLast } from './carry';
 import { parseIntent } from './parser';
 import { approvalPolicyFor } from './policy';
 import { askable, before, inOpenTalk, isQuestion, isSmallTalk, memoryAnswer, openTurns, recentTurns, withContext, type Turn } from './ask';
@@ -92,7 +93,11 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   if (budget.saving) yield { type: 'budget', saving: true };
   yield { type: 'state', state: 'thinking' };
 
-  let parsed = parseIntent(input.text, now);
+  // "내일은?", "7시"처럼 앞말이 있어야 뜻이 통하는 짧은 말은 채워서 해석한다(기록은 말한 그대로, D-86)
+  const earlier = input.text.length <= 40 ? await recentTurns(env.DB, now) : [];
+  const full = carryOver(input.text, earlier, now);
+  if (full) ctx.userText = full;
+  let parsed = parseIntent(full ?? input.text, now);
   await logTurn(env.DB, now, 'user', input.text, parsed.kind === 'none' ? null : parsed.intent);
   // 랭 5.0(R50-04): 행동 관찰(기본 꺼짐, 켜면 요청 종류·시간대만 센다)
   if (parsed.kind === 'tool') await observeTurn(env, now, parsed.intent).catch(() => undefined);
@@ -107,8 +112,20 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     return;
   }
 
+  // 방금 맞춘 알림·루틴 카드를 고치거나 취소하는 말
+  const fix = full ? null : await fixLast(ctx, input.text, earlier);
+  if (fix?.kind === 'done') {
+    yield* finish(ctx, fix.text, [{ label: '작업함', href: '/tasks' }], fix.intent, 'rules');
+    return;
+  }
+  if (fix) {
+    yield { type: 'delta', text: fix.lead };
+    yield* executeAndAnswer(ctx, fix.tool, fix.args, 'rules');
+    return;
+  }
+
   // ---- 랭 4.5(R45-03): 앞 목록·초안을 가리키는 이어 말하기 ----
-  const fu = await handleFollowUp(ctx, input.text, async (args, tool) => {
+  const fu = full ? null : await handleFollowUp(ctx, input.text, async (args, tool) => {
     const r = await step(ctx, tool, args);
     const card = r.events.find((e) => e.type === 'approval');
     return { taskId: card && card.type === 'approval' ? card.task.id : null, text: r.output?.text ?? r.message ?? '', events: r.events };
@@ -371,7 +388,7 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
   if (policy === 'required') {
     const plan: ApprovalPlan = tool.plan ? await tool.plan(ctx, args) : { title: tool.label, what: tool.label, where: '-', reversible: '확인 필요' };
     // 승인 카드를 만들 수 없는 경우(대상 없음·여러 개·연결 안 됨): 카드 대신 이유로 답한다
-    if (plan.refuse) return { kind: 'output', output: { facts: { ok: false, refused: true }, sensitive: [], text: plan.refuse, sources: plan.refuseSources ?? [] }, events: plan.refuseEvents ?? [] };
+    if (plan.refuse) return { kind: 'output', output: { facts: { ok: false, refused: true }, sensitive: [], text: plan.refuse, sources: plan.refuseSources ?? [], ...(plan.refuseList ? { list: plan.refuseList } : {}) }, events: plan.refuseEvents ?? [] };
     // 승인 카드에 보여 준 값(해석한 시각·대상 id) 그대로 실행되도록 확정 인자를 저장한다. 저장 전 다시 검증한다
     const stored = plan.resolvedArgs ? tool.input.parse(plan.resolvedArgs) : args;
     const id = await createTask(ctx.env.DB, ctx.deps.now(), { title: plan.title, status: 'awaiting_approval', risk: tool.risk, tool: tool.name, args: stored, what: plan.what, where: plan.where, reversible: plan.reversible, dueAt: plan.dueAt ?? null });

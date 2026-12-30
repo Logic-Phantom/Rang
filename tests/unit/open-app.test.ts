@@ -18,6 +18,12 @@ describe('앱 열기 말 알아듣기', () => {
     expect(parseOpenApp(text)).toEqual(name === null ? null : { name, explicit, weak });
   });
 
+  it('이름 끝의 “로”는 조사로 떼지 않는다', () => {
+    expect(parseOpenApp('유니클로 들어가줘')?.name).toBe('유니클로');
+    expect(parseOpenApp('트렐로 접속해줘')?.name).toBe('트렐로');
+    expect(parseOpenApp('크림으로 들어가줘')?.name).toBe('크림');
+  });
+
   it('줄임말은 대표 이름으로 바꾼다', () => {
     expect(knownApp('배민')?.name).toBe('배달의민족');
     expect(knownApp('유투브')?.name).toBe('유튜브');

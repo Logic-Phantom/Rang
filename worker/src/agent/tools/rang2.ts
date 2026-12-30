@@ -11,6 +11,7 @@ import { parseRoutineKo, scheduleText } from '../../routines/schedule';
 import { listChanges } from '../../watch/store';
 import { listExecutions, workflowList } from '../../workflows/tracker';
 import type { Json } from '../vault';
+import { reminderCancel } from './reminders';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 
 const when = (iso: string | null) => {
@@ -183,6 +184,8 @@ export const routineManage: ToolDef<z.infer<typeof manageArgs>> = {
   parameters: { type: 'object', properties: { op: { type: 'string', enum: ['pause', 'resume', 'skip'] }, query: { type: 'string', description: '대상 루틴을 가리키는 말' } }, required: ['op', 'query'] },
   async run(ctx, args): Promise<ToolOutput> {
     const { hit, many } = await findRoutine(ctx, args.query);
+    // "약 먹기 알림 꺼줘": 되풀이하는 루틴이 아니라 한 번짜리 알림일 수 있다
+    if (!hit && !many.length && args.op === 'pause' && /(알림|알람)/.test(args.query) && !/(루틴|반복)/.test(args.query)) return await reminderCancel(ctx, args.query);
     if (!hit) return { facts: { ok: false }, sensitive: [], text: many.length ? say(ctx, `어떤 루틴인지 정해 주세요.\n${many.map((r) => `— ${r.title} · ${r.scheduleText}`).join('\n')}`, `어떤 루틴인지 정해 줘.\n${many.map((r) => `— ${r.title} · ${r.scheduleText}`).join('\n')}`) : say(ctx, '등록된 루틴이 없어요.', '등록된 루틴이 없어.'), sources: [{ label: '설정·루틴', href: '/settings' }] };
     const patch = args.op === 'pause' ? { paused: true } : args.op === 'resume' ? { paused: false } : { skipNext: true };
     const r = await updateRoutine(ctx.env.DB, ctx.deps.now(), hit.id, patch);

@@ -200,7 +200,7 @@ export function parseCheongyakLine(line: string): { name: string; start: string 
   return { name: name || line, start: md.length && !/~\s*\d/.test(line.slice(0, line.indexOf('/'))) ? md[0]! : null, end: md.at(-1) ?? null, dday: d === undefined ? null : /day/i.test(d) ? 0 : Number(d) };
 }
 /** 오늘(KST)부터 그 날짜까지 며칠. 연말에는 이듬해로 본다 */
-function daysTo(md: string, now: Date): number {
+export function daysTo(md: string, now: Date): number {
   const today = kstDay(now);
   const at = (y: number) => Math.round((Date.parse(`${y}-${md.replace('/', '-')}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400_000);
   const n = at(Number(today.slice(0, 4)));

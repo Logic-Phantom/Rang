@@ -4,7 +4,7 @@
     { "names": ["요기요"], "packages": ["com.fineapp.yogiyo"] },
     { "names": ["쿠팡이츠", "쿠팡 이츠"], "packages": ["com.coupang.mobile.eats"] },
     { "names": ["쿠팡", "coupang"], "packages": ["com.coupang.mobile"] },
-    { "names": ["카카오톡", "카톡", "kakaotalk"], "packages": ["com.kakao.talk"] },
+    { "names": ["카카오톡", "카톡", "까톡", "카톡방", "kakaotalk"], "packages": ["com.kakao.talk"] },
     { "names": ["카카오맵", "카카오 지도"], "packages": ["net.daum.android.map"] },
     { "names": ["카카오T", "카카오 티", "카카오택시", "카택", "카카오 T", "카카오티"], "packages": ["com.kakao.taxi"] },
     { "names": ["카카오뱅크", "카뱅"], "packages": ["com.kakaobank.channel"] },
@@ -136,6 +136,7 @@
     { "names": ["현대홈쇼핑", "현대Hmall", "현대에이치몰"], "packages": [] },
     { "names": ["W컨셉", "더블유컨셉"], "packages": [] },
     { "names": ["유니클로", "uniqlo"], "packages": [] },
+    { "names": ["트렐로", "trello"], "packages": [] },
     { "names": ["라인", "line", "네이버 라인"], "packages": [] },
     { "names": ["왓츠앱", "왓츠업", "whatsapp"], "packages": [] },
     { "names": ["마이크로소프트 팀즈", "팀즈", "teams", "microsoft teams"], "packages": [] },
@@ -204,6 +205,6 @@
     "tv", "텔레비전", "컴퓨터", "노트북", "문", "현관문", "창문", "커튼", "와이파이", "블루투스", "손전등", "플래시",
     "플래쉬", "후레쉬", "핫스팟", "데이터", "음악", "노래", "영상", "동영상", "라디오", "뉴스", "소리", "마이크",
     "파일", "문서", "사진", "메일함", "편지", "칩플리", "chiply", "자비스", "jarvis", "모닝브리프", "morningbrief", "고정비",
-    "쇼츠", "릴스"
+    "쇼츠", "릴스", "회의", "미팅"
   ]
 }
