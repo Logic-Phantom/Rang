@@ -131,16 +131,37 @@ export function metric(d: Digest | null | undefined, label: string): number | nu
   return typeof m?.value === 'number' ? m.value : null;
 }
 
+/** 자비스의 우산 판정. needed·later(늦게 비 소식)는 챙긴다. unknown 은 모름 */
+const umbrellaVerdict = (state: unknown): boolean | null => (state === 'needed' || state === 'later' ? true : state === 'not_needed' ? false : null);
+
 /** 오늘 우산이 필요한지. 모르면 null. "우산 필요 없음"에도 우산이라는 글자가 있어 글자만 보고 판단하지 않는다 */
 export function needsUmbrella(s: Pick<ServiceSnapshot, 'digest' | 'report'> | null | undefined): boolean | null {
-  // 자비스 보고서의 판정이 먼저다: needed·later(늦게 비 소식)는 챙기고, unknown 은 아래 문구와 강수확률로 본다
-  const state = (s?.report?.weather as { umbrella?: unknown } | null | undefined)?.umbrella;
-  if (state === 'needed' || state === 'later') return true;
-  if (state === 'not_needed') return false;
+  // 자비스 보고서의 판정이 먼저다. unknown 은 아래 문구와 강수확률로 본다
+  const verdict = umbrellaVerdict((s?.report?.weather as { umbrella?: unknown } | null | undefined)?.umbrella);
+  if (verdict !== null) return verdict;
   const headline = s?.digest?.headline ?? '';
   if (/우산\S*\s*(필요\s*없|없어도)/.test(headline)) return false;
   if (/우산\S*\s*챙|비 소식/.test(headline) || (metric(s?.digest, '강수확률') ?? 0) >= 60) return true;
   return null;
+}
+
+export interface DayForecast {
+  /** KST YYYY-MM-DD */
+  date: string;
+  lo: number;
+  hi: number;
+  rain: number | null;
+  umbrella: boolean | null;
+}
+/** 내일 이후 예보(자비스 보고서의 weather.daily). 예보가 없는 날은 목록에 없다. 우산은 needsUmbrella 와 같은 기준 */
+export function dailyForecast(s: Pick<ServiceSnapshot, 'report'> | null | undefined): DayForecast[] {
+  const daily = (s?.report?.weather as { daily?: unknown } | null | undefined)?.daily;
+  if (!Array.isArray(daily)) return [];
+  return (daily as { date?: unknown; tmin?: unknown; tmax?: unknown; pop?: unknown; umbrella?: unknown }[]).flatMap((d) => {
+    if (typeof d?.date !== 'string' || typeof d.tmin !== 'number' || typeof d.tmax !== 'number') return [];
+    const rain = typeof d.pop === 'number' ? d.pop : null;
+    return [{ date: d.date, lo: d.tmin, hi: d.tmax, rain, umbrella: umbrellaVerdict(d.umbrella) ?? ((rain ?? 0) >= 60 ? true : null) }];
+  });
 }
 
 /** 원 → "43.8만원" */

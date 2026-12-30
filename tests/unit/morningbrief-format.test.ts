@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decryptShared } from '../../worker/src/security/crypto';
-import { needsUmbrella, normalize } from '../../worker/src/connectors/morningbrief';
+import { dailyForecast, needsUmbrella, normalize } from '../../worker/src/connectors/morningbrief';
 
 // MorningBrief(Python, rang_export.encrypt)가 테스트 전용 고정 열쇠(바이트 0~31)로 만든 실제 암호문.
 const TEST_KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString('base64');
@@ -42,5 +42,19 @@ describe('우산이 필요한지', () => {
     expect(needsUmbrella(day('늦게 비', 0, 'later'))).toBe(true);
     expect(needsUmbrella(day('우산 확인 필요', 10, 'unknown'))).toBe(null);
     expect(needsUmbrella(undefined)).toBe(null);
+  });
+});
+
+describe('날짜별 예보', () => {
+  const read = (daily: unknown) => dailyForecast({ report: { weather: { daily } } });
+  const day = (umbrella: string, pop: number | null) => ({ date: '2026-12-31', tmin: -8, tmax: 2, pop, umbrella });
+  it('우산은 오늘과 같은 기준으로 본다', () => {
+    const verdict = (umbrella: string, pop: number | null) => read([day(umbrella, pop)])[0]!.umbrella;
+    expect([verdict('needed', 0), verdict('later', 43), verdict('not_needed', 80)]).toEqual([true, true, false]);
+    expect([verdict('unknown', 60), verdict('unknown', 59), verdict('unknown', null)]).toEqual([true, null, null]);
+  });
+  it('기온이나 날짜가 빠진 날은 넣지 않고, 칸이 없어도 멈추지 않는다', () => {
+    expect(read([null, { date: '2026-12-31' }, { tmin: 1, tmax: 2 }, day('needed', 70)])).toEqual([{ date: '2026-12-31', lo: -8, hi: 2, rain: 70, umbrella: true }]);
+    expect([read(undefined), dailyForecast({ report: null }), dailyForecast(undefined)]).toEqual([[], [], []]);
   });
 });

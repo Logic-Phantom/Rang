@@ -6,14 +6,14 @@ import { FRESH_POLICY, freshnessOf } from '../../../../shared/freshness';
 import { topicJosa } from '../../../../shared/life';
 import type { SourceChip } from '../../../../shared/types';
 import { hqLink, loadHq } from '../../connectors/hq';
-import { loadBrief, metric, needsUmbrella, won, type BriefSnapshot, type ServiceKey } from '../../connectors/morningbrief';
+import { dailyForecast, loadBrief, metric, needsUmbrella, won, type BriefSnapshot, type ServiceKey } from '../../connectors/morningbrief';
 import { quoteKrx } from '../../connectors/quotes';
 import { fmtKst, kstDay, kstParts } from '../../lib/time';
 import { researchBudget } from '../../research/compare';
 import { extract, keySentences } from '../../research/extract';
 import { FetchBlocked, safeFetch } from '../../research/safeFetch';
 import { dispatchWorkflow, workflowList, type WorkflowEntry } from '../../workflows/tracker';
-import { calendarCreate, calendarDelete, calendarFree, calendarList, calendarUpdate, rangeOf } from './calendar';
+import { calendarCreate, calendarDelete, calendarFree, calendarList, calendarUpdate, dayLabel, rangeOf } from './calendar';
 import { aboutMe } from './aboutMe';
 import { AGENT3_TOOLS } from './agent3';
 import { CLAUDE_TOOLS } from './claude';
@@ -32,7 +32,7 @@ import { RETURN_TOOLS } from './returns';
 import { normStatus } from '../../watch/detect';
 import { listHoldings } from '../holdings';
 import { addUsage, checkMemory, recallMemories } from '../repo';
-import { lacksHour, normalizeWhen, parseWhen, WHEN_WORDS } from '../timeparse';
+import { lacksHour, normalizeWhen, parseSpan, parseWhen, WHEN_WORDS } from '../timeparse';
 import type { Json } from '../vault';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 
@@ -108,20 +108,37 @@ const briefingToday: ToolDef = {
 
 // ---------------- A0: 날씨 ----------------
 const CITY = /(서울|부산|대구|인천|광주|대전|울산|세종|수원|성남|고양|용인|제주|강릉|속초|춘천|원주|청주|천안|전주|여수|순천|목포|포항|경주|창원|김해|도쿄|오사카|후쿠오카|뉴욕|런던|방콕|다낭|하와이)/;
-const OTHER_DAY = /(그저께|그제|어제|지난\s*(?:주|달)(?:\s*[일월화수목금토]요일)?|내일|모레|글피|(?:(?:이번|다음|다다음)\s*주\s*)?(?:[일월화수목금토]요일|주말)|(?:이번|다음|다다음)\s*[주달]|일주일|\d{1,2}\s*월\s*\d{1,2}\s*일|(?<!\d)\d{1,2}\s*일)/;
-/** 오늘이 아닌 날을 물었으면 그 말. "수요일 날씨"를 수요일에 물으면 오늘이다 */
-function otherDay(text: string, now: Date): { label: string; past: boolean } | null {
-  const label = OTHER_DAY.exec(normalizeWhen(text))?.[1];
-  if (!label) return null;
-  const r = rangeOf(text, now);
-  const today = kstDay(now);
-  if (!r.unclear && kstDay(r.from) === today && kstDay(new Date(r.to.getTime() - 1)) === today) return null;
-  return { label, past: !r.unclear && r.to <= now };
+const ASKED_DAY = /(오늘|그저께|그제|어제|지난\s*(?:주|달)(?:\s*[일월화수목금토]요일)?|내일|모레|글피|(?:(?:이번|다음|다다음)\s*주\s*)?(?:[일월화수목금토]요일|주말)|(?:이번|다음|다다음)\s*[주달]|일주일(?:\s*(?:뒤|후))?|\d{1,2}\s*월\s*\d{1,2}\s*일(?:\s*[일월화수목금토]요일)?|(?<!\d)\d{1,2}\s*일(?:\s*(?:뒤|후|[일월화수목금토]요일))?)/g;
+/** 물은 날들(days: 오늘부터, KST YYYY-MM-DD). label 은 오늘 뒤의 날, past 는 지난 날을 가리킨 말. 오늘만 물었으면 null("수요일 날씨"를 수요일에 물으면 오늘이다) */
+function askedDays(text: string, now: Date): { label: string; days: string[]; past: string } | null {
+  const said = [...normalizeWhen(text).matchAll(ASKED_DAY)].map((m) => m[1]!);
+  const span = said.length > 1 ? parseSpan(text, now) : null;
+  const whole = rangeOf(text, now);
+  const oneDay = kstDay(whole.from) === kstDay(new Date(whole.to.getTime() - 1));
+  // 날을 하나만 말했으면 문장 전체로, 여럿("내일이랑 모레")이면 말한 날마다 읽는다
+  const ranges = span?.allDay
+    ? [{ from: span.start, to: span.end, label: said.join('~'), unclear: false }]
+    : said.length > 1
+      ? said.map((w) => ({ ...rangeOf(w, now), label: w }))
+      : [{ ...whole, label: said[0] ?? (oneDay ? dayLabel(whole.from.toISOString()) : whole.label) }];
+  const start = new Date(`${kstDay(now)}T00:00:00+09:00`).getTime();
+  const days = new Set<string>();
+  for (const r of ranges) if (!r.unclear) for (let t = Math.max(r.from.getTime(), start); t < r.to.getTime(); t += 86_400_000) days.add(kstDay(new Date(t)));
+  const labels = (pick: (r: (typeof ranges)[number]) => boolean) => [...new Set(ranges.filter(pick).map((r) => r.label))].join('·');
+  const label = labels((r) => !!r.unclear || r.to.getTime() > start + 86_400_000);
+  const past = labels((r) => !r.unclear && r.to.getTime() <= start);
+  return label || past ? { label, days: [...days].sort(), past } : null;
 }
+const dayParts = (ctx: ToolContext, f: { lo: number | null; hi: number | null; rain: number | null; umbrella: boolean | null }): string[] =>
+  [
+    f.lo !== null && f.hi !== null ? `${f.lo}°~${f.hi}°` : '',
+    f.rain !== null ? `강수확률 ${f.rain}%` : '',
+    f.umbrella ? say(ctx, '우산 챙기세요', '우산 챙겨') : f.umbrella === false ? say(ctx, '우산은 없어도 돼요', '우산은 없어도 돼') : '',
+  ].filter(Boolean);
 const weather: ToolDef = {
   name: 'weather',
   label: '날씨',
-  description: '오늘 날씨·우산·옷차림(아침 브리핑 자비스 탭)',
+  description: '오늘 날씨·우산·옷차림과 앞으로 며칠의 날씨·우산(아침 브리핑 자비스 탭)',
   risk: 'A0',
   external: false,
   input: noArgs,
@@ -131,28 +148,41 @@ const weather: ToolDef = {
     const late = serviceLate(ctx, brief, 'jarvis', '오늘 날씨');
     if (late) return late;
     const d = brief.services.jarvis!.digest!;
-    // 랭 5.0: 브리핑에는 오늘, 한 지역의 예보만 있다 → 다른 날이나 다른 곳을 물으면 오늘 값으로 답하지 않고 그렇게 말한다
+    // 랭 5.0: 브리핑에는 오늘부터 며칠, 한 지역의 예보만 있다 → 없는 날이나 다른 곳을 물으면 오늘 값으로 답하지 않고 그렇게 말한다
     const none = (asked: string, formal: string, casual: string): ToolOutput => ({ facts: { available: false, asked }, sensitive: [], text: say(ctx, formal, casual), sources: [briefChip('날씨', d.report_url)] });
     const today = d.headline ? `(오늘: ${plainLine(d.headline)})` : '';
     const here = (brief.services.jarvis!.report as { location?: unknown } | null | undefined)?.location;
     const city = CITY.exec(ctx.userText)?.[1];
     if (city && typeof here === 'string' && !here.includes(city)) return none(city, `${city} 날씨는 받아 오지 않아요. 아침 브리핑에는 ${here} 날씨만 있어요${today}.`, `${city} 날씨는 없어. 브리핑엔 ${here} 날씨만 있어${today}.`);
-    const other = otherDay(ctx.userText, ctx.deps.now());
-    if (other?.past) return none(other.label, `${other.label} 날씨는 알 수 없어요. 아침 브리핑에는 오늘 날씨만 있어요${today}.`, `${other.label} 날씨는 몰라. 브리핑엔 오늘 날씨만 있어${today}.`);
-    if (other) return none(other.label, `${other.label} 예보는 아직 받아 오지 않아요. 아침 브리핑에는 오늘 날씨만 있어요${today}.`, `${other.label} 예보는 없어. 브리핑엔 오늘 날씨만 있어${today}.`);
-    const lo = metric(d, '최저');
-    const hi = metric(d, '최고');
-    const rain = metric(d, '강수확률');
+    const current = { lo: metric(d, '최저'), hi: metric(d, '최고'), rain: metric(d, '강수확률'), umbrella: needsUmbrella(brief.services.jarvis) };
+    const asked = askedDays(ctx.userText, ctx.deps.now());
+    if (asked) {
+      const { label, days, past } = asked;
+      if (!label) return none(past, `${past} 날씨는 알 수 없어요. 아침 브리핑에는 지난 날씨가 없어요${today}.`, `${past} 날씨는 몰라. 브리핑엔 지난 날씨가 없어${today}.`);
+      const todayKey = kstDay(ctx.deps.now());
+      const ahead = new Map(dailyForecast(brief.services.jarvis).filter((f) => f.date > todayKey).map((f) => [f.date, f]));
+      const last = days.filter((x) => ahead.has(x)).at(-1);
+      if (!last) {
+        const end = [...ahead.keys()].sort().at(-1);
+        return none(label, `${label} 예보는 아직 받아 오지 않아요. 아침 브리핑에는 ${end ? `${dayLabel(end)}까지만` : '오늘 날씨만'} 있어요${today}.`, `${label} 예보는 없어. 브리핑엔 ${end ? `${dayLabel(end)}까지만` : '오늘 날씨만'} 있어${today}.`);
+      }
+      const known = days.filter((x) => x <= last).map((x) => ({ date: x, f: x === todayKey ? current : ahead.get(x) }));
+      const rest = days.filter((x) => x > last);
+      const facts = { days: known.flatMap(({ date, f }) => (f ? [{ ...f, date }] : [])), missing: rest };
+      const sources = [briefChip('날씨', d.report_url)];
+      if (days.length === 1 && !past) return { facts, sensitive: [], text: `${label} ${dayParts(ctx, ahead.get(last)!).join('. ')}.`, sources };
+      const lines = known.map(({ date, f }) => `${date === todayKey ? '오늘' : dayLabel(date)} ${(f && dayParts(ctx, f).join(' · ')) || '예보 없음'}`);
+      if (rest.length) lines.push(`${dayLabel(rest[0]!)}${rest.length > 1 ? '부터는' : ' 예보는'} ${say(ctx, '아직 받아 오지 않아요.', '아직 없어.')}`);
+      if (past) lines.push(`${past} 날씨는 ${say(ctx, '알 수 없어요.', '몰라.')}`);
+      return { facts, sensitive: [], text: lines.join('\n'), sources };
+    }
     const outfit = d.lines.find((l) => l.startsWith('👕'))?.replace('👕', '').trim();
-    const umbrella = needsUmbrella(brief.services.jarvis);
     const parts = [
-      lo === null && hi === null && rain === null && !d.headline ? say(ctx, '기온과 강수 자료가 비어 있어서 확인이 필요해요', '기온이랑 강수 자료가 비어 있어서 확인이 필요해') : null,
-      lo !== null && hi !== null ? `${lo}°~${hi}°` : null,
-      rain !== null ? `강수확률 ${rain}%` : null,
-      umbrella ? say(ctx, '우산 챙기세요', '우산 챙겨') : umbrella === false ? say(ctx, '우산은 없어도 돼요', '우산은 없어도 돼') : null,
+      current.lo === null && current.hi === null && current.rain === null && !d.headline ? say(ctx, '기온과 강수 자료가 비어 있어서 확인이 필요해요', '기온이랑 강수 자료가 비어 있어서 확인이 필요해') : null,
+      ...dayParts(ctx, current),
       outfit ? say(ctx, `옷은 ${outfit} 정도가 좋겠어요`, `옷은 ${outfit} 정도`) : null,
     ].filter(Boolean);
-    return { facts: { lo, hi, rain, umbrella, outfit: outfit ?? null }, sensitive: [], text: `${parts.length ? parts.join('. ') : plainLine(d.headline)}.`, sources: [briefChip('날씨', d.report_url)] };
+    return { facts: { ...current, outfit: outfit ?? null }, sensitive: [], text: `${parts.length ? parts.join('. ') : plainLine(d.headline)}.`, sources: [briefChip('날씨', d.report_url)] };
   },
 };
 
