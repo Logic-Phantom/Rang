@@ -11,7 +11,7 @@ import type { PriceWatchDto, LifeRecordDto } from '../../shared/life';
 const NOW = new Date('2026-12-18T01:00:00Z'); // 금 10:00 KST
 const e = (id: string, s: string, en: string, extra: Partial<CalEvent> = {}): CalEvent => ({ id, etag: `"${id}"`, title: id, start: new Date(s).toISOString(), end: new Date(en).toISOString(), allDay: false, recurring: false, location: null, href: null, ...extra });
 const brief = (svc: Partial<BriefSnapshot['services']>): BriefSnapshot => ({ available: true, reason: null, generatedAt: NOW.toISOString(), services: svc });
-const jarvis = (fresh: boolean, rain: number) => ({ key: 'jarvis' as const, name: '자비스', state: 'ok' as const, fresh, fetchedAt: '2026-12-17T22:00:00Z', report: null, digest: { schema: 'digest.v1', service: 'jarvis', date: '2026-12-18', generated_at: '', status: 'OK', headline: '흐림', lines: [], metrics: [{ label: '강수확률', value: rain, unit: '%', tone: 'neutral' }] } }) as never;
+const jarvis = (fresh: boolean, rain: number, headline = '흐림') => ({ key: 'jarvis' as const, name: '자비스', state: 'ok' as const, fresh, fetchedAt: '2026-12-17T22:00:00Z', report: null, digest: { schema: 'digest.v1', service: 'jarvis', date: '2026-12-18', generated_at: '', status: 'OK', headline, lines: [], metrics: [{ label: '강수확률', value: rain, unit: '%', tone: 'neutral' }] } }) as never;
 function src(p: Partial<Sources> = {}): Sources {
   return {
     now: NOW,
@@ -61,6 +61,8 @@ describe('R50-01 규칙', () => {
     expect(await RULES.weather_outing(src({ ...base, brief: async () => brief({ jarvis: jarvis(true, 70) }) }))).toHaveLength(1);
     expect(await RULES.weather_outing(src({ ...base, brief: async () => brief({ jarvis: jarvis(false, 70) }) }))).toHaveLength(0);
     expect(await RULES.weather_outing(src({ ...base, brief: async () => brief({ jarvis: jarvis(true, 20) }) }))).toHaveLength(0);
+    expect(await RULES.weather_outing(src({ ...base, brief: async () => brief({ jarvis: jarvis(true, 0, '-5°~3° ☀️ 우산 필요 없음') }) }))).toHaveLength(0);
+    expect(await RULES.weather_outing(src({ ...base, brief: async () => brief({ jarvis: jarvis(true, 60, '-3°~2° ☂️ 우산 챙기기') }) }))).toHaveLength(1);
   });
   it('배송비 포함 목표가: 배송비 모르면 확정하지 않고, 넘거나 오래되거나 품절이면 없음', async () => {
     const run = (p: Partial<PriceWatchDto>) => RULES.price_total(src({ prices: async () => [price(p)] }));

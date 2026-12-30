@@ -10,7 +10,7 @@ import { upcoming } from '../life/due';
 import { awaitingApprovals, remindersBetween, searchMemories } from '../agent/repo';
 import { CalendarNotConnected, calendarStatus, listEvents, notConnectedText, type CalEvent } from '../connectors/gcal';
 import { loadHq } from '../connectors/hq';
-import { loadBrief, type BriefSnapshot } from '../connectors/morningbrief';
+import { loadBrief, needsUmbrella, type BriefSnapshot } from '../connectors/morningbrief';
 import type { AppDeps, Env } from '../env';
 import { all } from '../lib/db';
 import { getSetting } from '../lib/kv';
@@ -134,7 +134,7 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
   }
   // 날씨: 우산(오늘 계획일 때만, 오늘 데이터일 때만)
   const jd = c.brief?.services.jarvis;
-  if (range === 'today' && jd?.fresh && jd.digest && /우산/.test(jd.digest.headline)) add('easy_to_miss', 'weather', '우산 챙기기(오늘 비 예보)', rules.paymentThisWeek, { href: jd.digest.report_url ?? null, via: 'brief' });
+  if (range === 'today' && jd?.fresh && jd.digest && needsUmbrella(jd)) add('easy_to_miss', 'weather', '우산 챙기기(오늘 비 예보)', rules.paymentThisWeek, { href: jd.digest.report_url ?? null, via: 'brief' });
   // 청약 마감
   for (const l of c.brief?.services.cheongyak?.digest?.lines ?? []) {
     if (/(마감|D-0\b|D-1\b|D-DAY)/i.test(l)) add('easy_to_miss', 'cheongyak', `청약: ${l}`, rules.cheongyakDeadline, { href: c.brief?.services.cheongyak?.digest?.report_url ?? null, via: 'brief' });

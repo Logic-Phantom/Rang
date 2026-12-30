@@ -129,6 +129,18 @@ export function metric(d: Digest | null | undefined, label: string): number | nu
   return typeof m?.value === 'number' ? m.value : null;
 }
 
+/** 오늘 우산이 필요한지. 모르면 null. "우산 필요 없음"에도 우산이라는 글자가 있어 글자만 보고 판단하지 않는다 */
+export function needsUmbrella(s: Pick<ServiceSnapshot, 'digest' | 'report'> | null | undefined): boolean | null {
+  // 자비스 보고서의 판정이 먼저다: needed·later(늦게 비 소식)는 챙기고, unknown 은 아래 문구와 강수확률로 본다
+  const state = (s?.report?.weather as { umbrella?: unknown } | null | undefined)?.umbrella;
+  if (state === 'needed' || state === 'later') return true;
+  if (state === 'not_needed') return false;
+  const headline = s?.digest?.headline ?? '';
+  if (/우산\S*\s*(필요\s*없|없어도)/.test(headline)) return false;
+  if (/우산\S*\s*챙|비 소식/.test(headline) || (metric(s?.digest, '강수확률') ?? 0) >= 60) return true;
+  return null;
+}
+
 /** 원 → "43.8만원" */
 export function won(v: number): string {
   if (Math.abs(v) >= 10_000) return `${(Math.round(v / 1000) / 10).toLocaleString('ko-KR')}만원`;

@@ -4,7 +4,7 @@ import type { InsightAction, InsightEvidence, InsightImpact, InsightRuleId } fro
 import type { LifeRecordDto, PriceWatchDto } from '../../../shared/life';
 import type { GoalDto } from '../../../shared/types';
 import type { BriefSnapshot } from '../connectors/morningbrief';
-import { metric, won } from '../connectors/morningbrief';
+import { metric, needsUmbrella, won } from '../connectors/morningbrief';
 import type { CalEvent } from '../connectors/gcal';
 import { fmtKst, hmKst, fromKst, kstDay, kstParts } from '../lib/time';
 import { freeSlots, slotsAtLeast } from '../plan/slots';
@@ -81,8 +81,7 @@ export async function weatherOuting(s: Sources): Promise<Cand[]> {
   const j = b.services.jarvis;
   if (!j?.fresh || !j.digest) return [];
   const rain = metric(j.digest, '강수확률');
-  const umbrella = /우산/.test(j.digest.headline) || (rain ?? 0) >= 60;
-  if (!umbrella) return [];
+  if (!needsUmbrella(j)) return [];
   const r = await s.events();
   if (!r.ok) return [];
   const endOfToday = fromKst(kstParts(s.now).y, kstParts(s.now).m, kstParts(s.now).d + 1).getTime();

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { appOpen } from './openApp';
 import type { SourceChip } from '../../../../shared/types';
 import { hqLink, loadHq } from '../../connectors/hq';
-import { loadBrief, metric, won, type BriefSnapshot, type ServiceKey } from '../../connectors/morningbrief';
+import { loadBrief, metric, needsUmbrella, won, type BriefSnapshot, type ServiceKey } from '../../connectors/morningbrief';
 import { quoteKrx } from '../../connectors/quotes';
 import { fmtKst } from '../../lib/time';
 import { researchBudget } from '../../research/compare';
@@ -113,11 +113,11 @@ const weather: ToolDef = {
     const hi = metric(d, '최고');
     const rain = metric(d, '강수확률');
     const outfit = d.lines.find((l) => l.startsWith('👕'))?.replace('👕', '').trim();
-    const umbrella = /우산/.test(d.headline) || (rain ?? 0) >= 60;
+    const umbrella = needsUmbrella(brief.services.jarvis);
     const parts = [
       lo !== null && hi !== null ? `${lo}°~${hi}°` : null,
       rain !== null ? `강수확률 ${rain}%` : null,
-      umbrella ? say(ctx, '우산 챙기세요', '우산 챙겨') : null,
+      umbrella ? say(ctx, '우산 챙기세요', '우산 챙겨') : umbrella === false ? say(ctx, '우산은 없어도 돼요', '우산은 없어도 돼') : null,
       outfit ? say(ctx, `옷은 ${outfit} 정도가 좋겠어요`, `옷은 ${outfit} 정도`) : null,
     ].filter(Boolean);
     return { facts: { lo, hi, rain, umbrella, outfit: outfit ?? null }, sensitive: [], text: parts.join('. ') + '.', sources: [briefChip('날씨', d.report_url)] };

@@ -20,7 +20,7 @@ import { ackAllChanges, ackChange, countUnackedCritical, listChanges } from '../
 import { getExecution, listExecutions, workflowList } from '../workflows/tracker';
 import { hqLink, loadHq } from '../connectors/hq';
 import { kakaoAuthorizeUrl, kakaoCallback, kakaoConnected } from '../connectors/kakao';
-import { loadBrief, metric, won } from '../connectors/morningbrief';
+import { loadBrief, metric, needsUmbrella, won } from '../connectors/morningbrief';
 import type { AppDeps, Env } from '../env';
 import { all, first, run } from '../lib/db';
 import { badRequest, conflict, notFound } from '../lib/http';
@@ -146,7 +146,7 @@ export function apiRoutes(deps: AppDeps) {
     const lo = metric(jd, '최저');
     const hi = metric(jd, '최고');
     const fW = fr('jarvis', 'brief');
-    out.push({ key: 'weather', label: '날씨', value: jd && lo !== null && hi !== null ? `${lo}°/${hi}°${/우산/.test(jd.headline) ? ' 우산' : ''}` : '확인 필요', state: st(!!jd && lo !== null, fW), href: jd?.report_url ?? null, freshness: fW });
+    out.push({ key: 'weather', label: '날씨', value: jd && lo !== null && hi !== null ? `${lo}°/${hi}°${needsUmbrella(s.jarvis) ? ' 우산' : ''}` : '확인 필요', state: st(!!jd && lo !== null, fW), href: jd?.report_url ?? null, freshness: fW });
     const fm = metric(s.fixedcost?.digest, '이번 달 예상');
     const fF = fr('fixedcost', 'fixedcost');
     out.push({ key: 'fixedcost', label: '고정비', value: fm !== null ? won(fm) : '확인 필요', state: st(fm !== null, fF), href: s.fixedcost?.digest?.report_url ?? null, freshness: fF });
