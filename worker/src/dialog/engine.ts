@@ -3,6 +3,7 @@
 // - 초안이 바뀔 때마다 이전 승인 카드(미실행)는 취소하고 새 카드 하나만 남긴다(A3 승인은 그대로)
 // - 모호함·지워진 일정·만료·다른 세션은 지어내지 않고 되묻는다
 // - "하지 마": 미실행 초안은 취소, 이미 실행된 변경은 결과부터 알려 준다
+import { topicJosa } from '../../../shared/life';
 import { DIALOG_TTL_MS, type DialogDraft, type DialogItem, type DialogStateDto } from '../../../shared/dialog';
 import type { ChatEvent, SourceChip } from '../../../shared/types';
 import { getEvent, listEvents, overlaps } from '../connectors/gcal';
@@ -32,6 +33,10 @@ const CAL: SourceChip = { label: 'Google 캘린더·일정', href: null };
 const NEW = 'new:';
 const mins = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60}시간` : `${m}분`);
 const when = (iso: string) => fmtKst(new Date(iso));
+const dayOnly = (d: Date) => {
+  const k = kstParts(d);
+  return `${k.m}월 ${k.d}일(${'일월화수목금토'[k.dow]})`;
+};
 const numbered = (list: DialogItem[]) => list.map((e, i) => `${i + 1}. ${e.title} ${e.allDay ? `${e.start.slice(5, 10).replace('-', '/')} 종일` : when(e.start)}`);
 
 function pickItem(state: DialogStateDto, f: FollowUp): { item: DialogItem | null; error: string | null } {
@@ -157,8 +162,28 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
         item = made;
       }
     }
+    // 종일 카드: 날짜·끝나는 날만 바꾼다. 시각을 말하면 그날 한 시간짜리 일정이 된다
+    const allDaySlot = async (slot: DialogItem, d: DialogDraft | null): Promise<DialogReply> => {
+      const DAY_MS = 86_400_000;
+      const from = new Date(d?.start ?? slot.start);
+      const to = new Date(d?.end ?? slot.end);
+      const day = f.dayText ? applyDay(f.dayText, false, from, now) : null;
+      const last = f.untilText ? applyDay(/월|요일|오늘|내일|모레/.test(f.untilText) ? f.untilText : `${kstParts(from).m}월 ${f.untilText}`, false, from, now) : null;
+      const start = day ?? from;
+      const end = last ? new Date(last.getTime() + DAY_MS) : new Date(start.getTime() + (to.getTime() - from.getTime()));
+      const clock = f.dayHasTime ? parseWhen(f.dayText!, now)?.at : f.timeText ? parseWhen(f.timeText, start > now ? start : now)?.at : null;
+      const bad = f.shiftMin !== null || f.remindBeforeMin !== null || (f.untilText !== null && !last) || (f.dayText !== null && !day) || end <= start || (!!clock && to.getTime() - from.getTime() > DAY_MS);
+      if (bad) return { text: say(ctx, '종일 일정이라 날짜만 바꿀 수 있어요(예: “아니 1월 6일로”, “아니 8일까지로”).', '종일 일정이라 날짜만 바꿀 수 있어(예: “아니 1월 6일로”, “아니 8일까지로”).'), events: [], sources: [], state };
+      await cancelDraftCard(d);
+      const span = clock ? { start: clock, end: new Date(clock.getTime() + 3_600_000), allDay: false } : { start, end, allDay: true };
+      const card = await makeCard({ title: slot.title.slice(0, 80), when: fmtKst(span.start), start: span.start.toISOString(), end: span.end.toISOString(), allDay: span.allDay }, 'calendar_create');
+      const next: DialogItem = { ...slot, start: span.start.toISOString(), end: span.end.toISOString(), allDay: span.allDay };
+      await save({ list: state.list.map((x) => (x.ref === slot.ref ? next : x)), selectedRef: slot.ref, draft: card.taskId ? { ref: slot.ref, tool: 'calendar_create', start: next.start, end: next.end, remindBeforeMin: null, taskId: card.taskId } : null, pending: null });
+      const label = clock ? fmtKst(clock) : `${dayOnly(start)}${end.getTime() - start.getTime() > DAY_MS ? `~${dayOnly(new Date(end.getTime() - 1))}` : ''} 종일`;
+      return { text: card.taskId ? [say(ctx, `“${slot.title}” ${label}. 승인하면 등록할게요.`, `“${slot.title}” ${label}. 승인하면 등록할게.`), prevCancelled ? say(ctx, '앞 카드는 취소했어요.', '앞 카드는 취소했어.') : ''].filter(Boolean).join('\n') : card.text, events: card.events, sources: [CAL], state };
+    };
     let draft = state.draft && state.draft.ref === item.ref ? state.draft : null;
-    if (state.draft && state.draft.ref !== item.ref && (item.kind === 'slot' || f.remove || f.shiftMin !== null || f.dayText !== null || f.timeText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
+    if (state.draft && state.draft.ref !== item.ref && (item.kind === 'slot' || f.remove || f.shiftMin !== null || f.dayText !== null || f.timeText !== null || f.untilText !== null || f.remindBeforeMin !== null)) await cancelDraftCard(state.draft);
     // 실행이 끝난(또는 거절·만료된) 카드의 초안은 더 이어 붙이지 않는다 — 다음 변경은 지금 원본에서 시작
     if (draft?.taskId) {
       const t = await getTaskRow(db, draft.taskId);
@@ -175,6 +200,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
     // ---------- 빈 시간 후보(아직 일정이 아님): 고르거나 옮기면 등록 카드 ----------
     if (item.kind === 'slot') {
       const slot = item;
+      if (slot.allDay) return await allDaySlot(slot, draft);
       const dur = new Date(slot.end).getTime() - new Date(slot.start).getTime();
       let start = new Date(draft?.start ?? slot.start);
       if (f.dayText) {
@@ -184,14 +210,15 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       }
       if (f.timeText) start = applyTime(f.timeText, start) ?? start;
       if (f.shiftMin !== null) start = new Date(start.getTime() + f.shiftMin * 60_000);
-      const end = new Date(start.getTime() + dur);
+      const until = f.untilText ? applyTime(f.untilText, start) : null;
+      const end = until && until > start ? until : new Date(start.getTime() + (draft?.start && draft.end ? new Date(draft.end).getTime() - new Date(draft.start).getTime() : dur));
       const remind = f.remindBeforeMin ?? draft?.remindBeforeMin ?? null;
       const stop = async (polite: string, casual: string) => {
         await save({ list: state.list, selectedRef: slot.ref, draft, pending: null });
         return { text: say(ctx, polite, casual), events: [], sources: [CAL], state };
       };
-      if (start <= now) return await stop(`${fmtKst(start)}은(는) 이미 지난 시각이에요. 다른 시각을 말해 주세요.`, `${fmtKst(start)}은 이미 지난 시각이야. 다른 시각을 말해 줘.`);
-      if (slot.until && end > new Date(slot.until)) return await stop(`${fmtKst(start)}은(는) 기한(${fmtKst(new Date(slot.until))})을 넘겨요. 더 이른 시각을 말해 주세요.`, `${fmtKst(start)}은 기한(${fmtKst(new Date(slot.until))})을 넘겨. 더 이른 시각을 말해 줘.`);
+      if (start <= now) return await stop(`${fmtKst(start)}${topicJosa(fmtKst(start))} 이미 지난 시각이에요. 다른 시각을 말해 주세요.`, `${fmtKst(start)}${topicJosa(fmtKst(start))} 이미 지난 시각이야. 다른 시각을 말해 줘.`);
+      if (slot.until && end > new Date(slot.until)) return await stop(`${fmtKst(start)}${topicJosa(fmtKst(start))} 기한(${fmtKst(new Date(slot.until))})을 넘겨요. 더 이른 시각을 말해 주세요.`, `${fmtKst(start)}${topicJosa(fmtKst(start))} 기한(${fmtKst(new Date(slot.until))})을 넘겨. 더 이른 시각을 말해 줘.`);
       // 바꾼 시각으로 충돌을 다시 확인(캐시 없이)
       const day = 86_400_000;
       const hit = overlaps((await listEvents(ctx.env, ctx.deps, new Date(start.getTime() - day), new Date(end.getTime() + day), { fresh: true })).filter((e) => !e.allDay), start.toISOString(), end.toISOString());
@@ -199,7 +226,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       await cancelDraftCard(draft);
       const card = await makeCard({ title: slot.title.slice(0, 80), when: fmtKst(start), start: start.toISOString(), end: end.toISOString(), allDay: false, ...(slot.id.startsWith(NEW) ? {} : { lifeId: slot.id }), ...(remind !== null ? { remindBeforeMin: Math.min(remind, 1440) } : {}) }, 'calendar_create');
       await save({ list: state.list, selectedRef: slot.ref, draft: card.taskId ? { ref: slot.ref, tool: 'calendar_create', start: start.toISOString(), end: end.toISOString(), remindBeforeMin: remind, taskId: card.taskId } : null, pending: null });
-      const text = card.taskId ? say(ctx, `“${slot.title}” ${fmtKst(start)}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정은 없어요. 승인하면 이 시각 그대로 등록할게요.`, `“${slot.title}” ${fmtKst(start)}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정 없어. 승인하면 이 시각 그대로 등록할게.`) : card.text;
+      const text = card.taskId ? say(ctx, `“${slot.title}” ${fmtKst(start)}${until ? `~${fmtKst(end).replace(/^.*\) /, '')}` : ''}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정은 없어요. 승인하면 이 시각 그대로 등록할게요.`, `“${slot.title}” ${fmtKst(start)}${until ? `~${fmtKst(end).replace(/^.*\) /, '')}` : ''}${remind !== null ? `, ${mins(remind)} 전 알림` : ''}. 겹치는 일정 없어. 승인하면 이 시각 그대로 등록할게.`) : card.text;
       return { text: [text, prevCancelled ? say(ctx, '앞 카드는 취소했어요.', '앞 카드는 취소했어.') : ''].filter(Boolean).join('\n'), events: card.events, sources: [CAL], state };
     }
 
@@ -226,10 +253,11 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
     }
 
     // 고르기만("두 번째 거")
-    if (f.shiftMin === null && f.dayText === null && f.timeText === null && f.remindBeforeMin === null) {
+    if (f.shiftMin === null && f.dayText === null && f.timeText === null && f.untilText === null && f.remindBeforeMin === null) {
       await save({ list, selectedRef: cur.ref, draft, pending: null });
       return { text: [note, say(ctx, `“${cur.title}” ${when(cur.start)}을(를) 골랐어요. 어떻게 바꿀까요?`, `“${cur.title}” ${when(cur.start)} 골랐어. 어떻게 바꿀까?`)].filter(Boolean).join('\n'), events: [], sources: [], state };
     }
+    if (f.untilText !== null) return { text: say(ctx, '이미 있는 일정의 끝 시각만 바꾸는 것은 아직 못 해요. 캘린더에서 바꿔 주세요.', '이미 있는 일정의 끝 시각만 바꾸는 건 아직 못 해. 캘린더에서 바꿔 줘.'), events: [], sources: [CAL], state };
     if (cur.allDay && (f.shiftMin !== null || f.dayHasTime || f.timeText !== null || f.remindBeforeMin !== null)) {
       return { text: say(ctx, '종일 일정은 날짜만 옮길 수 있어요(예: “목요일로”).', '종일 일정은 날짜만 옮길 수 있어(예: “목요일로”).'), events: [], sources: [], state };
     }
@@ -254,7 +282,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       const msg = at ? say(ctx, `“${cur.title}” ${mins(remind)} 전, ${fmtKst(at)}에 알려 드릴게요.`, `“${cur.title}” ${mins(remind)} 전, ${fmtKst(at)}에 알려 줄게.`) : say(ctx, '알림 시각이 이미 지났어요.', '알림 시각이 이미 지났어.');
       return { text: [note, msg].filter(Boolean).join('\n'), events: [], sources: [{ label: '작업함', href: '/tasks' }], state };
     }
-    if (start <= now) return { text: say(ctx, `${fmtKst(start)}은(는) 이미 지난 시각이라 바꾸지 않을게요.`, `${fmtKst(start)}은 이미 지난 시각이라 안 바꿀게.`), events: [], sources: [], state };
+    if (start <= now) return { text: say(ctx, `${fmtKst(start)}${topicJosa(fmtKst(start))} 이미 지난 시각이라 바꾸지 않을게요.`, `${fmtKst(start)}${topicJosa(fmtKst(start))} 이미 지난 시각이라 안 바꿀게.`), events: [], sources: [], state };
 
     await cancelDraftCard(draft);
     const end = new Date(start.getTime() + dur);
@@ -301,7 +329,7 @@ export async function rememberCard(ctx: ToolContext, taskId: string): Promise<{ 
   const a = JSON.parse(t.plan_json ?? '{}') as { title?: string; eventId?: string; start?: string; end?: string; allDay?: boolean; remindBeforeMin?: number };
   let item: DialogItem | null = null;
   if (t.tool === 'calendar_create') {
-    if (a.start && a.end && !a.allDay) item = { ref: `slot:${NEW}${t.id}`, kind: 'slot', id: `${NEW}${t.id}`, title: a.title ?? '일정', start: a.start, end: a.end, allDay: false, etag: null };
+    if (a.start && a.end) item = { ref: `slot:${NEW}${t.id}`, kind: 'slot', id: `${NEW}${t.id}`, title: a.title ?? '일정', start: a.start, end: a.end, allDay: !!a.allDay, etag: null };
   } else if (a.eventId) {
     const e = await getEvent(ctx.env, ctx.deps, a.eventId).catch(() => null);
     if (e) item = { ref: `cal:${e.id}`, kind: 'event', id: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay, etag: e.etag ?? null };

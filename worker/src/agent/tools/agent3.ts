@@ -4,7 +4,7 @@ import { egress } from '../../privacy/policy';
 import { z } from 'zod';
 import type { AgentTaskDto, AgentTaskStatus, ChatEvent, SourceChip } from '../../../../shared/types';
 import { fromKst, kstDay, kstParts } from '../../lib/time';
-import { getTask } from '../repo';
+import { awaitingApprovals, getTask } from '../repo';
 import { listActivity } from '../../activity/log';
 import { checkUrl, FetchBlocked } from '../../research/safeFetch';
 import { claudeAskUrl } from '../../claude/jobs';
@@ -16,6 +16,7 @@ import { advanceTask, cancelTask, describeTask, pauseTask, requestKey, resumeTas
 import { listAgentTasks } from '../../taskengine/store';
 import { CONTROL_FROM, OPEN_STATUSES } from '../../taskengine/states';
 import type { Json } from '../vault';
+import { reminderCancel, reminderList } from './reminders';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 
 const TASKS_CHIP: SourceChip = { label: '작업함', href: '/tasks' };
@@ -116,17 +117,34 @@ function askWhich(ctx: ToolContext, many: AgentTaskDto[], verb: string): ToolOut
 
 const noneText = (ctx: ToolContext, what: string): ToolOutput => ({ facts: { ok: false, none: true }, sensitive: [], text: say(ctx, `${what} 작업이 없어요.`, `${what} 작업이 없어.`), sources: [TASKS_CHIP] });
 
+/** "승인", "승인할 거 있어?": 말로 승인하지 않고 기다리는 카드를 다시 보여 준다 */
+async function waitingApprovals(ctx: ToolContext): Promise<ToolOutput> {
+  const rows = await awaitingApprovals(ctx.env.DB);
+  if (!rows.length) return { facts: { count: 0 }, sensitive: [], text: say(ctx, '승인을 기다리는 일이 없어요.', '승인 기다리는 일 없어.'), sources: [TASKS_CHIP] };
+  const cards = (await Promise.all(rows.slice(-3).map((r) => getTask(ctx.env.DB, r.id)))).flatMap((t) => (t ? [{ type: 'approval' as const, task: t }] : []));
+  return {
+    facts: { count: rows.length },
+    sensitive: [],
+    text: [say(ctx, `승인을 기다리는 일이 ${rows.length}건 있어요. 승인은 화면에서 직접 눌러 주세요.`, `승인 기다리는 일이 ${rows.length}건 있어. 승인은 화면에서 직접 눌러 줘.`), ...rows.slice(-5).map((r) => `— ${r.title}: ${r.what}`)].join('\n'),
+    sources: [TASKS_CHIP],
+    events: cards,
+  };
+}
+
 // ---------------- A0: 작업 상태 ----------------
-const statusArgs = z.object({ query: z.string().max(200).optional(), detail: z.boolean().optional() });
+/** kind: 예약한 알림(reminder), 승인을 기다리는 일(approval). 없으면 진행 중인 작업 */
+const statusArgs = z.object({ query: z.string().max(200).optional(), detail: z.boolean().optional(), kind: z.enum(['reminder', 'approval']).optional() });
 export const taskStatus: ToolDef<z.infer<typeof statusArgs>> = {
   name: 'task_status',
   label: '작업 상태',
-  description: '진행 중인 작업이 어디까지 했는지(끝낸 단계·지금 단계·다음 단계) 저장된 상태 그대로 알려 준다',
+  description: '진행 중인 작업이 어디까지 했는지 저장된 상태 그대로 알려 준다. kind 를 reminder 로 하면 예약한 알림 목록, approval 로 하면 승인을 기다리는 일',
   risk: 'A0',
   external: false,
   input: statusArgs,
-  parameters: { type: 'object', properties: { query: { type: 'string' }, detail: { type: 'boolean' } } },
+  parameters: { type: 'object', properties: { query: { type: 'string' }, detail: { type: 'boolean' }, kind: { type: 'string', enum: ['reminder', 'approval'] } } },
   async run(ctx, args): Promise<ToolOutput> {
+    if (args.kind === 'reminder') return await reminderList(ctx, args.query ?? ctx.userText);
+    if (args.kind === 'approval') return await waitingApprovals(ctx);
     let p = await pickTask(ctx, args.query ?? ctx.userText, OPEN_STATUSES);
     if ('none' in p) {
       // 열린 작업이 없으면 24시간 안에 끝난 작업
@@ -144,7 +162,7 @@ export const taskStatus: ToolDef<z.infer<typeof statusArgs>> = {
 
 // ---------------- A1: 작업 제어 ----------------
 const OPS = ['pause', 'resume', 'cancel', 'retry', 'skip', 'next', 'later', 'done'] as const;
-const controlArgs = z.object({ op: z.enum(OPS), query: z.string().max(200).optional(), note: z.string().max(300).optional() });
+const controlArgs = z.object({ op: z.enum(OPS), query: z.string().max(200).optional(), note: z.string().max(300).optional(), kind: z.literal('reminder').optional() });
 const OP_FROM: Record<(typeof OPS)[number], AgentTaskStatus[]> = {
   pause: CONTROL_FROM.pause,
   later: CONTROL_FROM.pause,
@@ -174,8 +192,9 @@ export const taskControl: ToolDef<z.infer<typeof controlArgs>> = {
   risk: 'A1',
   external: false,
   input: controlArgs,
-  parameters: { type: 'object', properties: { op: { type: 'string', enum: [...OPS] }, query: { type: 'string' }, note: { type: 'string' } }, required: ['op'] },
+  parameters: { type: 'object', properties: { op: { type: 'string', enum: [...OPS] }, query: { type: 'string' }, note: { type: 'string' }, kind: { type: 'string', enum: ['reminder'], description: '예약한 알림을 취소할 때만' } }, required: ['op'] },
   async run(ctx, args): Promise<ToolOutput> {
+    if (args.kind === 'reminder' && args.op === 'cancel') return await reminderCancel(ctx, args.query ?? ctx.userText);
     const p = await pickTask(ctx, args.query ?? ctx.userText, OP_FROM[args.op]);
     if ('none' in p) return noneText(ctx, OP_NONE[args.op]);
     if ('many' in p) return askWhich(ctx, p.many, say(ctx, OP_VERB[args.op][0], OP_VERB[args.op][1]));

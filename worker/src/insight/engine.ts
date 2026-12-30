@@ -8,7 +8,7 @@ import { all, first, run } from '../lib/db';
 import { getSetting, putSetting } from '../lib/kv';
 import { kstDay, newId } from '../lib/time';
 import { loadBrief } from '../connectors/morningbrief';
-import { listEvents } from '../connectors/gcal';
+import { CalendarNotConnected, listEvents } from '../connectors/gcal';
 import { listDates, listLife, listPrice } from '../life/store';
 import { listGoals } from '../proactive/goals';
 import { RULES, type Cand, type Sources } from './rules';
@@ -47,7 +47,7 @@ export function makeSources(env: Env, deps: AppDeps, now: Date, prepMinutes: num
       try {
         return { ok: true, events: await listEvents(env, deps, new Date(now.getTime() - 3600_000), new Date(now.getTime() + 3 * D)), note: null };
       } catch (e) {
-        return { ok: false, events: [], note: (e as Error).message.slice(0, 120) };
+        return { ok: false, events: [], note: e instanceof CalendarNotConnected ? { not_configured: '연결 설정 안 됨', not_connected: '연결 안 됨', reauth: '연결 만료, 설정에서 다시 연결해 주세요' }[e.reason] : (e as Error).message.slice(0, 120) };
       }
     }),
     brief: memo('brief', () => loadBrief(env, deps)),
@@ -128,6 +128,9 @@ export async function computeInsights(env: Env, deps: AppDeps, opts: { rules?: I
   }
   const cal = src.used.has('calendar') ? await src.events() : null;
   if (cal && !cal.ok) notes.push(`캘린더를 읽지 못해 일정이 필요한 판단은 건너뛰었어요(${cal.note ?? '미연결'}).`);
+
+  const brief = src.used.has('brief') ? await src.brief() : null;
+  if (brief && !Object.values(brief.services).some((s) => s?.fresh && !s.digestEmpty)) notes.push('오늘 아침 브리핑 자료를 읽지 못해 날씨·고정비 판단은 빠졌어요.');
 
   const ranked = rankCands(cands, now, prefs.ruleOrder);
   const seen = new Set<string>();

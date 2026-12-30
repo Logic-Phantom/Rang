@@ -44,6 +44,8 @@ export interface ApprovalPlan {
   /** refuse 로 답할 때 함께 보낼 카드·출처(예: 대신 할 수 있는 링크) */
   refuseEvents?: ChatEvent[];
   refuseSources?: SourceChip[];
+  /** refuse 로 되물을 때 보여 준 후보(이어서 “두 번째 거 …”로 고를 수 있게) */
+  refuseList?: DialogItem[];
   /** 승인 카드와 함께 보낼 카드(예: 기다리지 않고 바로 할 수 있는 링크) */
   events?: ChatEvent[];
 }

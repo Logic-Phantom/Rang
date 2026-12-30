@@ -16,7 +16,7 @@ function controlOp(t: string): string | null {
   if (/(이|그|이번)\s*단계.{0,6}(건너뛰|넘어가|스킵|빼)/.test(t)) return 'skip';
   if (/다음\s*단계.{0,4}(진행|해|가|넘어가)/.test(t)) return 'next';
   if (/(직접\s*(했어|완료했|처리했|끝냈)|(그|이)\s*단계.{0,4}(다\s*)?(했어|끝냈어))/.test(t)) return 'done';
-  if (new RegExp(`${LEAD}(계속\\s*(해|진행|하자)|이어서\\s*(해|진행|하자))`).test(t) || (TASK_WORD.test(t) && /(재개|이어서|계속)/.test(t))) return 'resume';
+  if (new RegExp(`${LEAD}(계속\\s*(해(?=\\s*(?:봐|줘|주세요)?\\s*[.!~]*$)|진행|하자)|이어서\\s*(해|진행|하자))`).test(t) || (TASK_WORD.test(t) && /(재개|이어서|계속)/.test(t))) return 'resume';
   if (new RegExp(`${LEAD}취소\\s*해(\\s*줘)?\\s*[.!]?$`).test(t) || (/작업/.test(t) && /취소/.test(t))) return 'cancel';
   return null;
 }
@@ -33,19 +33,19 @@ export function agentIntent(text: string): Intent3 | null {
 
   // 활동 기록
   if (/(지난달|저번\s*달).{0,12}(완료|달성|끝낸).{0,4}목표/.test(t)) return { tool: 'activity_query', args: { range: 'goals_done' }, intent: 'activity' };
-  if (/(제안|추천).{0,8}(근거|이유|왜)|왜\s*(그걸|그거|이걸)?\s*제안/.test(t)) return { tool: 'suggestion_list', args: {}, intent: 'suggestions' };
+  if (/(제안(?!서)|추천).{0,8}(근거|이유|왜)|왜\s*(그걸|그거|이걸)?\s*제안/.test(t)) return { tool: 'suggestion_list', args: {}, intent: 'suggestions' };
   if (/실패한\s*(작업|일|거).{0,6}(뭐|보여|알려|있|목록)/.test(t)) return { tool: 'activity_query', args: { range: 'failed' }, intent: 'activity' };
   if (/(승인(했던|한)|허락한)\s*(작업|거|것|일)/.test(t)) return { tool: 'activity_query', args: { range: 'approved' }, intent: 'activity' };
   if (/(오늘|방금|최근).{0,6}(네가|너가|랭이)?\s*(실행한|처리한|한)\s*(일|거|것|작업)/.test(t) && /(네가|너가|랭이|실행한|처리한)/.test(t)) return { tool: 'activity_query', args: { range: /오늘/.test(t) ? 'today' : 'recent' }, intent: 'activity' };
 
   // 목표
-  if (/목표.{0,8}(보여|알려|뭐|목록|진행률|어디까지|어때|있어|어떻게\s*(돼|되))/.test(t) && !/(목표로|목표\s*[:：])/.test(t)) return { tool: 'goal_list', args: {}, intent: 'goal_list' };
+  if (/목표(?!\s*(?:주가|가격|가\b|가는|가가)).{0,8}(보여|알려|뭐|목록|진행률|어디까지|어때|있어|어떻게\s*(돼|되))/.test(t) && !/(목표로|목표\s*[:：])/.test(t)) return { tool: 'goal_list', args: {}, intent: 'goal_list' };
   if (/^(?:랭아?,?\s*)?목표\s*[:：]\s*\S/.test(t) || /(목표로\s*(등록|잡아|세워|삼)|목표\s*(등록|추가|세워|만들어))/.test(t) || /(올해|내년|이번\s*달|연말|\d{1,2}\s*월)\s*(안에|까지|중에).{2,40}(고\s*싶|할\s*거야|해\s*낼\s*거야)/.test(t)) {
     return { tool: 'goal_create', args: { text: t }, intent: 'goal_create' };
   }
 
   // 제안
-  if (/(제안|챙겨\s*줄).{0,6}(있어|뭐|보여|알려|할\s*거)|먼저\s*알려\s*줄\s*(거|것)/.test(t)) return { tool: 'suggestion_list', args: {}, intent: 'suggestions' };
+  if (/(제안(?!서)|챙겨\s*줄).{0,6}(있어|뭐|보여|알려|할\s*거)|먼저\s*알려\s*줄\s*(거|것)/.test(t)) return { tool: 'suggestion_list', args: {}, intent: 'suggestions' };
 
   // 작업 상태
   if (!OTHER_DOMAIN.test(t) && /(지금\s*어디까지|지금까지\s*뭐\s*했|작업\s*(상태|어디까지|진행|현황|목록)|진행\s*상황|진행\s*중인\s*(작업|거|일)|맡긴\s*(거|일|작업).{0,6}(어떻게|어디까지|상태)|^(?:랭아?,?\s*)?상태\s*알려\s*줘)/.test(t)) {

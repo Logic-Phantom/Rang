@@ -17,7 +17,7 @@ import { getSetting } from '../lib/kv';
 import { fromKst, kstDay, kstParts } from '../lib/time';
 import { coveredBy } from '../notify/elsewhere';
 import { listRoutines } from '../routines/engine';
-import { upcomingOf } from '../watch/detect';
+import { daysTo, parseCheongyakLine, upcomingOf } from '../watch/detect';
 import { listChanges } from '../watch/store';
 import { workflowList } from '../workflows/tracker';
 
@@ -31,6 +31,7 @@ export const PLAN_RULES = {
   eventToday: 60,
   reminderToday: 55,
   cheongyakDeadline: 50,
+  cheongyakOpen: 40,
   paymentThisWeek: 45,
   memoryHigh: 40,
   workflowRunning: 38,
@@ -135,9 +136,15 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
   // 날씨: 우산(오늘 계획일 때만, 오늘 데이터일 때만)
   const jd = c.brief?.services.jarvis;
   if (range === 'today' && jd?.fresh && jd.digest && needsUmbrella(jd)) add('easy_to_miss', 'weather', '우산 챙기기(오늘 비 예보)', rules.paymentThisWeek, { href: jd.digest.report_url ?? null, via: 'brief' });
-  // 청약 마감
+  // 청약 마감·접수 시작. "마감"이나 "D-1"이라는 글자만 보지 않는다: "접수 12/31~01/06 D-1"은 마감이 아니라 접수 시작 하루 전이고, "마감 D-21"은 아직 멀었다
   for (const l of c.brief?.services.cheongyak?.digest?.lines ?? []) {
-    if (/(마감|D-0\b|D-1\b|D-DAY)/i.test(l)) add('easy_to_miss', 'cheongyak', `청약: ${l}`, rules.cheongyakDeadline, { href: c.brief?.services.cheongyak?.digest?.report_url ?? null, via: 'brief' });
+    const x = parseCheongyakLine(l);
+    const within = range === 'today' ? 1 : 6;
+    const left = x.end ? daysTo(x.end, now) : x.dday;
+    const opens = x.start ? daysTo(x.start, now) : null;
+    const extra = { href: c.brief?.services.cheongyak?.digest?.report_url ?? null, via: 'brief' as const };
+    if (left !== null ? left >= 0 && left <= within : /마감/.test(l)) add('easy_to_miss', 'cheongyak', `청약: ${l}`, rules.cheongyakDeadline, extra);
+    else if (opens !== null && opens >= 1 && opens <= within) add('easy_to_miss', 'cheongyak', `${opens === 1 ? '청약 접수 시작' : '청약 접수 예정'}: ${l}`, rules.cheongyakOpen, extra);
   }
   // 중요한 기억(매우 중요·중요, 일정 기억은 기간 안 날짜만)
   for (const m of c.memories) {
@@ -156,8 +163,11 @@ export function buildPlan(c: Collected, range: 'today' | 'week', now: Date, rule
   } else {
     for (const k of Object.keys(LABEL) as (keyof typeof LABEL)[]) {
       const s = c.brief.services[k];
-      sources.push({ key: k, label: LABEL[k], state: s?.fresh ? 'ok' : s ? 'stale' : 'missing', updatedAt: s?.fetchedAt ?? c.brief.generatedAt, note: s?.fresh ? null : '오늘 데이터 없음' });
+      sources.push({ key: k, label: LABEL[k], state: s?.fresh && !s.digestEmpty ? 'ok' : s ? 'stale' : 'missing', updatedAt: s?.fetchedAt ?? c.brief.generatedAt, note: !s?.fresh ? '오늘 데이터 없음' : s.digestEmpty ? EMPTY_NOTE : null });
     }
+    // 자료가 없어서 빠진 것을 "챙길 일 없음"으로 읽히지 않게 한다
+    const late = sources.filter((s) => s.state !== 'ok').map((s) => s.label);
+    if (late.length) add('check', 'missing', `오늘 자료가 없거나 비어 있어요: ${late.join('·')}`, rules.missingData);
   }
   sources.push({ key: 'hq', label: 'HQ', state: c.hqIncidents ? 'ok' : 'missing', updatedAt: c.hqAt, note: null });
   sources.push({ key: 'calendar', label: '캘린더', state: c.events ? 'ok' : 'disconnected', updatedAt: c.events ? now.toISOString() : null, note: c.calendarNote });
@@ -260,6 +270,13 @@ export async function dailyPlan(env: Env, deps: AppDeps, range: 'today' | 'week'
 
 const SECTION_TITLE: Record<PlanSection, string> = { top: '가장 중요한 일', schedule: '일정', easy_to_miss: '놓치기 쉬운 일', check: '확인이 필요한 항목', optional: '선택해서 할 수 있는 일' };
 
+const EMPTY_NOTE = '오늘 자료가 비어 있음';
+/** 캘린더 일정이 없는 이유: 연결 전, 연결 만료, 잠깐 못 읽음은 할 일이 다르다 */
+function calendarWhy(plan: DailyPlanDto): string {
+  const note = plan.sources.find((x) => x.key === 'calendar')?.note ?? '';
+  return /만료/.test(note) ? '캘린더 연결 만료' : /읽지 못/.test(note) ? '캘린더를 읽지 못함' : '캘린더 연결 안 됨';
+}
+
 /** 대화·루틴용 문장. 섹션이 비면 "없음"을 적는다. 데이터 상태(마지막 갱신)는 맨 끝에. */
 export function planText(plan: DailyPlanDto): string {
   const lines: string[] = [plan.summary];
@@ -270,14 +287,14 @@ export function planText(plan: DailyPlanDto): string {
     if (!its.length) {
       // 일정이 모두 [가장 중요한 일]로 올라갔으면 "없음" 대신 그렇다고 적는다(요약의 일정 수와 어긋나 보이지 않게)
       const promoted = s === 'schedule' && plan.items.some((i) => i.section === 'top' && i.kind === 'event');
-      lines.push(s === 'schedule' ? (promoted ? '— 위 [가장 중요한 일]에 포함' : plan.sources.find((x) => x.key === 'calendar')?.state === 'disconnected' ? '— 캘린더 연결 안 됨' : '— 없음') : '— 없음');
+      lines.push(s === 'schedule' ? (promoted ? '— 위 [가장 중요한 일]에 포함' : plan.sources.find((x) => x.key === 'calendar')?.state === 'disconnected' ? `— ${calendarWhy(plan)}` : '— 없음') : '— 없음');
     }
     its.slice(0, s === 'schedule' ? 8 : 6).forEach((i, n) => lines.push(`${s === 'top' ? `${n + 1}.` : '—'} ${i.title}${i.detail && s !== 'schedule' ? ` · ${i.detail}` : ''}`));
   }
   const stale = plan.sources.filter((s) => s.state !== 'ok');
   if (stale.length) {
     lines.push('', '[데이터 상태]');
-    for (const s of stale) lines.push(`— ${s.label}: ${s.state === 'disconnected' ? '연결 안 됨' : s.state === 'stale' ? `오늘 것 아님${s.updatedAt ? ` · 마지막 갱신 ${md(s.updatedAt)} ${hhmm(s.updatedAt)}` : ''}` : '없음'}`);
+    for (const s of stale) lines.push(`— ${s.label}: ${s.state === 'disconnected' ? calendarWhy(plan).replace(/^캘린더(를)?\s*/, '') : s.note === EMPTY_NOTE ? EMPTY_NOTE : s.state === 'stale' ? `오늘 것 아님${s.updatedAt ? ` · 마지막 갱신 ${md(s.updatedAt)} ${hhmm(s.updatedAt)}` : ''}` : '없음'}`);
   }
   return lines.join('\n');
 }

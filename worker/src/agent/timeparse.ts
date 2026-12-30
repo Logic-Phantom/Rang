@@ -24,6 +24,12 @@ const FIXED_DAY = /(크리스마스\s*이브|크리스마스|성탄절|새해\s*
 const FIXED_MD: Record<string, [number, number]> = { 크리스마스이브: [12, 24], 크리스마스: [12, 25], 성탄절: [12, 25], 새해첫날: [1, 1], 삼일절: [3, 1], 어린이날: [5, 5], 현충일: [6, 6], 광복절: [8, 15], 개천절: [10, 3], 한글날: [10, 9] };
 /** 해마다 날짜가 바뀌는 명절은 추측하지 않고 되묻는다 */
 const LUNAR_DAY = /(설날|추석|구정|한가위)(?=\s*(?:에|날|당일|새벽|아침|오전|오후|낮|저녁|밤|\d{1,2}\s*시))/;
+/** "말일", "다음 달 말일". "주말 일정"의 '말일'은 아니다 */
+const MONTH_END = /(?:(이번|다음)\s*달\s*)?(?<![가-힣])(말일|마지막\s*날)(?=\s|에|까지|$)/;
+/** 오늘·내일·모레·글피. "보낼 거"의 '낼'은 날짜가 아니다 */
+const DAY_WORD = /(?<![가-힣])(오늘|내일|낼|모레|글피)/;
+/** 주·달까지만 말하고 무슨 요일·며칠인지 없는 말("주말 2시", "다음 주 3시"). 오늘로 바꿔 듣지 않고 되묻는다 */
+const LOOSE_DAY = /(주말|평일|(?:이번|다음|다다음)\s*(?:주|달)|월말|연말|내년)에?\s*(?:새벽|아침|오전|오후|낮|점심|저녁|밤)?\s*(?:\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(?!간)/;
 /** "10분 전에 알려줘"처럼 앞당기는 말. "3시 30분 전에"는 3시 30분과 헷갈려 받지 않는다 */
 const BEFORE = /(\d{1,3}|한|두|세|네|다섯|열)\s*(분|시간)(\s*반)?\s*전(?=에?\s*(?:알려|알림|알람|깨워|리마인드|$))/;
 
@@ -43,9 +49,61 @@ export function normalizeDayWords(text: string): string {
 /** "내일 저녁에"처럼 때만 있고 몇 시인지 없는 말. 날짜만 있을 때 쓰는 아침 9시로 바꿔 듣지 않고 되묻는다 */
 export const lacksHour = (text: string) => /(새벽|점심|낮|오후|저녁|밤)(때|쯤)?에?(?=\s|$)/.test(text) && !/(시(?!간)|(분|시간)(\s*반)?\s*(뒤|후|전|있다가)|자정|정오)/.test(normalizeWhen(text));
 /** 날짜를 콕 집은 말이 있는가(없으면 부르는 쪽이 오늘·이번 주 같은 기본값을 쓴다) */
-export const namesDay = (text: string) => [/(\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일|글피)/, DAYS_LATER, DAY_OF_MONTH, FIXED_DAY].some((re) => re.test(normalizeWhen(text)));
+export const namesDay = (text: string) => [/(\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일|(?<![가-힣])글피)/, DAYS_LATER, DAY_OF_MONTH, FIXED_DAY, MONTH_END].some((re) => re.test(normalizeWhen(text)));
+/** 오늘·내일까지 넣어, 어느 날인지 말했는가 */
+export const saysDay = (text: string) => namesDay(text) || DAY_WORD.test(normalizeWhen(text));
 /** 시각 표현을 걷어 낼 때 쓰는 말들(알림 내용·일정 제목) */
-export const WHEN_WORDS: RegExp[] = [BEFORE, DAYS_LATER, DAY_OF_MONTH, FIXED_DAY];
+export const WHEN_WORDS: RegExp[] = [BEFORE, DAYS_LATER, DAY_OF_MONTH, FIXED_DAY, MONTH_END];
+
+// ---- 기간("3시부터 5시까지", "1월 5일부터 7일까지")과 길이("한 시간 회의") ----
+const HOUR = String.raw`(?:(?:새벽|아침|오전|오후|낮|점심|저녁|밤)\s*)?(?:\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(?!간)(?:\s*(?:반|\d{1,2}\s*분))?`;
+const DAY = String.raw`(?:(?:이번|다음|다다음)\s*[주달]\s*)?(?:\d{1,2}\s*월\s*\d{1,2}\s*일|\d{1,2}\s*일|[일월화수목금토]요일|오늘|내일|모레|글피)`;
+const TIME_SPAN = new RegExp(`(${HOUR})\\s*(?:부터|에서|~|-)\\s*(${HOUR})(?:\\s*까지)?`);
+const DAY_SPAN = new RegExp(`(?<![가-힣])(${DAY})\\s*(?:부터|에서|~|-)\\s*(${DAY})(?:\\s*까지)?`);
+const DURATION = /(?<![\d가-힣])(?:(\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*시간(\s*반)?|(?<!시\s*)(\d{1,3})\s*분)(?!\s*(?:뒤|후|전|있다가|마다))\s*(?:동안|짜리|정도)?/;
+/** "3~5시" → "3시부터 5시" */
+const openSpan = (text: string) => normalizeWhen(text).replace(/(?<![\d월/])(\d{1,2})\s*[~-]\s*(?=(?:오전|오후|저녁|밤)?\s*\d{1,2}\s*시)/g, '$1시부터 ');
+/** 일정 제목을 뽑을 때: 기간과 길이를 걷어 낸다 */
+export const stripSpan = (text: string) => openSpan(text).replace(TIME_SPAN, ' ').replace(DAY_SPAN, ' ').replace(DURATION, ' ');
+/** 말한 길이(분). 없거나 일정으로 쓸 수 없는 길이면 null */
+export function durationOf(text: string): number | null {
+  const m = DURATION.exec(openSpan(text).replace(TIME_SPAN, ' '));
+  if (!m) return null;
+  const min = m[1] ? num(m[1]) * 60 + (m[2] ? 30 : 0) : Number(m[3]);
+  return min >= 10 && min <= 1440 ? min : null;
+}
+/** 시작과 끝을 함께 말했으면 그 기간. 그런 말이 없으면 undefined, 말했는데 정할 수 없으면 null(짧게 줄여 듣지 않고 되묻는다) */
+export function parseSpan(raw: string, now: Date): { start: Date; end: Date; allDay: boolean } | null | undefined {
+  const text = openSpan(raw);
+  const t = TIME_SPAN.exec(text);
+  const days = DAY_SPAN.exec(text);
+  if (days) {
+    // 며칠에 걸친 일정은 종일만 만든다
+    if (new RegExp(HOUR).test(text)) return null;
+    const p = kstParts(now);
+    const today = fromKst(p.y, p.m, p.d);
+    const from = parseWhen(days[1]!, today);
+    // "5일부터 7일"의 7일은 시작한 날 뒤의 7일. 오늘·내일은 늘 오늘을 기준으로 한다
+    const to = from && parseWhen(days[2]!, DAY_WORD.test(days[2]!) ? today : new Date(from.at.getTime() - 9 * 3_600_000));
+    if (!from || !to || to.at < from.at || to.at.getTime() - from.at.getTime() > 60 * 86400_000) return null;
+    const [a, b] = [kstParts(from.at), kstParts(to.at)];
+    return { start: fromKst(a.y, a.m, a.d), end: fromKst(b.y, b.m, b.d + 1), allDay: true };
+  }
+  // "1월 5일 3시부터 1월 7일 5시까지": 끝을 말했는데 담을 수 없으면 한 시간짜리로 줄여 듣지 않는다
+  if (!t) return /부터.{0,20}(?:일|시|분|반)\s*까지/.test(text) ? null : undefined;
+  const from = parseWhen(text.slice(0, t.index) + t[1]! + text.slice(t.index + t[0].length), now);
+  if (!from) return null;
+  const h = /(새벽|아침|오전|오후|낮|점심|저녁|밤)?\s*(\d{1,2}|[가-힣]+?)\s*시\s*(반|\d{1,2}\s*분)?/.exec(t[2]!)!;
+  const hour = num(h[2]!);
+  const min = !h[3] ? 0 : h[3] === '반' ? 30 : Number(h[3].replace(/\D/g, ''));
+  if (!Number.isFinite(hour) || hour > 24 || min > 59) return null;
+  const k = kstParts(from.at);
+  const pm = /(오후|저녁|밤|낮|점심)/.test(h[1] ?? '');
+  // 오전·오후를 말하지 않은 끝 시각은 시작 뒤에 처음 오는 그 시각이다("오전 10시부터 2시" → 오후 2시)
+  const hours = hour > 12 ? [hour] : h[1] ? [(hour % 12) + (pm ? 12 : 0), (hour % 12) + (pm ? 36 : 24)] : [0, 12, 24, 36].map((x) => (hour % 12) + x);
+  const end = hours.map((x) => fromKst(k.y, k.m, k.d, x, min)).find((x) => x > from.at);
+  return end ? { start: from.at, end, allDay: false } : null;
+}
 
 export interface ParsedTime {
   at: Date;
@@ -81,7 +139,7 @@ export function parseWhen(raw: string, now: Date): ParsedTime | null {
   let m = p.m;
   let d = p.d;
   let dayGiven = false;
-  const dayWord = /(오늘|내일|낼|모레|글피)/.exec(text);
+  const dayWord = DAY_WORD.exec(text);
   if (dayWord) {
     const add = { 오늘: 0, 내일: 1, 낼: 1, 모레: 2, 글피: 3 }[dayWord[1] as '오늘'] ?? 0;
     const base = fromKst(y, m, d + add);
@@ -93,7 +151,10 @@ export function parseWhen(raw: string, now: Date): ParsedTime | null {
   if (md) {
     m = Number(md[1]);
     d = Number(md[2]);
-    if (fromKst(y, m, d, 23, 59) < now) y += 1;
+    // 해를 말했으면 그 해로 듣는다("내년 12월 31일"을 올해로 듣지 않는다)
+    const year = /(20\d{2})\s*년|(?<![가-힣])(내년|올해)/.exec(text);
+    if (year) y = year[1] ? Number(year[1]) : year[2] === '내년' ? y + 1 : y;
+    else if (fromKst(y, m, d, 23, 59) < now) y += 1;
     dayGiven = true;
   }
   const dw = /((?:다다음|다음|이번)\s*주\s*)?([일월화수목금토])요일/.exec(text);
@@ -104,7 +165,8 @@ export function parseWhen(raw: string, now: Date): ParsedTime | null {
     const later = DAYS_LATER.exec(text);
     const dom = later ? null : DAY_OF_MONTH.exec(text);
     const fixed = later || dom ? null : FIXED_DAY.exec(text);
-    other = later ?? dom ?? fixed;
+    const monthEnd = later || dom || fixed ? null : MONTH_END.exec(text);
+    other = later ?? dom ?? fixed ?? monthEnd;
     if (later) {
       const n = DAYS_KO[later[1]!] ?? (later[1] === '일주일' ? 7 : later[2] ? Number(later[2]) : num(later[3]!) * 7);
       ({ y, m, d } = kstParts(fromKst(y, m, d + n)));
@@ -120,10 +182,16 @@ export function parseWhen(raw: string, now: Date): ParsedTime | null {
     } else if (fixed) {
       [m, d] = FIXED_MD[fixed[1]!.replace(/\s/g, '')]!;
       if (fromKst(y, m, d, 23, 59) < now) y += 1;
+    } else if (monthEnd) {
+      if (monthEnd[1] === '다음') ({ y, m } = kstParts(fromKst(y, m + 1, 1)));
+      d = daysIn(y, m);
     }
     if (other) dayGiven = true;
+    else if (LOOSE_DAY.test(text)) return null;
   }
   const dayPhrase = dayWord?.[0] ?? md?.[0] ?? dw?.[0] ?? other?.[0].trim();
+  // "지난주 금요일"을 다가오는 금요일로 듣지 않는다
+  if (dw && !md && /(지난|저번)\s*(주\s*)?$/.test(text.slice(0, dw.index))) return null;
   if (dw && !md) {
     const target = DOW[dw[2]!]!;
     let diff = (target - p.dow + 7) % 7;
@@ -178,7 +246,7 @@ export function parseWhen(raw: string, now: Date): ParsedTime | null {
   let at = fromKst(y, m, d, h, min);
   if (!dayGiven && at <= now) {
     // "7시"인데 이미 지났으면: 오전 시각이고 오후가 남았으면 오후, 아니면 내일
-    const pm = h < 12 && !mer ? fromKst(y, m, d, h + 12, min) : null;
+    const pm = h > 0 && h < 12 && !mer ? fromKst(y, m, d, h + 12, min) : null;
     at = pm && pm > now ? pm : fromKst(y, m, d + 1, h, min);
   }
   if (at <= now) return null;

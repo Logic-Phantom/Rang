@@ -22,7 +22,7 @@ export const situationCheck: ToolDef<z.infer<typeof checkArgs>> = {
     if (!(await featureOn(ctx.env.DB, 'insight'))) return OFF(ctx);
     const r = await computeInsights(ctx.env, ctx.deps, { rules: a.rules as InsightRuleId[] | undefined });
     const all = [...r.top, ...r.more];
-    if (!all.length) return { facts: { count: 0, read: r.read }, sensitive: [], text: [say(ctx, '지금 따로 챙길 충돌이나 기한은 없어요.', '지금 따로 챙길 건 없어.'), ...r.notes].join('\n'), sources: [CHIP] };
+    if (!all.length) return { facts: { count: 0, read: r.read }, sensitive: [], text: [r.notes.length ? say(ctx, '읽을 수 있는 자료에서는 챙길 충돌이나 기한을 찾지 못했어요.', '읽을 수 있는 자료에선 챙길 걸 못 찾았어.') : say(ctx, '지금 따로 챙길 충돌이나 기한은 없어요.', '지금 따로 챙길 건 없어.'), ...r.notes].join('\n'), sources: [CHIP] };
     const lines = r.top.map((d, i) => `${i + 1}. ${d.title}${d.uncertainty ? ' (확정 아님)' : ''} — ${d.finding}`);
     return {
       facts: { count: all.length, top: r.top.map((d) => ({ id: d.id, rule: d.ruleId, title: d.title, impact: d.impact, deadline: d.deadline, uncertain: !!d.uncertainty })) },
