@@ -45,10 +45,20 @@ class ExchangeTest {
     }
 
     @Test
-    fun `승인이 필요한 일은 랭 화면으로 보낸다`() {
-        val e = run("""data: {"type":"approval","task":{"id":"t1","title":"일정 만들기","what":"내일 3시 치과"}}""")
-        assertEquals("일정 만들기\n내일 3시 치과", e.approval)
-        assertEquals("$base/tasks", e.links.single().url)
+    fun `승인이 필요한 일을 하나씩 모으고, 같은 카드는 겹치지 않는다`() {
+        val a = """{"type":"approval","task":{"id":"t1","title":"일정 등록","what":"내일 3시 치과","where":"구글 캘린더","reversible":"지울 수 있음","status":"awaiting_approval"}}"""
+        val b = """{"type":"approval","task":{"id":"t2","title":"일정 등록","what":"내일 5시 헬스장"}}"""
+        val e = run("data: $a\n\ndata: $b\n\ndata: $a\n\ndata: {\"type\":\"approval\",\"task\":{}}\n\ndata: {\"type\":\"done\"}")
+        assertEquals(listOf("t2", "t1"), e.approvals.map { it.id })
+        assertEquals("구글 캘린더", e.approvals.last().where)
+        assertTrue(e.approvals.all { it.open })
+        assertEquals("작업함 단추는 하나만", 1, e.links.size)
+    }
+
+    @Test
+    fun `소리로 읽지 않을 모드면 서버가 알린다`() {
+        assertTrue(run("""data: {"type":"done","provider":"rules","mute":true}""").mute)
+        assertTrue(!run("""data: {"type":"done","provider":"rules"}""").mute)
     }
 
     @Test
@@ -70,8 +80,12 @@ class ExchangeTest {
 
     @Test
     fun `저장했다가 다시 읽어도 같다`() {
-        val e = Exchange("질문", 7, Status.DONE, "답", links = listOf(Link("가", "https://a.test/")), approval = "승인할 일", seen = true)
+        val e = Exchange("질문", 7, Status.DONE, "답", links = listOf(Link("가", "https://a.test/")), approvals = listOf(Approval("t", "일정 등록", "치과", "구글", "지울 수 있음", Approval.State.APPROVED, "등록했어요.")), seen = true, voice = true, mute = true)
         assertEquals(e, Exchange.fromJson(e.toJson()))
+        // 누르다 꺼진 카드는 다시 누를 수 있고, 예전 버전이 남긴 답도 읽는다
+        val sending = e.copy(approvals = listOf(Approval("t", "가", "나", state = Approval.State.SENDING)))
+        assertEquals(Approval.State.ASKED, Exchange.fromJson(sending.toJson()).approvals.single().state)
+        assertEquals("답", Exchange.fromJson("""{"question":"질문","at":7,"status":"DONE","text":"답","seen":true,"approval":"옛 승인","links":[]}""").text)
     }
 
     @Test

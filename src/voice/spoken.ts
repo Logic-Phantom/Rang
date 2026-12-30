@@ -1,5 +1,6 @@
 // 소리 내어 읽을 문장 만들기. 화면 글은 목록·괄호·출처가 많아 그대로 읽으면 듣기 어렵다.
 // 순수 함수라 브라우저 없이 테스트한다(tests/unit/voice.test.ts).
+// 위젯 앱의 Spoken.kt 와 규칙이 같고, 두 쪽 시험이 tests/fixtures/spoken.ko.json 을 함께 쓴다(D-87).
 import { VOICE_WINDOW_MS } from '@shared/voice';
 import type { TaskDto } from '@shared/types';
 import { COPY } from '@/copy';
@@ -23,22 +24,39 @@ export function speechParts(text: string): string[] {
 }
 
 const clock = (h: string, m: string) => `${Number(h) < 12 ? '오전' : '오후'} ${Number(h) % 12 || 12}시${m === '00' ? '' : ` ${Number(m)}분`}`;
+const MD = '(0?[1-9]|1[0-2])/(0?[1-9]|[12]\\d|3[01])';
 /** 화면용 날짜·시각을 말로: "12/28(월) 14:00~15:30" → "12월 28일 월요일 오후 2시부터 오후 3시 30분까지" */
 export function sayDates(s: string): string {
   return s
     .replace(/(\d{1,2})\/(\d{1,2})\s*\(([일월화수목금토])\)/g, '$1월 $2일 $3요일')
     .replace(/\b([01]?\d|2[0-3]):([0-5]\d)\s*[~–-]\s*([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, a: string, b: string, c: string, d: string) => `${clock(a, b)}부터 ${clock(c, d)}까지`)
-    .replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, a: string, b: string) => clock(a, b));
+    .replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (_, a: string, b: string) => clock(a, b))
+    .replace(/(\d시(?: \d+분)?)\s*[~–]\s*((?:오[전후] )?\d+시(?: \d+분)?)/g, '$1부터 $2까지')
+    // 요일 없는 날짜. 분수("3/5단계")와 헷갈리지 않게 기간·마감이거나, 뒤에 시각이 오거나, 날이 0으로 시작할 때만
+    .replace(new RegExp(`\\b${MD}\\s*[~–]\\s*${MD}\\b`, 'g'), (_, a: string, b: string, c: string, d: string) => `${+a}월 ${+b}일부터 ${+c}월 ${+d}일까지`)
+    .replace(new RegExp(`(^|\\s)~\\s*${MD}\\b`, 'g'), (_, s: string, a: string, b: string) => `${s}${+a}월 ${+b}일까지`)
+    .replace(new RegExp(`\\b${MD}\\b(?=\\s*오[전후] )`, 'g'), (_, a: string, b: string) => `${+a}월 ${+b}일`)
+    .replace(/\b(0?[1-9]|1[0-2])\/0([1-9])\b/g, (_, a: string, b: string) => `${+a}월 ${b}일`);
 }
+
+/** 기온을 말로: "-3°~4°" → "영하 3도에서 4도" */
+const sayDegrees = (s: string) =>
+  s
+    .replace(/(^|[^\d])-(\d+(?:\.\d+)?)\s*°C?/g, '$1영하 $2도')
+    .replace(/(\d)\s*°C?/g, '$1도')
+    .replace(/도\s*[~–]\s*(?=영하|\d)/g, '도에서 ');
+/** 그림 문자. 목소리가 이름("해", "우산")으로 읽는다 */
+const PICTURES = /[\u2300-\u23ff\u25a0-\u27bf\u{1f000}-\u{1faff}]|\ufe0f/gu;
 
 /** 답변을 듣기 좋게 줄인다: 머리말([…])·글머리(—, 1.)·주소·출처 번호를 걷고 앞 몇 줄만 */
 export function spokenText(full: string, max = MAX): string {
-  const lines = sayDates(full)
+  const lines = sayDegrees(sayDates(full))
     .split('\n')
     .map((l) =>
       l
         .replace(/https?:\/\/\S+/g, '')
         .replace(/\[\d+\]/g, '')
+        .replace(PICTURES, '')
         .replace(/^\s*(?:—|-|·|\d+\.)\s*/, '')
         .replace(/[“”"]/g, '')
         .replace(/\s+·\s+/g, ', ')

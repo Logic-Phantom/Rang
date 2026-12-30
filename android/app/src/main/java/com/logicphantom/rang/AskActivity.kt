@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -17,11 +18,13 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import com.logicphantom.rang.Vault.speakAnswer
 import java.text.Collator
 import java.util.Locale
 
 /** 홈 화면 위에 뜨는 묻는 창. 글이나 말로 묻고, 답을 보고, 앱을 연다 */
-class AskActivity : Activity(), Ears.Events {
+class AskActivity : Activity(), Ears.Events, Mouth.Events {
     private lateinit var input: EditText
     private lateinit var action: ImageButton
     private lateinit var ring: View
@@ -30,16 +33,24 @@ class AskActivity : Activity(), Ears.Events {
     private lateinit var doing: View
     private lateinit var doingText: TextView
     private lateinit var answer: TextView
-    private lateinit var approval: TextView
+    private lateinit var approvals: LinearLayout
+    private lateinit var speaker: ImageButton
     private lateinit var buttons: LinearLayout
 
     private val ears by lazy { Ears(this, this) }
+    private val mouth by lazy { Mouth(this, this) }
     private val redraw: () -> Unit = { render() }
 
     /** 랭의 답 대신 보일 안내(앱 고르기·듣기 실패·기억 저장 결과) */
     private var notice: Notice? = null
     private var showLast = false
     private var wantKeyboard = false
+
+    /** 측면 버튼으로 불렀다. 말이 없으면 잘못 부른 것으로 보고 조용히 닫는다 */
+    private var calledOut = false
+
+    /** 이 창에서 말로 물은 때. 그 답이 오면 한 번 읽는다 */
+    private var readAfter: Long? = null
 
     private class Notice(val title: String, val text: String, val buttons: List<Pair<String, () -> Unit>> = emptyList())
 
@@ -55,7 +66,10 @@ class AskActivity : Activity(), Ears.Events {
         doing = findViewById(R.id.doing)
         doingText = findViewById(R.id.doingText)
         answer = findViewById(R.id.answer)
-        approval = findViewById(R.id.approval)
+        approvals = findViewById(R.id.approvals)
+        speaker = findViewById(R.id.speaker)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        speaker.setOnClickListener { if (mouth.speaking) mouth.stop() else Asker.last?.let { mouth.say(Spoken.answer(it)) } }
         buttons = findViewById(R.id.buttons)
 
         val root = findViewById<View>(R.id.root)
@@ -81,7 +95,10 @@ class AskActivity : Activity(), Ears.Events {
         action.setOnClickListener {
             when {
                 ears.listening -> ears.finish()
-                Asker.busy -> Asker.stop(this)
+                Asker.busy -> {
+                    readAfter = null
+                    Asker.stop(this)
+                }
                 input.text.isNotBlank() -> submitTyped()
                 else -> listen()
             }
@@ -97,12 +114,14 @@ class AskActivity : Activity(), Ears.Events {
 
     private fun handle(intent: Intent) {
         notice = null
+        mouth.stop()
+        calledOut = intent.action == CALL
         val last = Asker.load(this)
         val text = intent.getStringExtra(TEXT).orEmpty()
         // 방금 나눈 말이면 이어서 물을 수 있게 앞 답을 함께 보인다(서버도 10분까지 이어진 대화로 본다)
         showLast = intent.action == SHOW || Asker.busy || (last != null && System.currentTimeMillis() - last.at < RECENT_MS)
         when (intent.action) {
-            TALK -> listen()
+            TALK, CALL -> listen()
             ASK -> submit(text, voice = false)
             OPEN_APP -> openApp(Apps.find(this, text), text, voice = false)
             TYPE -> {
@@ -124,6 +143,7 @@ class AskActivity : Activity(), Ears.Events {
         super.onStop()
         Asker.unlisten(redraw)
         ears.stop()
+        mouth.close()
         if (!isChangingConfigurations) finish()
     }
 
@@ -198,6 +218,8 @@ class AskActivity : Activity(), Ears.Events {
     private fun askRang(text: String, voice: Boolean) {
         notice = null
         showLast = true
+        mouth.stop()
+        readAfter = if (voice) System.currentTimeMillis() else null
         if (Api.session(this) == null) return show(unlinked(text))
         AskService.start(this, text.take(1000), voice)
     }
@@ -225,6 +247,7 @@ class AskActivity : Activity(), Ears.Events {
         }
         hideKeyboard()
         notice = null
+        mouth.stop() // 읽는 소리를 내 말로 듣지 않게
         input.setText("")
         ears.start()
         render()
@@ -237,6 +260,7 @@ class AskActivity : Activity(), Ears.Events {
     }
 
     private fun stopListening() {
+        calledOut = false
         ears.stop()
         input.setText("")
         render()
@@ -253,15 +277,72 @@ class AskActivity : Activity(), Ears.Events {
         ring.animate().scaleX(s).scaleY(s).setDuration(80).start()
     }
 
+    override fun nothingHeard() {
+        if (calledOut) finish() else failed(getString(R.string.not_heard))
+    }
+
     override fun heard(candidates: List<String>) {
+        calledOut = false
         input.setText("")
         submit(candidates.first(), voice = true, candidates)
         render()
     }
 
     override fun failed(message: String) {
+        calledOut = false
         input.setText("")
         show(Notice("", message))
+    }
+
+    // ---------------- 소리로 답하기 ----------------
+    override fun speakingChanged() = renderSpeaker()
+
+    override fun cannotSpeak(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    /** 말로 물은 답이 다 왔으면 한 번 읽는다. 글로 물었거나 창을 닫았으면 읽지 않는다 */
+    private fun readAloud(e: Exchange) {
+        val asked = readAfter ?: return
+        if (e.at < asked || e.status == Status.WAITING) return
+        readAfter = null
+        if (speakAnswer && !e.mute && e.status != Status.UNLINKED) mouth.say(Spoken.answer(e))
+    }
+
+    private fun renderSpeaker() {
+        val e = Asker.last.takeIf { showLast && notice == null }
+        val readable = e != null && e.status != Status.WAITING && e.status != Status.UNLINKED && Spoken.answer(e).isNotEmpty()
+        speaker.visibility = if (readable) View.VISIBLE else View.GONE
+        speaker.setImageResource(if (mouth.speaking) R.drawable.ic_stop else R.drawable.ic_speaker)
+        speaker.contentDescription = getString(if (mouth.speaking) R.string.stop_reading else R.string.read_aloud)
+    }
+
+    // ---------------- 승인 ----------------
+    private fun decide(a: Approval, approve: Boolean) {
+        val aloud = speakAnswer && Asker.last?.let { it.voice && !it.mute } == true
+        mouth.stop()
+        Asker.decide(this, a.id, approve) { r -> if (aloud && !isFinishing && !isDestroyed) mouth.say(Spoken.text(r.note.orEmpty())) }
+    }
+
+    private fun renderApprovals(list: List<Approval>) {
+        approvals.removeAllViews()
+        approvals.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        for (a in list) {
+            val v = layoutInflater.inflate(R.layout.item_approval, approvals, false)
+            fun put(id: Int, text: String?) = v.findViewById<TextView>(id).run {
+                this.text = text
+                visibility = if (text.isNullOrBlank()) View.GONE else View.VISIBLE
+            }
+            put(R.id.title, a.title)
+            put(R.id.what, a.what)
+            put(R.id.detail, listOf(a.where, a.reversible).filter { it.isNotBlank() }.joinToString(" · ").takeIf { a.open })
+            put(R.id.note, if (a.state == Approval.State.SENDING) getString(R.string.approval_sending) else a.note)
+            v.findViewById<View>(R.id.choices).visibility = if (a.open) View.VISIBLE else View.GONE
+            for ((id, yes) in listOf(R.id.approve to true, R.id.reject to false)) v.findViewById<View>(id).run {
+                isEnabled = a.state == Approval.State.ASKED
+                alpha = if (isEnabled) 1f else 0.4f
+                setOnClickListener { decide(a, yes) }
+            }
+            approvals.addView(v)
+        }
     }
 
     // ---------------- 그리기 ----------------
@@ -271,19 +352,21 @@ class AskActivity : Activity(), Ears.Events {
         val e = Asker.last.takeIf { showLast }
         when {
             ears.listening && n == null && e?.status != Status.WAITING -> card.visibility = View.GONE
-            n != null -> renderCard(n.title, null, n.text, null, n.buttons)
-            e?.status == Status.UNLINKED -> unlinked(e.question).let { renderCard(it.title, null, it.text, null, it.buttons) }
+            n != null -> renderCard(n.title, null, n.text, emptyList(), n.buttons)
+            e?.status == Status.UNLINKED -> unlinked(e.question).let { renderCard(it.title, null, it.text, emptyList(), it.buttons) }
             e != null -> {
                 val waiting = if (e.status == Status.WAITING) e.doing ?: getString(R.string.waiting) else null
                 val links = if (waiting == null) e.links.map { l -> l.label to { leave(Apps.openUrl(this, l.url)) } } else emptyList()
-                renderCard(e.question, waiting, e.text, e.approval, memoryButtons(e) + links)
+                renderCard(e.question, waiting, e.text, e.approvals, memoryButtons(e) + links)
                 if (waiting == null) Asker.markSeen(this)
             }
             else -> card.visibility = View.GONE
         }
+        renderSpeaker()
+        if (e != null) readAloud(e)
     }
 
-    private fun renderCard(title: String, wait: String?, text: String, approve: String?, actions: List<Pair<String, () -> Unit>>) {
+    private fun renderCard(title: String, wait: String?, text: String, asks: List<Approval>, actions: List<Pair<String, () -> Unit>>) {
         card.visibility = View.VISIBLE
         question.text = title
         question.visibility = if (title.isBlank()) View.GONE else View.VISIBLE
@@ -291,8 +374,7 @@ class AskActivity : Activity(), Ears.Events {
         doingText.text = wait
         if (answer.text.toString() != text) answer.text = text // 고른 글자가 풀리지 않게 바뀔 때만
         answer.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
-        approval.text = approve
-        approval.visibility = if (approve.isNullOrBlank()) View.GONE else View.VISIBLE
+        renderApprovals(asks)
         buttons.removeAllViews()
         for ((label, run) in actions) {
             val b = layoutInflater.inflate(R.layout.item_button, buttons, false) as TextView
@@ -331,12 +413,16 @@ class AskActivity : Activity(), Ears.Events {
         const val TALK = "com.logicphantom.rang.TALK"
         const val SHOW = "com.logicphantom.rang.SHOW"
         const val ASK = "com.logicphantom.rang.ASK"
+        private const val CALL = "com.logicphantom.rang.CALL"
         private const val OPEN_APP = "com.logicphantom.rang.OPEN_APP"
         private const val TEXT = "text"
         private const val RECENT_MS = 10 * 60_000L
 
         fun openApp(context: Context, name: String): Intent =
             Intent(context, AskActivity::class.java).setAction(OPEN_APP).putExtra(TEXT, name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        /** 측면 버튼·아이콘에서: 바로 듣고, 말이 없으면 닫는다 */
+        fun callOut(context: Context): Intent = Intent(context, AskActivity::class.java).setAction(CALL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
         /** mutable: 위젯 목록의 각 줄이 함께 쓰는 틀에만 */
         fun pending(context: Context, action: String, text: String? = null, mutable: Boolean = false): PendingIntent = PendingIntent.getActivity(

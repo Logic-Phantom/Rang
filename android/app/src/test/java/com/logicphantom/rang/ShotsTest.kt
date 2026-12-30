@@ -54,8 +54,13 @@ class ShotsTest {
         window("$name-answer", AskActivity.SHOW)
         put(Exchange("클로드한테 석촌역 맛집 물어봐", 0, doing = "Claude · 찾는 중"))
         window("$name-waiting", AskActivity.SHOW)
-        put(answer.copy(question = "내일 3시 치과 잡아줘", text = "외부에 영향을 주는 일이라 승인을 받고 진행할게요.", approval = "일정 만들기: 치과\n12월 29일(화) 15:00", links = listOf(Link("랭에서 확인하고 승인", "https://a.test/tasks"))))
+        put(answer.copy(question = "내일 3시 치과 잡아줘", text = "외부에 영향을 주는 일이라 승인을 받고 진행할게요.", approvals = listOf(Approval("a", "일정 등록", "“치과” 12월 29일(화) 오후 3시~16:00", "구글 캘린더", "캘린더에서 지울 수 있음")), links = listOf(Link("작업함에서 보기", "https://a.test/tasks"))))
         window("$name-approval", AskActivity.SHOW)
+        put(Asker.last!!.copy(approvals = listOf(
+            Approval("a", "일정 등록", "“치과” 12월 29일(화) 오후 3시~16:00", state = Approval.State.APPROVED, note = "“치과” 일정을 12월 29일(화) 오후 3시에 등록했어요."),
+            Approval("b", "일정 등록", "“헬스장” 12월 29일(화) 오후 5시~18:00", "구글 캘린더", "캘린더에서 지울 수 있음", Approval.State.SENDING),
+        )))
+        window("$name-approved", AskActivity.SHOW)
         put(answer.copy(text = answer.text.repeat(12)))
         window("$name-long", AskActivity.SHOW)
         put(null)

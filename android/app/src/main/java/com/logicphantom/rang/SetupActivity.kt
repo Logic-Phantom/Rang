@@ -2,7 +2,9 @@ package com.logicphantom.rang
 
 import android.Manifest
 import android.app.Activity
+import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +19,7 @@ import android.widget.Button
 import android.widget.Switch
 import android.widget.TextView
 import com.logicphantom.rang.Vault.showAnswer
+import com.logicphantom.rang.Vault.speakAnswer
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -38,6 +41,11 @@ class SetupActivity : Activity() {
         findViewById<Button>(R.id.link).setOnClickListener { if (Api.session(this) == null) link() else unlink() }
         findViewById<Button>(R.id.mic).setOnClickListener { allowMic() }
         findViewById<Button>(R.id.pin).setOnClickListener { pin() }
+        findViewById<Button>(R.id.call).setOnClickListener { chooseAssistant() }
+        findViewById<Switch>(R.id.speakAnswer).apply {
+            isChecked = speakAnswer
+            setOnCheckedChangeListener { _, on -> speakAnswer = on }
+        }
         findViewById<Button>(R.id.taught).setOnClickListener {
             Apps.forgetTaught(this)
             render()
@@ -132,12 +140,28 @@ class SetupActivity : Activity() {
         render()
     }
 
+    /** 비서 앱은 안드로이드가 설정 화면에서만 바꾸게 한다 */
+    private fun chooseAssistant() {
+        val opened = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).any {
+            try {
+                startActivity(Intent(it))
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }
+        message = if (opened) "" else getString(R.string.call_by_hand)
+        render()
+    }
+
     private fun render() {
         val linked = Api.session(this) != null
         findViewById<TextView>(R.id.linkState).setText(if (linked) R.string.linked else R.string.link_why)
         findViewById<Button>(R.id.link).setText(if (linked) R.string.unlink else R.string.link_now)
         findViewById<TextView>(R.id.micState).setText(if (micAllowed) R.string.mic_ok else R.string.mic_why)
         findViewById<View>(R.id.mic).visibility = if (micAllowed) View.GONE else View.VISIBLE
+        val assistant = getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
+        findViewById<TextView>(R.id.callState).setText(if (assistant) R.string.call_ok else R.string.call_why)
         val taught = Apps.taught(this).size
         findViewById<Button>(R.id.taught).apply {
             text = getString(R.string.taught, taught)

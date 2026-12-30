@@ -61,6 +61,7 @@ import { knowledgeStatus, putSources, syncKnowledge } from '../knowledge/knowled
 import { SETTINGS_KEY, logoutAll } from './auth';
 import { agent3Routes } from './agent3';
 import { lifeRoutes } from './life';
+import { modePolicy } from '../personal/modes';
 import { FRESH_POLICY, freshnessOf, type Freshness } from '../../../shared/freshness';
 import { rang41PublicRoutes, rang41Routes, WATCH_EXTERNAL_PATH } from './rang41';
 import { opsRoutes } from './ops';
@@ -112,7 +113,8 @@ export function apiRoutes(deps: AppDeps) {
       try {
         for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings, session: origin })) {
           if (ev.type === 'approval') await stamp();
-          await stream.writeSSE({ data: JSON.stringify(ev) });
+          const mute = ev.type === 'done' && !(await modePolicy(c.env, deps.now())).tts;
+          await stream.writeSSE({ data: JSON.stringify(mute ? { ...ev, mute } : ev) });
           // 화면이 끊기면 멈춘다. 답을 보여 준 것으로 적지 않아야 결과가 알림으로 간다
           if (stream.aborted) break;
         }

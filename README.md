@@ -117,8 +117,10 @@ npm run dev:demo
 1. **설치**: 폰을 USB 로 연결하고 USB 디버깅을 켠 뒤 `npm run android:install`. 또는 `npm run android` 로 만든 `android/app/build/outputs/apk/release/app-release.apk` 를 폰으로 옮겨 연다. 갤럭시가 막으면 설정 → 보안 및 개인정보 보호 → 보안 위험 자동 차단을 잠시 끄고, 설치한 뒤 다시 켠다.
 2. **연결**: 랭 위젯 앱을 열어 "랭에 연결하기" → 로그인된 랭에서 "승인".
 3. **마이크 허용** → **위젯 놓기**. 길게 눌러 크기를 줄이면 한 줄 막대가 된다.
+4. **측면 버튼으로 부르기(선택)**: 앱의 "디지털 비서 설정 열기" → 디지털 비서 앱을 랭 위젯으로. 길게 눌러도 안 나오면 폰 설정에서 "측면 버튼"을 찾아 길게 누르기를 디지털 비서로, 또는 두 번 누르기를 "랭에게 말하기" 앱으로 고른다.
 
 - 막대를 누르면 글로, 마이크를 누르면 말로 묻는다. 창을 닫아도 약 3분까지는 답을 받아 위젯에 보인다.
+- 말로 물으면 소리로도 답한다. 글로 물은 답은 스피커를 누르면 읽는다. 일정 추가 같은 일은 묻는 창에서 승인·거절을 누른다(D-87).
 - 폰에 있는 앱이면 영어 이름도 한글로 말해 연다("크림" → KREAM). 못 찾으면 목록에서 한 번 고른다. 다음부터는 그 이름으로 바로 열린다(D-83).
 - 소리가 전혀 다른 별명은 [shared/appNames.json](shared/appNames.json) 에 더한다(웹과 위젯이 같이 쓴다).
 - 다른 서버로 시험할 때: `powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 "assembleRelease -PrangUrl=https://…"`
@@ -187,6 +189,13 @@ Vite 8 · React 19 · TypeScript 6(strict) · three.js 0.187 · Cloudflare Worke
 | `npm audit` | 0건 |
 | `npm run check:screens` | 32건 통과, 외부 호출 0건 |
 | 운영 배포 | 2026-12-22 `e1a287d4`, DB 변경 없음 |
+
+## 내일·주간 날씨 (2026-12-30, 배포 `af219dd3`)
+내일·모레·글피와 이번 주를 물으면 그날의 기온·강수확률·우산으로 답한다([D-88](docs/DECISIONS.md)). 자비스 보고서의 `weather.daily`를 MorningBrief 내보내기로 받는다.
+- 하루는 그날만, 여러 날은 하루 한 줄씩 말한다. 예보가 없는 날은 전처럼 "아직 받아 오지 않아요"라고 한다.
+- 주요 파일: `worker/src/agent/tools/registry.ts`, `worker/src/connectors/morningbrief.ts`
+- PR CI 전체 시험 통과. DB 변경 없음. 되돌리기는 `b8a44bff`.
+- 확인 못 한 것: 2026-12-31 아침 자비스 실행부터 예보가 들어온다. 기상청 실제 응답의 글피 값과 로그인한 운영 화면의 답변.
 
 ## 답변 전수 점검 (2026-12-30, 배포 `b8a44bff`)
 우산 오류와 같은 종류를 찾으려고 답변을 실제 자료와 대조했다([D-86](docs/DECISIONS.md)).

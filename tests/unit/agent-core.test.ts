@@ -90,6 +90,11 @@ describe('예약 시각 해석(KST)', () => {
     expect(reminderMessage('1분 뒤에 랭 카톡 테스트라고 알려줘', '1분 뒤')).toBe('랭 카톡 테스트');
     expect(reminderMessage('3시에 회의라고 알려줘', '3시')).toBe('회의');
     expect(reminderMessage('10분 뒤에 불 끄라고 알려줘', '10분 뒤')).toBe('불 끄기');
+    // 말로 하면 순서가 바뀐다
+    expect(reminderMessage('30분 뒤에 알려줘 세탁기', '30분 뒤')).toBe('세탁기');
+    expect(reminderMessage('3시에 꼭 알려 줘, 약 먹으라고', '3시')).toBe('약 먹기');
+    expect(reminderMessage('내일 7시에 알람 맞춰줘', '내일 7시')).toBe('알림');
+    expect(reminderMessage('내일 7시에 깨워줘', '내일 7시')).toBe('일어날 시간');
     expect(reminderMessage('저녁 8시에 엄마한테 전화하라고 알려줘', '저녁 8시')).toBe('엄마한테 전화하기');
   });
 });
