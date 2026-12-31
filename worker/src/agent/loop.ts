@@ -1,5 +1,6 @@
 // 에이전트 루프: ① 규칙 파서 → ② 기억·내 자료 → ③ Claude(PC·클라우드) → ④ 예비 LLM 계획(함수 호출, 최대 4단계) → 정책 → 금고 치환 → 근거 검증 → 스트리밍.
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
+import type { Device } from '../../../shared/openApp';
 import { modePolicy } from '../personal/modes';
 import { observeTurn } from '../personal/observe';
 import { handleFollowUp, rememberCard, rememberList } from '../dialog/engine';
@@ -10,10 +11,10 @@ import type { AppDeps, Env } from '../env';
 import { getSetting } from '../lib/kv';
 import { fmtKst } from '../lib/time';
 import { ground } from './grounding';
-import { carryOver, fixLast } from './carry';
+import { bareTime, carryOver, fixLast } from './carry';
 import { parseIntent } from './parser';
 import { approvalPolicyFor } from './policy';
-import { askable, before, inOpenTalk, isQuestion, isSmallTalk, memoryAnswer, openTurns, recentTurns, withContext, type Turn } from './ask';
+import { askable, before, inOpenTalk, isQuestion, isSmallTalk, memoryAnswer, onlyIKnow, openTurns, recentTurns, withContext, type Turn } from './ask';
 import { mapUrl, parseRoute, placeFromMemories, type RoutePlan } from './route';
 import { geminiAnswer, isGeneralQuestion } from './providers/gemini';
 import { estimateNeurons, workersAiChat, type LlmMessage, type LlmTool } from './providers/workersAi';
@@ -40,6 +41,8 @@ export interface AgentInput {
   settings: SettingsDto;
   /** R45-03: 로그인 세션 해시(이어 말하기 상태 키) */
   session?: string | null;
+  /** 말한 기기. 컴퓨터에서는 "유튜브 열어"를 새 탭으로 연다(D-90) */
+  device?: Device;
 }
 
 /** R50-06: 찾기 도구는 SEARCHING(좌우 시선), 그 밖의 실행은 WORKING */
@@ -87,7 +90,7 @@ function* chunks(text: string): Generator<string> {
 
 export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): AsyncGenerator<ChatEvent> {
   const now = deps.now();
-  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text, voice: input.voice, session: input.session ?? null };
+  const ctx: ToolContext = { env, deps, settings: input.settings, userText: input.text, voice: input.voice, session: input.session ?? null, device: input.device };
   const budget = await budgetState(env, now);
   await addUsage(env.DB, now, { chats: 1 });
   if (budget.saving) yield { type: 'budget', saving: true };
@@ -125,7 +128,7 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // ---- 랭 4.5(R45-03): 앞 목록·초안을 가리키는 이어 말하기 ----
-  const fu = full ? null : await handleFollowUp(ctx, input.text, async (args, tool) => {
+  const fu = full ? null : await handleFollowUp(ctx, bareTime(input.text, earlier) ?? input.text, async (args, tool) => {
     const r = await step(ctx, tool, args);
     const card = r.events.find((e) => e.type === 'approval');
     return { taskId: card && card.type === 'approval' ? card.task.id : null, text: r.output?.text ?? r.message ?? '', events: r.events };
@@ -143,7 +146,14 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
   }
 
   // 바로 앞이 Claude 의 답이면 "그거 4시로 바꿔줘"는 그 답에 대한 말이다 → 앞 대화와 함께 묻는다(D-76)
-  if (parsed.kind === 'clarify' && parsed.intent === 'vague_target' && inOpenTalk(before(await recentTurns(env.DB, now)))) parsed = { kind: 'none' };
+  if (parsed.kind === 'clarify' && (parsed.intent === 'vague_target' || parsed.intent === 'fragment') && inOpenTalk(before(await recentTurns(env.DB, now)))) parsed = { kind: 'none' };
+
+  // ---- 자료도 AI 도 필요 없는 답(지금 시각, 할 수 없는 기기 조작 …) ----
+  if (parsed.kind === 'reply') {
+    const last = parsed.intent === 'repeat' ? before(await recentTurns(env.DB, now)).filter((t) => t.role === 'rang').at(-1)?.text : null;
+    yield* finish(ctx, last ?? say(ctx, parsed.polite, parsed.casual), [], last ? 'repeat' : parsed.intent, 'rules');
+    return;
+  }
 
   // ---- 랭 4.1: 모호하면 되묻기(지어내지 않음) ----
   if (parsed.kind === 'clarify') {
@@ -184,6 +194,11 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     // 저장소 이름·글 제목·포트폴리오 속 이름이 나오면 웹보다 내 자료에서
     if (await aboutMeMatch(env, input.text)) {
       yield* executeAndAnswer(ctx, 'about_me', { query: input.text }, 'rules');
+      return;
+    }
+    // 나만 아는 것인데 기억에 없다: 밖의 AI 도 모른다. 지어내게 하지 않고 없다고 말한다(D-91)
+    if (onlyIKnow(input.text) && !inOpenTalk(before(recent))) {
+      yield* finish(ctx, say(ctx, '그건 기억해 둔 것이 없어요. “기억해: …”라고 알려 주시면 다음부터 바로 답할게요.', '그건 기억해 둔 게 없어. “기억해: …”라고 알려 주면 다음부터 바로 답할게.'), [{ label: '기억', href: '/memory' }], 'memory_none', 'rules');
       return;
     }
   }
@@ -347,7 +362,18 @@ async function* askClaude(ctx: ToolContext, prompt: string, recent: Turn[], extr
 }
 
 /** 규칙으로도 LLM으로도 못 할 때: 멈추지 않고 할 수 있는 일을 안내한다 */
+function smallTalk(ctx: ToolContext): string {
+  const t = ctx.userText;
+  if (/(고마|고맙|감사|땡큐|수고)/.test(t)) return say(ctx, '천만에요. 필요하면 또 불러 주세요.', '천만에. 필요하면 또 불러.');
+  if (/(잘\s*자|굿\s*나잇|좋은\s*밤)/.test(t)) return say(ctx, '안녕히 주무세요.', '잘 자.');
+  if (/(안녕|하이|헬로|굿\s*모닝|좋은)/.test(t)) return say(ctx, '안녕하세요. 무엇을 도와드릴까요?', '안녕. 뭐 도와줄까?');
+  return say(ctx, '네. 필요한 것이 있으면 말씀해 주세요.', '응. 필요한 거 있으면 말해.');
+}
+
 async function* fallback(ctx: ToolContext, why: 'saving' | 'no_ai' | 'error', events: ChatEvent[] = []): AsyncGenerator<ChatEvent> {
+  // AI 를 쓰지 못해도 인사에는 인사로 답한다
+  const hello = isSmallTalk(ctx.userText) ? smallTalk(ctx) : null;
+  if (hello) return yield* finish(ctx, hello, [], 'small_talk', 'rules', events);
   const head =
     why === 'saving'
       ? say(ctx, '오늘 AI 사용량이 많아 절약 모드예요. 정해진 요청은 바로 처리할 수 있어요.', '오늘 AI 사용량이 많아서 절약 모드야. 정해진 요청은 바로 할 수 있어.')
@@ -393,7 +419,7 @@ async function step(ctx: ToolContext, toolName: string, rawArgs: Record<string, 
     const stored = plan.resolvedArgs ? tool.input.parse(plan.resolvedArgs) : args;
     const id = await createTask(ctx.env.DB, ctx.deps.now(), { title: plan.title, status: 'awaiting_approval', risk: tool.risk, tool: tool.name, args: stored, what: plan.what, where: plan.where, reversible: plan.reversible, dueAt: plan.dueAt ?? null });
     const task = await getTask(ctx.env.DB, id);
-    return { kind: 'approval', message: say(ctx, '외부에 영향을 주는 일이라 승인을 받고 진행할게요.', '외부에 영향을 주는 일이라 승인받고 할게.'), events: [...(task ? [{ type: 'approval' as const, task }] : []), ...(plan.events ?? [])] };
+    return { kind: 'approval', message: plan.ask ?? say(ctx, '외부에 영향을 주는 일이라 승인을 받고 진행할게요.', '외부에 영향을 주는 일이라 승인받고 할게.'), events: [...(task ? [{ type: 'approval' as const, task }] : []), ...(plan.events ?? [])] };
   }
   const output = await tool.run(ctx, args);
   await consumeOnce(ctx.env, hub);

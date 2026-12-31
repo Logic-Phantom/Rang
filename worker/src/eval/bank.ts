@@ -99,6 +99,7 @@ const SINGLE = group('S', 'single', [
   ['김치찌개 맛있게 끓이는 방법', OUTSIDE],
   ['이순신 장군은 언제 태어났어?', OUTSIDE],
   ['그 자동화 저장해줘', t('automation_save')],
+  ['설정 화면 열어줘', t('screen_open')],
 ]);
 
 // ---------------- 복합 업무 ----------------

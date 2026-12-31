@@ -81,7 +81,53 @@ describe('호출어 듣기', () => {
   it('첫 후보가 틀려도 다른 후보가 호출이면 명령을 보낸다', () => {
     const { cmds } = listen();
     last().hear(['냉 오늘 일정', '랭 오늘 일정']);
+    vi.advanceTimersByTime(2300);
     expect(cmds).toEqual(['오늘 일정']);
+  });
+
+  it('명령 중간에 쉬어도 이어서 한 번에 보낸다(D-89)', () => {
+    const { cmds } = listen();
+    last().hear(['랭 오늘']);
+    vi.advanceTimersByTime(3000);
+    last().stop(); // 안드로이드처럼 한 마디마다 끝난다
+    vi.advanceTimersByTime(300);
+    last().hear(['뮤지컬 7시 30분에'], false);
+    vi.advanceTimersByTime(3000);
+    expect(cmds).toEqual([]);
+    last().hear(['뮤지컬 7시 30분에 일정 추가해줘']);
+    vi.advanceTimersByTime(1100);
+    expect(cmds).toEqual([]);
+    vi.advanceTimersByTime(200);
+    expect(cmds).toEqual(['오늘 뮤지컬 7시 30분에 일정 추가해줘']);
+  });
+
+  it('확정되지 않은 뒷말을 남기고 끝나도 잃지 않는다', () => {
+    const { cmds } = listen();
+    last().hear(['랭 내일 치과']);
+    last().hear(['일정 알려줘'], false);
+    last().stop();
+    vi.advanceTimersByTime(1900);
+    expect(cmds).toEqual(['내일 치과 일정 알려줘']);
+  });
+
+  it('부른 뒤 말하는 중에는 기다리는 시간이 끝나지 않는다', () => {
+    const { cmds } = listen();
+    last().hear(['랭']);
+    vi.advanceTimersByTime(7000);
+    last().hear(['오늘 저녁에'], false);
+    vi.advanceTimersByTime(4000);
+    last().hear(['오늘 저녁에 뭐 있어?']);
+    vi.advanceTimersByTime(1300);
+    expect(cmds).toEqual(['오늘 저녁에 뭐 있어?']);
+  });
+
+  it('듣기를 쉬면 모으던 말을 버린다', () => {
+    const { cmds } = listen();
+    last().hear(['랭 오늘']);
+    speech.pauseWake();
+    vi.advanceTimersByTime(10_000);
+    expect(cmds).toEqual([]);
+    speech.resumeWake();
   });
 
   it('"랭"만 확정 전에 듣고 인식이 끝나도 다음 말을 명령으로 받는다', () => {
@@ -91,6 +137,7 @@ describe('호출어 듣기', () => {
     vi.advanceTimersByTime(300);
     expect(status).toContain('armed');
     last().hear(['오늘 일정']);
+    vi.advanceTimersByTime(2300);
     expect(cmds).toEqual(['오늘 일정']);
   });
 
@@ -150,6 +197,7 @@ describe('읽어 주기', () => {
     expect(await p).toBe('no-voice');
     expect(speech.lastSpokenText()).toBeNull();
     last().hear(['오늘 일정']);
+    await vi.advanceTimersByTimeAsync(2300);
     expect(cmds).toEqual(['오늘 일정']);
   });
 
@@ -184,10 +232,43 @@ describe('받아쓰기', () => {
     expect(out).toEqual({ final: ['내일 일정 알려줘'], err: [], ended: 1 });
   });
   it('아무 말도 못 들으면 한 번 알린다', () => {
-    const { out } = dictate();
+    const { d, out } = dictate();
     last().fail('no-speech');
+    d.stop();
     expect(out.final).toEqual([]);
     expect(out.err).toHaveLength(1);
+  });
+  it('누르고 있는 동안은 인식이 끝나도 이어 듣고, 손을 떼면 한 번에 보낸다(D-89)', () => {
+    const { d, out } = dictate();
+    last().hear(['오늘 뮤지컬']);
+    vi.advanceTimersByTime(1500);
+    last().stop();
+    vi.advanceTimersByTime(200);
+    expect(out.ended).toBe(0);
+    last().fail('no-speech');
+    vi.advanceTimersByTime(200);
+    last().hear(['7시 30분 일정 추가해']);
+    expect(out.final).toEqual([]);
+    d.stop();
+    expect(out).toEqual({ final: ['오늘 뮤지컬 7시 30분 일정 추가해'], err: [], ended: 1 });
+    const n = FakeRec.all.length;
+    vi.advanceTimersByTime(5000);
+    expect(FakeRec.all).toHaveLength(n);
+  });
+  it('다시 켜는 사이에 손을 떼도 한 번만 보내고, 마이크가 막히면 되풀이하지 않는다', () => {
+    const a = dictate();
+    last().hear(['내일 날씨 알려줘']);
+    last().stop();
+    a.d.stop();
+    vi.advanceTimersByTime(1000);
+    expect(a.out).toEqual({ final: ['내일 날씨 알려줘'], err: [], ended: 1 });
+    const b = dictate();
+    const n = FakeRec.all.length;
+    last().fail('not-allowed');
+    vi.advanceTimersByTime(5000);
+    expect(b.out).toMatchObject({ final: [], ended: 1 });
+    expect(b.out.err).toHaveLength(1);
+    expect(FakeRec.all).toHaveLength(n);
   });
   it('되풀이해 온 조각은 겹치지 않게 합친다', () => {
     expect(joinResults(['오늘', '오늘 일정', '오늘 일정 알려줘'])).toBe('오늘 일정 알려줘');

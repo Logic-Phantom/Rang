@@ -10,7 +10,7 @@ import { fmtKst, fromKst, kstParts } from '../../lib/time';
 import { similarity } from '../../memory/memory2';
 import { createTask } from '../repo';
 import { slotsAtLeast, freeSlots } from '../../plan/slots';
-import { durationOf, namesDay, normalizeWhen, parseSpan, parseWhen, saysDay } from '../timeparse';
+import { durationOf, eveningHour, namesDay, normalizeWhen, parseSpan, parseWhen, saysDay } from '../timeparse';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 import { withEffect } from '../../verify/effects';
 import { linkEventReminder } from './eventReminder';
@@ -40,7 +40,8 @@ function failText(ctx: ToolContext, err: unknown): ToolOutput {
 
 const saysTime = (when: string) => /(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시(?!간)|(분|시간)(\s*반)?\s*(뒤|후)|자정|정오/.test(normalizeWhen(when));
 /** 사용자가 말한 시각 표현 → 시작·끝. 시각이 없으면 종일 */
-export function resolveWhen(when: string, now: Date, durationMin = 60): { start: string; end: string; allDay: boolean } | null {
+export function resolveWhen(said: string, now: Date, durationMin = 60): { start: string; end: string; allDay: boolean } | null {
+  const when = eveningHour(said);
   const span = parseSpan(when, now);
   if (span !== undefined) return span && { start: span.start.toISOString(), end: span.end.toISOString(), allDay: span.allDay };
   // 지난 날은 다가오는 날로 바꿔 등록하지 않는다
@@ -54,6 +55,23 @@ export function resolveWhen(when: string, now: Date, durationMin = 60): { start:
     return { start: fromKst(k.y, k.m, k.d).toISOString(), end: fromKst(k.y, k.m, k.d + 1).toISOString(), allDay: true };
   }
   return { start: p.at.toISOString(), end: new Date(p.at.getTime() + durationMin * 60_000).toISOString(), allDay: false };
+}
+
+/** 시각을 못 정한 까닭: 알아들었지만 이미 지난 시각이면 그렇게 말한다(못 알아들었다고 하지 않는다) */
+function whyNoTime(ctx: ToolContext, when: string, title: string): string {
+  // "일정 추가해줘", "뮤지컬 일정 추가해줘": 못 알아들은 것이 아니라 아직 말하지 않았다
+  if (!saysDay(when) && !saysTime(when)) {
+    return title === '일정'
+      ? say(ctx, '어떤 일정을 언제 넣을까요? (예: “오늘 저녁 7시 반 뮤지컬”)', '어떤 일정을 언제 넣을까? (예: “오늘 저녁 7시 반 뮤지컬”)')
+      : say(ctx, `“${title}” 일정을 언제 넣을까요? (예: “오늘 저녁 7시 반”)`, `“${title}” 일정을 언제 넣을까? (예: “오늘 저녁 7시 반”)`);
+  }
+  const k = kstParts(ctx.deps.now());
+  const past = saysTime(when) ? resolveWhen(when, fromKst(k.y, k.m, k.d)) : null;
+  if (past && new Date(past.start) <= ctx.deps.now()) {
+    const at = fmtKst(new Date(past.start));
+    return say(ctx, `${at}${topicJosa(at)} 이미 지난 시각이에요. 언제로 넣을지 다시 말해 주세요.`, `${at}${topicJosa(at)} 이미 지난 시각이야. 언제로 넣을지 다시 말해 줘.`);
+  }
+  return say(ctx, '일정 시각을 이해하지 못했어요. 예: 토요일 6시 저녁 약속 잡아줘', '일정 시각을 못 알아들었어. 예: 토요일 6시 저녁 약속 잡아줘');
 }
 
 /** 옮길 시각. 말하지 않은 쪽은 원래 일정을 따른다: "4시로"는 그 일정의 날 4시, "금요일로"는 금요일의 같은 시각 */
@@ -131,6 +149,19 @@ export function rangeOf(raw: string, now: Date): Range {
   return { from: fromKst(p.y, p.m, p.d), to: fromKst(p.y, p.m, p.d + 1), label: '오늘' };
 }
 
+/** "오늘 저녁에 뭐 있어": 하루 가운데 그때만 */
+const DAY_PARTS: [RegExp, string, number, number][] = [
+  [/(?:아침|오전)/, '오전', 0, 12],
+  [/점심/, '점심', 11, 14],
+  [/오후/, '오후', 12, 24],
+  [/(?:저녁|밤)/, '저녁', 17, 24],
+];
+function partOfDay(text: string, r: Range): Range {
+  const p = DAY_PARTS.find(([re]) => new RegExp(`${re.source}(?:에|에는|엔)?\\s*(?:나\\s*)?(?:뭐|무슨|일정|약속|스케줄)`).test(text));
+  if (!p || r.unclear || r.to.getTime() - r.from.getTime() !== 86_400_000) return r;
+  return { from: new Date(r.from.getTime() + p[2] * 3_600_000), to: new Date(r.from.getTime() + p[3] * 3_600_000), label: `${r.label} ${p[1]}` };
+}
+
 /** "치과 언제야", "다음 회의 몇 시야": 날을 말하지 않고 언제인지 물었다. title 은 그 제목만 찾을 때(회의·약속처럼 넓은 말은 거르지 않는다) */
 export function askedEvent(text: string): { title: string | null; upcoming: boolean } {
   const named = /(면접|치과|병원|진료|검진|회식|결혼식|세미나|워크숍|수업|발표|출장)/.exec(text)?.[1] ?? /(?:^|\s)([가-힣A-Za-z0-9]{2,12})\s*(?:일정|약속)(?:이|은|는)?\s*(?:언제|몇\s*시)/.exec(text)?.[1] ?? null;
@@ -138,6 +169,8 @@ export function askedEvent(text: string): { title: string | null; upcoming: bool
   const day = saysDay(text) || /(어제|그제|그저께|지난|주말|(이번|다음|다다음)\s*[주달]|주간|일주일)/.test(normalizeWhen(text));
   return { title, upcoming: !day && (title !== null || /언제|몇\s*시|(?:다음|가까운)\s*(?:일정|약속|회의|미팅|스케줄)/.test(text)) };
 }
+
+const minText = (min: number) => (min >= 60 && min % 60 === 0 ? `${min / 60}시간` : `${min}분`);
 
 /** 제목으로 다가오는(30일) 일정 찾기. 하나일 때만 대상이 된다 */
 async function findEvent(ctx: ToolContext, query: string): Promise<{ hit: CalEvent | null; many: CalEvent[] }> {
@@ -152,9 +185,17 @@ async function findEvent(ctx: ToolContext, query: string): Promise<{ hit: CalEve
       .replace(/(일정|약속|회의|미팅|좀)(을|를|은|는|으로|로)?(?=\s|$)/g, ' ')
       .replace(/(을|를|은|는|으로|로)(?=\s|$)/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim() || query.trim();
+      .trim();
   const day = /(오늘|내일|모레|\d{1,2}\s*월\s*\d{1,2}\s*일|[일월화수목금토]요일)/.test(query) ? rangeOf(query, now) : null;
   const pool = day ? events.filter((e) => new Date(e.start) < day.to && new Date(e.end) > day.from) : events;
+  // "오늘 회의 취소", "오늘 일정 취소해줘": 이름이라고 할 말이 없다. 회의·미팅이 든 일정, 없으면 그날 일정에서 고른다
+  if (!q) {
+    const noun = /(회의|미팅|약속)/.exec(query)?.[1];
+    const named = noun ? pool.filter((e) => e.title.includes(noun)) : [];
+    if (named.length === 1) return { hit: named[0]!, many: [] };
+    if (named.length || !day) return { hit: null, many: named.slice(0, 4) };
+    return !noun && pool.length === 1 ? { hit: pool[0]!, many: [] } : { hit: null, many: pool.slice(0, 4) };
+  }
   const scored = pool.map((e) => ({ e, s: e.title.includes(q) || (q && q.includes(e.title)) ? 1 : similarity(e.title, q) })).filter((x) => x.s >= 0.4);
   scored.sort((a, b) => b.s - a.s);
   if (scored.length === 0) return { hit: null, many: [] };
@@ -177,14 +218,17 @@ export const calendarList: ToolDef<z.infer<typeof listArgs>> = {
     if (nr) return { facts: { connected: false }, sensitive: [], text: nr, sources: [{ label: '설정·캘린더', href: '/settings' }] };
     const now = ctx.deps.now();
     const asked = askedEvent(args.range ?? ctx.userText);
-    const r: Range = asked.upcoming ? { from: now, to: new Date(now.getTime() + 30 * 86400_000), label: '앞으로 30일' } : rangeOf(args.range ?? ctx.userText, now);
+    const r: Range = asked.upcoming ? { from: now, to: new Date(now.getTime() + 30 * 86400_000), label: '앞으로 30일' } : partOfDay(args.range ?? ctx.userText, rangeOf(args.range ?? ctx.userText, now));
     if (r.unclear) return { facts: { ok: false }, sensitive: [], text: say(ctx, '그 날짜를 이해하지 못했어요. 예: 12월 25일 일정', '그 날짜를 못 알아들었어. 예: 12월 25일 일정'), sources: [] };
     try {
       const found = await listEvents(ctx.env, ctx.deps, r.from, r.to);
       // 언제인지 물으면 지난 것은 빼고 가까운 것부터 몇 개만
-      const evs = (asked.title ? found.filter((e) => e.title.includes(asked.title!)) : found).filter((e) => !asked.upcoming || new Date(e.end) > now).slice(0, asked.upcoming ? 3 : undefined);
+      // "회의 언제야": 넓은 말이라도 그 말이 든 일정이 있으면 그것만
+      const broad = asked.upcoming && !asked.title ? /(회의|미팅|모임)/.exec(args.range ?? ctx.userText)?.[1] : undefined;
+      const near = broad ? found.filter((e) => e.title.includes(broad)) : [];
+      const evs = (asked.title ? found.filter((e) => e.title.includes(asked.title!)) : near.length ? near : found).filter((e) => !asked.upcoming || new Date(e.end) > now).slice(0, asked.upcoming ? 3 : undefined);
       const what = asked.title ? `“${asked.title}” ` : '';
-      if (!evs.length) return { facts: { count: 0, range: r.label, title: asked.title }, sensitive: [], text: say(ctx, `${r.label} ${what}일정은 없어요.`, `${r.label} ${what}일정은 없어.`), sources: [CAL_CHIP] };
+      if (!evs.length) return { facts: { count: 0, range: r.label, title: asked.title }, sensitive: [], text: `${say(ctx, `${r.label} ${what}일정은 없어요.`, `${r.label} ${what}일정은 없어.`)}${asked.title && saysTime(args.range ?? ctx.userText) && !/[?？]/.test(ctx.userText) ? say(ctx, ' 새로 넣으려면 “추가해줘”라고 말해 주세요.', ' 새로 넣으려면 “추가해줘”라고 말해 줘.') : ''}`, sources: [CAL_CHIP] };
       const clashes = evs.filter((e, i) => !e.allDay && evs.some((o, j) => j !== i && !o.allDay && new Date(o.start) < new Date(e.end) && new Date(o.end) > new Date(e.start)));
       return {
         facts: { count: evs.length, range: r.label, events: evs.map((e) => ({ title: e.title, start: e.start, end: e.end, allDay: e.allDay })) },
@@ -303,12 +347,14 @@ export const calendarCreate: ToolDef<z.infer<typeof createArgs>> = {
     const nr = await notReady(ctx);
     if (nr) return { title: '일정 등록', what: '', where: '', reversible: '', refuse: nr };
     const w = args.start && args.end ? { start: args.start, end: args.end, allDay: !!args.allDay } : resolveWhen(args.when, ctx.deps.now(), args.durationMin ?? durationOf(args.when) ?? 60);
-    if (!w) return { title: '일정 등록', what: '', where: '', reversible: '', refuse: say(ctx, '일정 시각을 이해하지 못했어요. 예: 토요일 6시 저녁 약속 잡아줘', '일정 시각을 못 알아들었어. 예: 토요일 6시 저녁 약속 잡아줘') };
+    if (!w) return { title: '일정 등록', what: '', where: '', reversible: '', refuse: whyNoTime(ctx, args.when, args.title) };
     let clash = '';
+    let also = '';
     try {
       const evs = await listEvents(ctx.env, ctx.deps, new Date(new Date(w.start).getTime() - 86400_000), new Date(new Date(w.end).getTime() + 86400_000));
       const hit = overlaps(evs.filter((e) => !e.allDay || w.allDay), w.start, w.end);
       if (hit.length) clash = ` · 겹침: ${hit.map((e) => e.title).join(', ')}`;
+      if (hit.length && !w.allDay) also = say(ctx, ` 그 시간에 “${hit[0]!.title}” 일정이 있어요.`, ` 그 시간에 “${hit[0]!.title}” 일정이 있어.`);
     } catch {
       clash = ' · 겹침 확인 못 함';
     }
@@ -317,6 +363,9 @@ export const calendarCreate: ToolDef<z.infer<typeof createArgs>> = {
     return {
       title: '일정 등록',
       what: `“${args.title}” ${when}${args.remindBeforeMin !== undefined ? ` · ${args.remindBeforeMin}분 전 알림` : ''}${clash}`,
+      ask: w.allDay
+        ? say(ctx, `“${args.title}” ${when} 일정이에요. 시각이 있으면 말해 주세요. 승인하면 캘린더에 넣을게요.`, `“${args.title}” ${when} 일정이야. 시각이 있으면 말해 줘. 승인하면 캘린더에 넣을게.`)
+        : say(ctx, `“${args.title}” ${fmtKst(new Date(w.start))}.${also} 승인하면 캘린더에 넣을게요.`, `“${args.title}” ${fmtKst(new Date(w.start))}.${also} 승인하면 캘린더에 넣을게.`),
       where: 'Google 캘린더(기본 캘린더) · Asia/Seoul',
       reversible: '캘린더에서 지우거나 “그 일정 취소해 줘”로 되돌릴 수 있음',
       dueAt: w.start,
@@ -389,6 +438,23 @@ export const calendarUpdate: ToolDef<z.infer<typeof updateArgs>> = {
       if (!hit) return { title: '일정 변경', what: '', where: '', reversible: '', ...(many.length ? { refuseList: many.map(asItem) } : {}), refuse: many.length ? say(ctx, `어떤 일정인지 하나로 정해 주세요.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`, `어떤 일정인지 하나로 정해 줘.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`) : say(ctx, '바꿀 일정을 찾지 못했어요(앞으로 30일).', '바꿀 일정을 못 찾았어(앞으로 30일).') };
       if (hit.recurring) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, '반복 일정은 랭이 바꾸지 않아요. 캘린더에서 직접 바꿔 주세요.', '반복 일정은 내가 안 바꿔. 캘린더에서 직접 바꿔 줘.') };
       const shifted = args.shiftMin && !hit.allDay ? [hit.start, hit.end].map((x) => new Date(new Date(x).getTime() + args.shiftMin! * 60_000).toISOString()) : null;
+      // "팀 회의 30분 전에 알려줘": 일정은 그대로 두고 알림만 건다
+      const alarmOnly = args.remindBeforeMin !== undefined && !shifted && !args.when && !args.start && !args.title;
+      if (alarmOnly && hit.allDay) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, `“${hit.title}”은 종일 일정이라 몇 시에 알려 드릴지 말해 주세요. (예: “아침 9시에 알려줘”)`, `“${hit.title}”은 종일 일정이라 몇 시에 알려 줄지 말해 줘. (예: “아침 9시에 알려줘”)`) };
+      if (alarmOnly) {
+        const at = new Date(new Date(hit.start).getTime() - args.remindBeforeMin! * 60_000);
+        const lead = `${minText(args.remindBeforeMin!)} 전`;
+        if (at <= ctx.deps.now()) return { title: '일정 알림', what: '', where: '', reversible: '', refuse: say(ctx, `“${hit.title}” ${lead}(${fmtKst(at)})은 이미 지났어요.`, `“${hit.title}” ${lead}(${fmtKst(at)})은 이미 지났어.`) };
+        return {
+          title: '일정 알림',
+          ask: say(ctx, `“${hit.title}” ${lead}인 ${fmtKst(at)}에 알려 드릴까요? 승인하면 맞출게요.`, `“${hit.title}” ${lead}인 ${fmtKst(at)}에 알려 줄까? 승인하면 맞출게.`),
+          what: `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')} · ${lead} 알림`,
+          where: '랭(이 앱). 캘린더 일정은 바꾸지 않음',
+          reversible: '작업함에서 알림을 취소할 수 있음',
+          dueAt: at.toISOString(),
+          resolvedArgs: { query: args.query, eventId: hit.id, etag: hit.etag, remindBeforeMin: args.remindBeforeMin },
+        };
+      }
       const w = shifted ? { start: shifted[0]!, end: shifted[1]!, allDay: false } : args.when ? movedWhen(args.when, hit, ctx.deps.now()) : args.start && args.end ? { start: args.start, end: args.end, allDay: !!args.allDay } : null;
       if (args.shiftMin !== undefined && !w) {
         const ask = hit.allDay ? say(ctx, `“${hit.title}”은 종일 일정이에요. 어느 날로 옮길지 말해 주세요.`, `“${hit.title}”은 종일 일정이야. 어느 날로 옮길지 말해 줘.`) : say(ctx, `“${hit.title}” 일정을 얼마나 옮길까요? “30분 뒤로”, “한 시간 앞으로”처럼 말해 주세요.`, `“${hit.title}” 일정 얼마나 옮길까? “30분 뒤로”, “한 시간 앞으로”처럼 말해 줘.`);
@@ -396,10 +462,11 @@ export const calendarUpdate: ToolDef<z.infer<typeof updateArgs>> = {
       }
       if (w && !w.allDay && new Date(w.start) <= ctx.deps.now()) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, `${fmtKst(new Date(w.start))}${topicJosa(fmtKst(new Date(w.start)))} 이미 지난 시각이라 바꾸지 않을게요.`, `${fmtKst(new Date(w.start))}${topicJosa(fmtKst(new Date(w.start)))} 이미 지난 시각이라 안 바꿀게.`) };
       if (args.when && !w) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, '새 시각을 이해하지 못했어요.', '새 시각을 못 알아들었어.') };
-      if (!w && !args.title) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, '무엇으로 바꿀지(시각이나 제목) 알려 주세요.', '뭘로 바꿀지(시각이나 제목) 말해 줘.') };
+      if (!w && !args.title && args.remindBeforeMin === undefined) return { title: '일정 변경', what: '', where: '', reversible: '', refuse: say(ctx, '무엇으로 바꿀지(시각이나 제목) 알려 주세요.', '뭘로 바꿀지(시각이나 제목) 말해 줘.') };
       const after = w ? (w.allDay ? `${dayLabel(w.start)} 종일` : `${fmtKst(new Date(w.start))}~${hm(w.end)}`) : null;
       return {
         title: '일정 변경',
+        ...(w ? { ask: say(ctx, `“${hit.title}” 일정을 ${w.allDay ? `${dayLabel(w.start)} 종일` : fmtKst(new Date(w.start))}로 바꿀까요? 승인하면 바꿀게요.`, `“${hit.title}” 일정을 ${w.allDay ? `${dayLabel(w.start)} 종일` : fmtKst(new Date(w.start))}로 바꿀까? 승인하면 바꿀게.`) } : {}),
         what: `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')} → ${[after, args.title ? `제목 “${args.title}”` : null, args.remindBeforeMin !== undefined ? `${args.remindBeforeMin >= 60 && args.remindBeforeMin % 60 === 0 ? `${args.remindBeforeMin / 60}시간` : `${args.remindBeforeMin}분`} 전 알림` : null].filter(Boolean).join(', ')}`,
         where: 'Google 캘린더',
         reversible: '다시 바꿔 달라고 하면 되돌릴 수 있음(승인 사이에 일정이 바뀌면 덮어쓰지 않음)',
@@ -413,6 +480,13 @@ export const calendarUpdate: ToolDef<z.infer<typeof updateArgs>> = {
   async run(ctx, args): Promise<ToolOutput> {
     if (!args.eventId) return { facts: { ok: false }, sensitive: [], text: say(ctx, '대상 일정이 확정되지 않아 바꾸지 않았어요.', '대상 일정이 안 정해져서 안 바꿨어.'), sources: [] };
     try {
+      // 알림만 건다: 일정에는 손대지 않고, 승인하는 사이 옮겨졌으면 옮겨진 시각에 맞춘다
+      if (args.remindBeforeMin !== undefined && !args.start && !args.title) {
+        const e = await getEvent(ctx.env, ctx.deps, args.eventId);
+        if (!e || e.allDay) return { facts: { ok: false }, sensitive: [], text: say(ctx, '그 일정이 없거나 종일 일정으로 바뀌어서 알림을 걸지 않았어요.', '그 일정이 없거나 종일 일정으로 바뀌어서 알림 안 걸었어.'), sources: [CAL_CHIP] };
+        const at = await linkEventReminder(ctx, e, args.remindBeforeMin);
+        return { facts: { ok: !!at, eventId: e.id }, sensitive: [], text: at ? say(ctx, `${fmtKst(at)}에 “${e.title}” 알려 드릴게요.`, `${fmtKst(at)}에 “${e.title}” 알려 줄게.`) : say(ctx, '알림 시각이 이미 지나 걸지 않았어요.', '알림 시각이 지나서 안 걸었어.'), sources: [CAL_CHIP] };
+      }
       const r = await updateEvent(ctx.env, ctx.deps, args.eventId, args.etag ?? null, { ...(args.title ? { title: args.title } : {}), ...(args.start && args.end ? { start: args.start, end: args.end, allDay: !!args.allDay } : {}) });
       if (r === 'conflict') return { facts: { ok: false, conflict: true }, sensitive: [], text: say(ctx, '승인하는 사이에 일정이 바뀌어서 덮어쓰지 않았어요. 다시 요청해 주세요.', '그사이 일정이 바뀌어서 안 덮어썼어. 다시 말해 줘.'), sources: [CAL_CHIP], alert: true };
       if (!r) return { facts: { ok: false }, sensitive: [], text: say(ctx, '그 일정이 이미 없어요.', '그 일정 이미 없어.'), sources: [CAL_CHIP] };
@@ -447,7 +521,7 @@ export const calendarDelete: ToolDef<z.infer<typeof deleteArgs>> = {
       const { hit, many } = args.eventId ? { hit: await getEvent(ctx.env, ctx.deps, args.eventId), many: [] as CalEvent[] } : await findEvent(ctx, args.query);
       if (!hit) return { title: '일정 삭제', what: '', where: '', reversible: '', ...(many.length ? { refuseList: many.map(asItem) } : {}), refuse: many.length ? say(ctx, `어떤 일정인지 하나로 정해 주세요.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`, `어떤 일정인지 하나로 정해 줘.\n${many.map((e) => `— ${eventLine(e)}`).join('\n')}`) : say(ctx, '지울 일정을 찾지 못했어요(앞으로 30일).', '지울 일정을 못 찾았어(앞으로 30일).') };
       if (hit.recurring) return { title: '일정 삭제', what: '', where: '', reversible: '', refuse: say(ctx, '반복 일정은 랭이 지우지 않아요. 캘린더에서 직접 지워 주세요.', '반복 일정은 내가 안 지워. 캘린더에서 직접 지워 줘.') };
-      return { title: '일정 삭제', what: `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')}`, where: 'Google 캘린더', reversible: '지우면 캘린더 휴지통에서 30일 안에 복원 가능', dueAt: hit.start, resolvedArgs: { query: args.query, eventId: hit.id, etag: hit.etag, title: hit.title } };
+      return { title: '일정 삭제', ask: say(ctx, `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')} 일정을 지울까요? 승인하면 지울게요.`, `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')} 일정을 지울까? 승인하면 지울게.`), what: `“${hit.title}” ${eventLine(hit).replace(` ${hit.title}`, '')}`, where: 'Google 캘린더', reversible: '지우면 캘린더 휴지통에서 30일 안에 복원 가능', dueAt: hit.start, resolvedArgs: { query: args.query, eventId: hit.id, etag: hit.etag, title: hit.title } };
     } catch (err) {
       return { title: '일정 삭제', what: '', where: '', reversible: '', refuse: err instanceof CalendarNotConnected ? notConnectedText(err.reason) : say(ctx, '캘린더를 읽지 못했어요.', '캘린더를 못 읽었어.') };
     }

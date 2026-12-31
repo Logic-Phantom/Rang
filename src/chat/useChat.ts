@@ -7,6 +7,8 @@ import type { AgentTaskDto, ChatEvent, MemoryCategory, MemoryImportance, MemoryK
 import { face } from '@/face/controller';
 import { api, ApiError, streamChat } from '@/lib/api';
 import { COPY } from '@/copy';
+import { openTab } from '@/lib/openTab';
+import { navigate } from '@/lib/router';
 import { FOLLOW_UP_MS, lastSpokenText, speak, wakeActive, type SpeakResult } from '@/voice/speech';
 import { spokenApproval, spokenText, TALK_MAX, voiceApprovable } from '@/voice/spoken';
 import { matchDecision } from '@/voice/wake';
@@ -123,6 +125,7 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
       let card: TaskDto | null = null;
       let asking = false; // Claude 의 답을 기다리는 중
       let told = false;
+      let goTo: string | null = null; // 답을 다 받은 뒤에 옮겨 갈 랭의 화면
       const aloud = () => (opt.talk ? opt.talk() : voice && opts.tts && !opt.quiet);
       if (voice) voiceCardRef.current = null;
       try {
@@ -159,7 +162,17 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
                 patch(rid, (m) => ({ ...m, memory: { kind: e.kind, text: e.text, category: e.category, importance: e.importance, expiresAt: e.expiresAt, conflict: e.conflict ?? null } }));
                 break;
               case 'handoff':
-                patch(rid, (m) => ({ ...m, handoff: { title: e.title, links: e.links, checklist: e.checklist, lead: e.lead } }));
+                // "유튜브 열고 네이버도 열어줘": 카드 하나에 버튼을 모은다
+                patch(rid, (m) => ({ ...m, handoff: { title: m.handoff ? `${m.handoff.title}, ${e.title}` : e.title, links: [...(m.handoff?.links ?? []), ...e.links], checklist: e.checklist, lead: e.lead } }));
+                // 말로 부탁하면 누른 것이 없어 브라우저가 새 탭을 막기도 한다. 열렸다고 하지 않고 알려 준다
+                if (e.open?.startsWith('/')) goTo = e.open;
+                else if (e.open && !openTab(e.open)) {
+                  const rest = full.replace(/[^\n]*열게(?:요)?\.\s*$/, '');
+                  // 두 개가 다 막혔으면 한 번만 알린다
+                  const text = rest.includes(COPY.chat.tabBlocked) ? rest.trimEnd() : `${rest}${COPY.chat.tabBlocked}`;
+                  full = text;
+                  patch(rid, (m) => ({ ...m, text, handoff: m.handoff && { ...m.handoff, lead: COPY.chat.tabBlockedHow } }));
+                }
                 break;
               case 'agent_task':
                 patch(rid, (m) => ({ ...m, agentTask: e.task }));
@@ -186,6 +199,7 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
           ac.signal,
         );
         patch(rid, (m) => ({ ...m, pending: false }));
+        if (goTo) navigate(goTo);
         const c = card as TaskDto | null;
         const voiceOk = !!c && voice && voiceApprovable(c, Date.now());
         if (c && voiceOk) voiceCardRef.current = { rid, task: c };

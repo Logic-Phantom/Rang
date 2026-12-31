@@ -133,6 +133,7 @@ export const routineCreate: ToolDef<z.infer<typeof routineCreateArgs>> = {
     if (!p) return { title: '루틴 등록', what: '', where: '', reversible: '', refuse: say(ctx, '언제 반복할지 이해하지 못했어요. 예: 매일 오전 7시, 평일 퇴근 시간, 매월 마지막 금요일, 2시간마다(30분 이상)', '언제 반복할지 못 알아들었어. 예: 매일 오전 7시, 평일 퇴근 시간, 매월 마지막 금요일, 2시간마다') };
     return {
       title: `루틴: ${p.title}`,
+      ask: say(ctx, `“${p.title}” 루틴을 ${scheduleText(p.schedule)}에 돌릴까요? 승인하면 시작할게요.`, `“${p.title}” 루틴을 ${scheduleText(p.schedule)}에 돌릴까? 승인하면 시작할게.`),
       what: `${scheduleText(p.schedule)} · ${ROUTINE_ACTION_LABEL[p.action]}${p.message ? ` “${p.message}”` : ''}`,
       where: '나에게만(웹 푸시·카톡 나에게 보내기)',
       reversible: '설정 → 루틴에서 멈추거나 지울 수 있음',

@@ -10,8 +10,8 @@ android {
     // 크기에 맞춰 바뀌는 위젯과 위젯 안 스크롤이 Android 12 부터 된다
     minSdk 31
     targetSdk 36
-    versionCode 3
-    versionName '1.2'
+    versionCode 4
+    versionName '1.3'
     // 다른 서버로 시험할 때: gradlew assembleDebug -PrangUrl=https://...
     buildConfigField 'String', 'BASE_URL', "\"${findProperty('rangUrl') ?: 'https://rang.dlacoaud96.workers.dev'}\""
   }

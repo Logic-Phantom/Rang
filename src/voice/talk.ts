@@ -1,5 +1,5 @@
 // 실시간 음성: 마이크 버튼을 켜 두는 동안 듣기 → 소리 내어 답하기 → 다시 듣기를 이어 간다(DECISIONS D-79). 끄면 답은 글로만 온다.
-// - 말이 끝난 것은 "잠깐 조용함"으로 안다. 인식기가 중간에 끝나도(안드로이드는 한 마디마다 끝난다) 이어 붙인다.
+// - 말이 끝난 것은 "잠깐 조용함"으로 안다. 덜 끝난 말("오늘 7시에") 뒤에는 더 기다린다(pause.ts, D-89). 인식기가 중간에 끝나도(안드로이드는 한 마디마다 끝난다) 이어 붙인다.
 // - 휴대폰은 답하는 동안 마이크를 놓는다(iOS 는 읽기와 인식을 겹치면 다음부터 듣지 못한다). 끼어들기는 화면 누르기로.
 //   컴퓨터는 답하는 동안 "잠깐·그만·멈춰"만 듣는다. 스피커 소리를 말로 잘못 받지 않게 다른 말은 버린다.
 // - 브라우저 음성 인식이 없거나 막히면 녹음해서 서버 인식(/api/voice/stt)으로 받는다.
@@ -7,6 +7,7 @@
 import { face } from '@/face/controller';
 import { getCsrf } from '@/lib/api';
 import { lastSpokenText, primeSpeech, recognitionCtor, speechSupport, stopSpeaking, type RecognitionLike } from './speech';
+import { continueSaid, quietAfter } from './pause';
 import { heardStop, isNoiseText, isTalkEnd, joinResults } from './wake';
 
 export type TalkPhase = 'hearing' | 'answering';
@@ -30,8 +31,6 @@ export interface Talk {
   during(job: () => Promise<unknown> | undefined): Promise<void>;
 }
 
-const QUIET_MS = 900; // 확정된 말 뒤
-const UNSETTLED_MS = 1800; // 아직 확정되지 않은 말 뒤
 const RELISTEN_MS = 300; // 앞 인식기가 완전히 끝나고, 스피커 끝소리가 지나가게
 export const TALK_IDLE_MS = 5 * 60_000;
 const MAX_FAILS = 5;
@@ -152,13 +151,13 @@ export function startTalk(h: TalkHandlers): Talk | null {
         if (heardStop(now, said && Date.now() - said.endedAt < 3000 ? said.text : '')) interrupt();
         return;
       }
-      heard = [carry, now].filter(Boolean).join(' ');
+      heard = continueSaid(carry, now);
       if (!heard) return;
       h.onHeard(heard);
       clearTimeout(timers.idle);
       clearTimeout(timers.quiet);
       if (heard.length >= MAX_HEARD) return void turn(heard);
-      timers.quiet = setTimeout(() => void turn(heard), e.results[e.results.length - 1]!.isFinal ? QUIET_MS : UNSETTLED_MS);
+      timers.quiet = setTimeout(() => void turn(heard), quietAfter(heard, e.results[e.results.length - 1]!.isFinal));
     };
     r.onerror = (e) => {
       if (rec !== r) return;
@@ -211,7 +210,7 @@ interface RecorderEar {
 }
 const STEP_MS = 50;
 const SPOKEN_MS = 200; // 이만큼 소리가 나야 말로 본다
-const PAUSE_MS = 1000; // 말한 뒤 이만큼 조용하면 끝
+const PAUSE_MS = 2200; // 말한 뒤 이만큼 조용하면 끝. 녹음은 무슨 말인지 모르므로 넉넉히 기다린다
 const CLIP_MAX_MS = 30_000;
 const CLIP_RENEW_MS = 8_000; // 조용한 녹음은 버리고 새로 시작한다
 

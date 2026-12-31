@@ -10,7 +10,7 @@ import { getEvent, listEvents, overlaps } from '../connectors/gcal';
 import { featureOn } from '../lib/features';
 import { fmtKst, fromKst, kstParts } from '../lib/time';
 import { getTaskRow, setTaskStatus } from '../agent/repo';
-import { parseWhen } from '../agent/timeparse';
+import { eveningHour, parseWhen } from '../agent/timeparse';
 import { linkEventReminder } from '../agent/tools/eventReminder';
 import { say, type ToolContext } from '../agent/tools/types';
 import { HOUR, parseFollowUp, vagueShift, type FollowUp } from './followup';
@@ -171,7 +171,7 @@ export async function handleFollowUp(ctx: ToolContext, text: string, makeCard: M
       const last = f.untilText ? applyDay(/월|요일|오늘|내일|모레/.test(f.untilText) ? f.untilText : `${kstParts(from).m}월 ${f.untilText}`, false, from, now) : null;
       const start = day ?? from;
       const end = last ? new Date(last.getTime() + DAY_MS) : new Date(start.getTime() + (to.getTime() - from.getTime()));
-      const clock = f.dayHasTime ? parseWhen(f.dayText!, now)?.at : f.timeText ? parseWhen(f.timeText, start > now ? start : now)?.at : null;
+      const clock = f.dayHasTime ? parseWhen(f.dayText!, now)?.at : f.timeText ? parseWhen(eveningHour(`${slot.title} ${f.timeText}`), start > now ? start : now)?.at : null;
       const bad = f.shiftMin !== null || f.remindBeforeMin !== null || (f.untilText !== null && !last) || (f.dayText !== null && !day) || end <= start || (!!clock && to.getTime() - from.getTime() > DAY_MS);
       if (bad) return { text: say(ctx, '종일 일정이라 날짜만 바꿀 수 있어요(예: “아니 1월 6일로”, “아니 8일까지로”).', '종일 일정이라 날짜만 바꿀 수 있어(예: “아니 1월 6일로”, “아니 8일까지로”).'), events: [], sources: [], state };
       await cancelDraftCard(d);

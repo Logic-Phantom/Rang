@@ -99,7 +99,7 @@ describe('휴대폰에서 이어 말하기', () => {
     const { talk, log } = talkOn();
     ear().hear('오늘 일정', false);
     ear().hear('오늘 일정 알려줘');
-    await wait(800);
+    await wait(1100);
     expect(log.said).toEqual([]);
     await wait(200);
     expect(log.said).toEqual(['오늘 일정 알려줘']);
@@ -110,7 +110,7 @@ describe('휴대폰에서 이어 말하기', () => {
     expect(log.phase.at(-1)).toBe('hearing');
     expect(open()).toHaveLength(1);
     ear().hear('내일은?');
-    await wait(1000);
+    await wait(1300);
     expect(log.said).toEqual(['오늘 일정 알려줘', '내일은?']);
     talk.stop();
     expect(log.end).toEqual(['user']);
@@ -123,16 +123,33 @@ describe('휴대폰에서 이어 말하기', () => {
     ear().hear('선릉역까지', true);
     ear().close();
     await wait(350);
-    ear().hear('두 시까지 가려면', true);
-    await wait(1000);
-    expect(log.said).toEqual(['선릉역까지 두 시까지 가려면']);
+    ear().hear('두 시까지 가려면 언제 출발해?', true);
+    await wait(1300);
+    expect(log.said).toEqual(['선릉역까지 두 시까지 가려면 언제 출발해?']);
+    talk.stop();
+  });
+
+  it('덜 끝난 말 뒤에는 3초를 쉬어도 끊지 않는다(D-89)', async () => {
+    const { talk, log } = talkOn();
+    ear().hear('그 오늘');
+    await wait(3000);
+    ear().close();
+    await wait(350);
+    ear().hear('뮤지컬 7시 30분에');
+    await wait(3000);
+    expect(log.said).toEqual([]);
+    ear().close();
+    await wait(350);
+    ear().hear('일정 추가해');
+    await wait(1300);
+    expect(log.said).toEqual(['그 오늘 뮤지컬 7시 30분에 일정 추가해']);
     talk.stop();
   });
 
   it('읽는 중에 누르면 멈추고 바로 듣는다', async () => {
     const { talk, log } = talkOn();
     ear().hear('오늘 일정 알려줘');
-    await wait(1200);
+    await wait(1500);
     talk.interrupt();
     await wait(400);
     expect(log.cut).toBe(1);
@@ -155,7 +172,7 @@ describe('휴대폰에서 이어 말하기', () => {
   it('"대화 끝"이라고 하거나 5분 동안 조용하면 꺼지고 마이크를 놓는다', async () => {
     const a = talkOn();
     ear().hear('이제 대화 끝');
-    await wait(1000);
+    await wait(1300);
     expect(a.log).toMatchObject({ said: [], end: ['said'] });
     expect(open()).toHaveLength(0);
     const b = talkOn();
@@ -206,6 +223,15 @@ describe('컴퓨터에서 말로 끼어들기', () => {
     expect(log.phase.at(-1)).toBe('hearing');
     expect(log.said).toHaveLength(1);
     talk.stop();
+  });
+});
+
+describe('말이 끝났나(D-89)', () => {
+  it('위젯 앱(Pause.kt)과 같은 예문을 같게 판단한다', async () => {
+    const { saidState } = await import('../../src/voice/pause');
+    const cases = JSON.parse(readFileSync('tests/fixtures/pause.ko.json', 'utf8')) as { text: string; state: string }[];
+    expect(cases.length).toBeGreaterThan(30);
+    for (const c of cases) expect(saidState(c.text), c.text).toBe(c.state);
   });
 });
 

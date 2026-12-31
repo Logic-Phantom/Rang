@@ -3,7 +3,7 @@
 import { all } from '../lib/db';
 import { fmtKst } from '../lib/time';
 import { HOUR, parseFollowUp } from '../dialog/followup';
-import { CONTEXT_MS, type Turn } from './ask';
+import { CONTEXT_MS, isQuestion, isSmallTalk, type Turn } from './ask';
 import { normalizeUtterance, parseIntent } from './parser';
 import { movedWhen, resolveWhen } from './tools/calendar';
 import { cancelTaskRow, reminderLine, reminderText, type ReminderRow } from './tools/reminders';
@@ -36,6 +36,8 @@ export function carryOver(raw: string, turns: Turn[], now: Date): string | null 
 
   const day = ONLY_DAY.exec(text)?.[1];
   if (day && SAME_TOPIC[answer.intent]) return SAME_TOPIC[answer.intent]!(day);
+  // "면접 일정은 없어요. 새로 넣으려면 “추가해줘”라고 …" → "추가해줘"
+  if (answer.intent === 'calendar_list' && /“추가해줘”라고/.test(answer.text) && /^(?:(?:응|네|어)[\s,]*)?(?:그럼\s*)?(?:추가|등록|넣어)\s*(?:해)?\s*(?:줘|주세요)?[\s.!~]*$/.test(text)) return `${normalizeUtterance(asked.text).replace(/(?:이|가)?\s*있[가-힣]*[\s.!?~]*$/, '')} 일정 추가해줘`;
   if (!/^(clarify|calendar_create|calendar_update|calendar_delete)$/.test(answer.intent)) return null;
 
   const prev = carryOver(asked.text, turns.slice(0, i), now) ?? normalizeUtterance(asked.text);
@@ -47,8 +49,16 @@ export function carryOver(raw: string, turns: Turn[], now: Date): string | null 
     const full = prev.replace(/(?:[가-힣A-Za-z0-9]+\s+)?(?:일정|약속|회의|미팅)(?=\s|을|를|은|는)/, name);
     return full === prev ? null : full;
   }
-  const waiting = (p.kind === 'clarify' && p.intent === 'reminder') || (p.kind === 'tool' && p.tool === 'calendar_create' && !resolveWhen(String(p.args.when ?? ''), now));
+  const waiting = (p.kind === 'clarify' && (p.intent === 'reminder' || p.intent === 'add_when')) || (p.kind === 'tool' && p.tool === 'calendar_create' && !resolveWhen(String(p.args.when ?? ''), now));
   const when = ONLY_WHEN.exec(text)?.[1]?.replace(/에(?=\s)/, '');
+  // "일정 시각을 못 알아들었어요" 뒤에 날·시각·이름을 다시 다 말한 것(D-89). 다른 부탁이나 물음이면 건드리지 않는다
+  // "어떤 일정을 언제 넣을까요?" 뒤의 "뮤지컬"
+  if (waiting && !when && p.kind === 'tool' && p.args.title === '일정' && text.length <= 20 && !isQuestion(text) && !isSmallTalk(text) && parseIntent(text, now).kind === 'none') return `${text.replace(/(?:이요|요|이야|야)?[\s.!~]*$/, '')} 일정 추가해줘`;
+  if (waiting && !when && p.kind === 'tool' && /시(?!간)/.test(text) && !isQuestion(text) && parseIntent(text, now).kind === 'none') {
+    const again = `${text.replace(/[\s.!~]*$/, '')} 일정 추가해줘`;
+    const r = parseIntent(again, now);
+    return r.kind === 'tool' && r.tool === 'calendar_create' && resolveWhen(String(r.args.when), now) ? again : null;
+  }
   if (!waiting || !when) return null;
 
   const saysHour = /시/.test(when);
@@ -62,6 +72,14 @@ export function carryOver(raw: string, turns: Turn[], now: Date): string | null 
   const clean = full.replace(/\s+/g, ' ').trim();
   const q = parseIntent(clean, now);
   return q.kind === 'tool' || (q.kind === 'clarify' && q.intent === 'reminder' && clean !== prev) ? clean : null;
+}
+
+/** 방금 만든 일정 카드 뒤의 "7시 30분". "로"를 붙이지 않아도 그 카드의 시각을 말한 것이다 */
+export function bareTime(raw: string, turns: Turn[]): string | null {
+  const last = turns.at(-1);
+  if (last?.role !== 'rang' || !/^(?:calendar_create|dialog)$/.test(last.intent ?? '') || !/승인하면/.test(last.text)) return null;
+  const t = new RegExp(`^(?:시간은\\s*|시각은\\s*)?(${TIME})(?:에|이야|야|이에요|예요|이요|요)?[\\s.!~]*$`).exec(normalizeUtterance(raw))?.[1];
+  return t ? `${t}로` : null;
 }
 
 // ---------------- 방금 맞춘 알림·루틴 고치기 ----------------

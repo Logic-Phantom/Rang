@@ -1,0 +1,116 @@
+// D-90: 컴퓨터에서 "유튜브 열어"라고 하면 휴대폰 안내가 아니라 웹사이트를 새 탭으로 연다.
+import { describe, expect, it } from 'vitest';
+import type { ChatEvent } from '../../shared/types';
+import apps from '../../shared/appNames.json';
+import sites from '../../shared/webSites.json';
+import { deviceOf, siteOf, webPlace, type Device } from '../../shared/openApp';
+import { answerText, createHarness } from '../helpers/harness';
+
+const UA = {
+  mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0 Safari/537.36',
+  win: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36',
+  android: 'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36',
+  iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15',
+};
+/** 실제 경로(/api/chat)로 묻는다: 기기는 요청의 user-agent 로 안다 */
+const ask = async (text: string, device: Device) => {
+  const h = await createHarness({ now: new Date('2026-12-31T05:00:00Z') });
+  await h.login();
+  const ua = { desktop: UA.win, android: UA.android, ios: UA.iphone, widget: 'RangWidget/1.0 (Android 16)' }[device];
+  const events = (await h.chat(text, { voice: true, userAgent: ua })) as unknown as ChatEvent[];
+  const card = events.find((e) => e.type === 'handoff');
+  return { text: answerText(events), card: card?.type === 'handoff' ? card : null };
+};
+
+describe('컴퓨터에서 열기', () => {
+  it.each([
+    ['유튜브 열어', 'https://www.youtube.com/'],
+    ['유튜브열어', 'https://www.youtube.com/'],
+    ['유투브 켜줘', 'https://www.youtube.com/'],
+    ['랭아 넷플릭스 좀 틀어줘', 'https://www.netflix.com/'],
+    ['네이버 들어가', 'https://www.naver.com/'],
+    ['네이버 메일 열어줘', 'https://mail.naver.com/'],
+    ['컴퓨터에서 인스타 열어', 'https://www.instagram.com/'],
+    ['새 탭으로 깃허브 열어줘', 'https://github.com/'],
+    ['유튜브 사이트 열어', 'https://www.youtube.com/'],
+    ['배민 앱 열어줘', 'https://www.baemin.com/'],
+  ])('%s', async (t, url) => {
+    const r = await ask(t, 'desktop');
+    expect(r.card).toMatchObject({ open: url, links: [{ href: url }] });
+    expect(r.text).toMatch(/열게요\.$/);
+    expect(r.text).not.toContain('휴대폰');
+  });
+  it('모르는 이름은 주소를 지어내지 않고 검색 버튼만 준다', async () => {
+    const r = await ask('캐치패션 열어줘', 'desktop');
+    expect(r.card?.open).toBeUndefined();
+    expect(r.card?.links[0]!.href).toContain('google.com/search?q=');
+    expect(r.text).toContain('몰라서');
+  });
+});
+
+describe('사이트에서 찾기·랭의 화면·프로그램', () => {
+  it.each([
+    ['유튜브에서 침착맨 찾아줘', 'https://www.youtube.com/results?search_query=', '침착맨'],
+    ['아이유 노래 틀어줘', 'https://www.youtube.com/results?search_query=', '아이유 노래'],
+    ['네이버에서 날씨 검색해줘', 'https://search.naver.com/search.naver?query=', '날씨'],
+    ['구글 지도에서 강남역 찾아줘', 'https://www.google.com/maps/search/?api=1&query=', '강남역'],
+  ])('%s', async (t, base, q) => {
+    const r = await ask(t, 'desktop');
+    expect(r.card?.open).toBe(base + encodeURIComponent(q));
+  });
+  it('찾을 말에 주소가 섞여도 그 사이트 안에서 찾는다', async () => {
+    const r = await ask('유튜브에서 https://evil.test/?a=1&b=2 찾아줘', 'desktop');
+    if (r.card?.open) expect(new URL(r.card.open).origin).toBe('https://www.youtube.com');
+  });
+  it('랭의 화면은 앱 안에서 옮기고, 내용을 묻는 말은 화면으로 보내지 않는다', async () => {
+    expect((await ask('설정 열어줘', 'desktop')).card).toMatchObject({ open: '/settings' });
+    expect((await ask('작업함 보여줘', 'android')).card).toMatchObject({ open: '/tasks' });
+    expect((await ask('설정 열어줘', 'widget')).card?.open).toBeUndefined();
+    expect((await ask('기억 보여줘', 'desktop')).card?.open).toBeUndefined();
+  });
+  it('컴퓨터 프로그램은 열었다고 하지 않는다', async () => {
+    for (const t of ['메모장 열어줘', '카카오톡 열어줘', '계산기 열어줘']) {
+      const r = await ask(t, 'desktop');
+      expect(r.text, t).toContain('제가 열 수 없어요');
+      expect(r.card?.open, t).toBeUndefined();
+    }
+  });
+  it('두 개를 한 번에', async () => {
+    const r = await ask('네이버랑 유튜브 열어줘', 'desktop');
+    expect(r.text).toContain('네이버 열게요');
+    expect(r.text).toContain('유튜브 열게요');
+  });
+});
+
+describe('휴대폰', () => {
+  it('안드로이드는 앱 버튼 그대로, 저절로 열지 않는다', async () => {
+    const r = await ask('유튜브 열어', 'android');
+    expect(r.card?.links[0]!.href).toMatch(/^intent:/);
+    expect(r.card?.open).toBeUndefined();
+    expect((await ask('네이버 메일 열어줘', 'android')).card?.links[0]!.href).toBe('https://mail.naver.com/');
+  });
+  it('iPhone 은 Play 스토어가 아니라 웹 버튼', async () => {
+    const r = await ask('유튜브 열어', 'ios');
+    expect(r.card).toMatchObject({ links: [{ href: 'https://www.youtube.com/' }] });
+    expect(r.card?.open).toBeUndefined();
+  });
+});
+
+describe('주소와 기기', () => {
+  it('기기를 알아본다', () => {
+    expect([UA.mac, UA.win, UA.android, UA.iphone, 'RangWidget/1.0 (Android 16)', undefined].map(deviceOf)).toEqual(['desktop', 'desktop', 'android', 'ios', 'widget', 'android']);
+  });
+  it('주소는 모두 https 이고, 이름은 앱 이름표와 맞고 겹치지 않는다', () => {
+    const known = new Set(apps.apps.map((a) => a.names[0]));
+    for (const [name, web] of Object.entries(sites.apps)) {
+      expect(known.has(name), name).toBe(true);
+      expect(web).toMatch(/^https:\/\/[^/]+\//);
+      expect(siteOf(name)?.web, name).toBe(web);
+    }
+    for (const s of sites.sites) expect(s.web).toMatch(/^https:\/\/[^/]+\//);
+  });
+  it('어디서 열지 말한 것만 뗀다', () => {
+    expect(webPlace('컴퓨터에서 유튜브 열어')).toEqual({ text: '유튜브 열어', web: true });
+    expect(webPlace('네이버 웹툰 열어')).toEqual({ text: '네이버 웹툰 열어', web: false });
+  });
+});

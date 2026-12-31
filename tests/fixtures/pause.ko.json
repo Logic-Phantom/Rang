@@ -1,0 +1,166 @@
+[
+ {
+  "text": "오늘 일정 알려줘",
+  "state": "done"
+ },
+ {
+  "text": "내일은?",
+  "state": "done"
+ },
+ {
+  "text": "유튜브 열어",
+  "state": "done"
+ },
+ {
+  "text": "유튜브 열어 줘",
+  "state": "done"
+ },
+ {
+  "text": "오늘 뮤지컬 7시 30분에 일정 추가해",
+  "state": "done"
+ },
+ {
+  "text": "내일 비 와?",
+  "state": "done"
+ },
+ {
+  "text": "지금 몇 시야?",
+  "state": "done"
+ },
+ {
+  "text": "오늘 날씨 어때",
+  "state": "done"
+ },
+ {
+  "text": "알림 뭐 있어",
+  "state": "done"
+ },
+ {
+  "text": "그 일정 취소해 줘",
+  "state": "done"
+ },
+ {
+  "text": "승인",
+  "state": "done"
+ },
+ {
+  "text": "이제 대화 끝",
+  "state": "done"
+ },
+ {
+  "text": "3시에 약 먹으라고 알려줘",
+  "state": "done"
+ },
+ {
+  "text": "불 꺼",
+  "state": "done"
+ },
+ {
+  "text": "안녕",
+  "state": "done"
+ },
+ {
+  "text": "두 시까지 가려면 언제 출발해야 돼",
+  "state": "done"
+ },
+ {
+  "text": "그 오늘",
+  "state": "open"
+ },
+ {
+  "text": "오늘",
+  "state": "open"
+ },
+ {
+  "text": "오늘 뮤지컬 7시 30분에",
+  "state": "open"
+ },
+ {
+  "text": "오늘 7시 30분",
+  "state": "open"
+ },
+ {
+  "text": "내일 저녁",
+  "state": "open"
+ },
+ {
+  "text": "선릉역까지",
+  "state": "open"
+ },
+ {
+  "text": "두 시까지 가려면",
+  "state": "open"
+ },
+ {
+  "text": "오늘 뮤지컬 예약되어 있는데",
+  "state": "open"
+ },
+ {
+  "text": "그리고",
+  "state": "open"
+ },
+ {
+  "text": "음",
+  "state": "open"
+ },
+ {
+  "text": "금요일",
+  "state": "open"
+ },
+ {
+  "text": "다음 주",
+  "state": "open"
+ },
+ {
+  "text": "치과를",
+  "state": "open"
+ },
+ {
+  "text": "엄마한테",
+  "state": "open"
+ },
+ {
+  "text": "비가 오면 우산 챙기라고",
+  "state": "open"
+ },
+ {
+  "text": "내일 회의하고",
+  "state": "open"
+ },
+ {
+  "text": "오늘 뮤지컬이 예약되어",
+  "state": "open"
+ },
+ {
+  "text": "뮤지컬",
+  "state": "maybe"
+ },
+ {
+  "text": "오늘 일정",
+  "state": "maybe"
+ },
+ {
+  "text": "7시",
+  "state": "maybe"
+ },
+ {
+  "text": "7시 반",
+  "state": "maybe"
+ },
+ {
+  "text": "오후 3시에",
+  "state": "maybe"
+ },
+ {
+  "text": "내일 치과",
+  "state": "maybe"
+ },
+ {
+  "text": "냉면",
+  "state": "maybe"
+ },
+ {
+  "text": "회사 근처 맛집",
+  "state": "maybe"
+ }
+]

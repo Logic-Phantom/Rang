@@ -128,6 +128,40 @@ class VoiceTest {
         assertFalse(Spoken.answer(e.copy(approvals = listOf(a.copy(state = Approval.State.APPROVED)))).contains("치과"))
     }
 
+    // ---------------- 말 끝 기다리기(D-89) ----------------
+    @Test
+    fun `말이 끝났는지 웹과 같게 판단한다`() {
+        val cases = JSONArray(File(System.getProperty("rang.fixtures"), "pause.ko.json").readText())
+        assertTrue(cases.length() > 30)
+        for (i in 0 until cases.length()) cases.getJSONObject(i).let { assertEquals(it.getString("text"), it.getString("state"), Pause.state(it.getString("text")).name.lowercase()) }
+    }
+
+    @Test
+    fun `덜 끝난 말에서 인식이 끝나면 이어 듣고 한 번에 묻는다`() {
+        val a = window(AskActivity.TALK).get()
+        hear("오늘 뮤지컬 7시 30분에")
+        assertNull("아직 묻지 않는다", shadowOf(app).nextStartedService)
+        assertTrue(a.shows(R.id.ring))
+        assertEquals("오늘 뮤지컬 7시 30분에", a.findViewById<EditText>(R.id.input).text.toString())
+        hear("일정 추가해줘")
+        assertEquals("오늘 뮤지컬 7시 30분에 일정 추가해줘", shadowOf(app).nextStartedService.getStringExtra("question"))
+    }
+
+    @Test
+    fun `더 말하지 않거나 이어 듣다 끊기면 들은 데까지 묻는다`() {
+        window(AskActivity.TALK)
+        hear("오늘 저녁")
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(Pause.MORE_MS - 100))
+        assertNull(shadowOf(app).nextStartedService)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+        assertEquals("오늘 저녁", shadowOf(app).nextStartedService.getStringExtra("question"))
+
+        window(AskActivity.TALK)
+        hear("내일은")
+        ear().triggerOnError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals("내일은", shadowOf(app).nextStartedService.getStringExtra("question"))
+    }
+
     // ---------------- 소리로 답하기 ----------------
     @Test
     fun `말로 물으면 답을 한 번만 읽는다`() {
