@@ -635,6 +635,45 @@ export function soundsLikeTitle(term: string, skeletons: Set<string>): boolean {
   return k.length >= 3 && skeletons.has(k);
 }
 
+/** 글자로 읽는 이름: HQ → 에이치큐, ImJR → 임제이알 */
+const LETTER: Record<string, string> = { A: '에이', B: '비', C: '씨', D: '디', E: '이', F: '에프', G: '지', H: '에이치', I: '아이', J: '제이', K: '케이', L: '엘', M: '엠', N: '엔', O: '오', P: '피', Q: '큐', R: '알', S: '에스', T: '티', U: '유', V: '브이', W: '더블유', X: '엑스', Y: '와이', Z: '제트' };
+const spell = (s: string) => [...s.toUpperCase()].map((c) => LETTER[c] ?? '').join('');
+/** 저장소 이름과 뼈대까지 같지만 흔히 쓰는 말. 이것만으로 내 저장소를 물은 것으로 보지 않는다 */
+const EVERYDAY = new Set('기본 기반 개편 며칠 매출 통합 도착 바깥 그래도 바꿈 회의록 이미지 메시지 함수 커피 서버 수집 클라우드 데스크 지불 구분 쿠폰'.split(' '));
+const JUNG = ['a', 'e', 'a', 'e', 'v', 'e', 'v', 'e', 'o', 'a', 'e', 'e', 'o', 'u', 'v', 'e', 'i', 'u', '', 'i', 'i'];
+/** 영어 모음 묶음이 한글에서 날 수 있는 소리 */
+const VOWEL: Record<string, string> = { a: 'aev', e: 'eiv', i: 'ia', o: 'oav', u: 'uav', y: 'ia', ee: 'i', ea: 'ie', ie: 'i', oo: 'uo', ou: 'auo', au: 'o', ai: 'e', ay: 'e', ei: 'ei' };
+function vowelsFit(term: string, latin: string): boolean {
+  const said = [...term].map((ch) => JUNG[Math.floor(((ch.charCodeAt(0) - 0xac00) % 588) / 28)] ?? '').filter(Boolean);
+  let i = 0;
+  for (const g of latin.toLowerCase().replace(/([^aeiouy])e$/, '$1').replace(/^y/, '').match(/[aeiouy]+/g) ?? []) {
+    const ok = VOWEL[g] ?? [...g].map((c) => VOWEL[c] ?? '').join('');
+    while (i < said.length && !ok.includes(said[i]!)) i++;
+    if (i++ >= said.length) return false;
+  }
+  return true;
+}
+
+/**
+ * 한글로 부른 것이 이 이름인가(라우팅용, D-91). soundsLikeTitle 보다 좁다: 이름 전체(또는 긴 조각)가 맞고 모음도 어울려야 한다.
+ * "며칠" ↔ ImJR, "커피는" ↔ KeepOn, "클라우드" ↔ CloudRepo 처럼 자음만 우연히 같은 말을 거른다.
+ */
+export function soundsLikeName(term: string, title: string): boolean {
+  if (!/^[가-힣]{2,}$/.test(term) || EVERYDAY.has(term)) return false;
+  const whole = title.replace(/[^A-Za-z]/g, '');
+  if (whole.length < 3) return false;
+  if (whole.length <= 5 && term === spell(whole)) return true;
+  const letters = whole.length <= 4 && /^[A-Z]+$/.test(whole) ? whole : /(?<=[a-z])[A-Z]{2,4}$/.exec(whole)?.[0];
+  if (letters) {
+    const head = whole.slice(0, -letters.length);
+    const said = term.endsWith(spell(letters)) ? term.slice(0, -spell(letters).length) : null;
+    return said !== null && (head ? !!said && hangulSkeleton(said) === latinSkeleton(head) : !said);
+  }
+  const parts = title.split(/[^A-Za-z]+|(?<=[a-z])(?=[A-Z])/).filter((w) => latinSkeleton(w).length >= 5);
+  const k = hangulSkeleton(term);
+  return k.length >= 3 && [whole, ...parts].some((w) => [w, w.replace(/ng(?=[aeiou])/i, 'nkg')].some((x) => latinSkeleton(x) === k) && vowelsFit(term, w));
+}
+
 export function scoreDocs(rows: Row[], text: string): KnowledgeHit[] {
   const ts = terms(text);
   const want = wantedSources(text);
@@ -672,22 +711,54 @@ export async function searchKnowledge(env: Env, text: string, limit = 5): Promis
   return scoreDocs(rows, text).slice(0, limit);
 }
 
+/** 날짜·시각은 누구의 글에나 있다. "7시 30분"이 저장소 설명에 있다고 그 프로젝트를 물은 것이 아니다(D-89) */
+const WHEN_TERM = /^(?:\d+(?:년|월|일|시|분|초|시간|주|개월)?(?:반|쯤|에|부터|까지)?|오늘|내일|모레|글피|어제|그제|며칠|몇일|이번|다음|지난|오전|오후|새벽|아침|점심|저녁|낮|밤|매일|매주|[일월화수목금토]요일|주말|평일)$/;
+/** 나나 내가 만든 것이라고 밝힌 말 */
+const MINE = /(?<![가-힣])(?:내|나의|내가|제|제가|우리)(?=\s)|(?:만든|만들었던|쓴|썼던|올린|배포한)\s*(?:거|것|글|앱|사이트|서비스)/;
+/** 돌고 있는지 묻는 말("틱톡에 자동 게시 되고 있어"). 내 자동화 이야기다 */
+const RUNNING = /(되고\s*있|돌아가(?:고|나|는|$|[\s?])|올라(?:가|갔|왔)|(?:게시|배포|작동|동작|실행)\s*(?:됐|되|중|했|잘|하고))/;
+/** 바깥 지식을 묻는 말. 글 제목에 낱말이 있어도 내 글을 찾는 것이 아니다 */
+const GENERAL_ASK = /(뭐야|뭐예요|뭔가요|뭐지|무엇|뜻|의미|차이|방법|어떻게|왜|이유|추천|비교|얼마|가격|요금|비용|한도|최신|뉴스|원리|역사|종류|장점|단점|알려|설명|언제|몇|어디|누구|누가)/;
+
 /**
- * 이 말이 "사용자에 대한 것"인지(라우팅용): 저장소 이름·글 제목에 3자 넘는 단어가 들어 있거나,
- * 이어진 두 단어가 문서에 그대로 있거나, 4자 넘는 단어가 포트폴리오에 있으면 그렇다고 본다.
+ * 이 말이 내 자료(저장소·글·포트폴리오)에 대한 것인지(라우팅용). 낱말이 겹치는 것만으로는 아니다(D-91):
+ *  ① 저장소 이름을 불렀거나 ② 포트폴리오가 소개하는 이름이거나 ③ 내 것이라고 밝혔거나 돌고 있는지 물으면서 내용이 겹치거나
+ *  ④ 바깥 지식을 묻는 말이 아니고 글 제목의 낱말을 둘 넘게 말했을 때
  */
 export async function aboutMeMatch(env: Env, text: string): Promise<boolean> {
-  const ts = terms(text);
-  if (!ts.length) return false;
+  const said = terms(text);
+  const ts = said.filter((t) => !WHEN_TERM.test(t));
+  if (!ts.length && !SOURCE_WORDS.some((s) => s.re.test(text))) return false;
   const rows = await all<{ source: KnowledgeSource; title: string; body: string }>(env.DB, `SELECT source, title, body FROM knowledge_docs WHERE source IN ('github','blog','portfolio')`);
-  const phrases = ts.slice(0, -1).map((t, i) => `${t} ${ts[i + 1] ?? ""}`);
+  const pairs = said.slice(0, -1).flatMap((t, i) => (WHEN_TERM.test(t) || WHEN_TERM.test(said[i + 1]!) ? [] : [[t, said[i + 1]!] as const]));
+  // 부른 이름: 조사를 뗀 낱말과 이어진 두 낱말("스트레인지 레코즈"). terms 는 "칩플리"를 출처 이름으로 보고 빼므로 여기서는 따로 나눈다
+  const words = (text.match(/[\p{L}\p{N}_-]+/gu) ?? []).flatMap((w) => {
+    const josa = PARTICLES.find((p) => w.length > p.length + 1 && w.endsWith(p));
+    return josa ? [w, w.slice(0, -josa.length)] : [w];
+  });
+  const names = [...words, ...words.slice(0, -1).map((w, i) => w + words[i + 1]!)].filter((w) => !WHEN_TERM.test(w));
+  const bare = (s: string) => s.toLowerCase().replace(/[-_\s]/g, '');
+  const mine = MINE.test(text);
+  const topical = mine || RUNNING.test(text);
   for (const r of rows) {
     const title = r.title.toLowerCase();
     const body = r.body.toLowerCase();
-    if (r.source === 'github' && ts.some((t) => soundsLikeTitle(t, latinSkeletons(r.title)))) return true;
-    if (ts.some((t) => t.length >= 3 && (r.source === 'github' ? title === t || title.replace(/[-_]/g, '') === t.replace(/[-_]/g, '') : title.includes(t) && t.length >= 4))) return true;
-    if (phrases.some((p) => body.includes(p))) return true;
-    if (r.source === 'portfolio' && ts.some((t) => t.length >= 4 && /[가-힣]/.test(t) && body.includes(t))) return true;
+    if (r.source === 'github') {
+      if (names.some((t) => t.length >= 3 && bare(r.title) === bare(t))) return true;
+      if (names.some((t) => soundsLikeName(t, r.title))) return true;
+    }
+    if (topical && pairs.some(([a, b]) => body.includes(`${a} ${b}`))) return true;
+    if (r.source === 'blog') {
+      const inTitle = ts.filter((t) => t.length >= 2 && title.includes(t));
+      if (mine && inTitle.some((t) => t.length >= 4)) return true;
+      if (!GENERAL_ASK.test(text) && inTitle.length >= 2 && inTitle.some((t) => t.length >= 4)) return true;
+    }
+    // "쇼트메이트는 …", "쇼트메이트 — …"처럼 포트폴리오가 이름으로 소개한 것만. 본문에 나온 "데이터베이스"는 이름이 아니다
+    if (r.source === 'portfolio' && ts.some((t) => t.length >= 3 && /^[가-힣]+$/.test(t) && (introduces(body, t) || (body.includes(t) && new RegExp(`${t}(?:이라는|라는)?\\s*(?:앱|어플|서비스|프로젝트|사이트)`).test(text))))) return true;
   }
   return false;
+}
+/** "쇼트메이트 — …"처럼 줄표로 설명이 이어지거나, 따옴표 안이거나, 문장 첫머리에서 "…는 … 앱"이라고 소개한 낱말 */
+function introduces(body: string, name: string): boolean {
+  return new RegExp(`${name}\\??\\s[—–-]\\s|[“"'‘「]${name}[”"'’」]|(?:^|[.!?•·|]\\s*)${name}(?:은|는)\\s.{0,50}(?:앱|서비스|사이트|자동화|프로젝트|도구|비서|게임)`).test(body);
 }

@@ -1,3 +1,4 @@
+import type { Device } from '../../../../shared/openApp';
 import type { z } from 'zod';
 import type { ChatEvent, Risk, SettingsDto, SourceChip } from '../../../../shared/types';
 import type { AppDeps, Env } from '../../env';
@@ -15,6 +16,8 @@ export interface ToolContext {
   voice?: boolean;
   /** R45-03: 로그인 세션 해시(연속 대화 상태 키). 없으면 이어 말하기를 쓰지 않는다 */
   session?: string | null;
+  /** 말한 기기(D-90). 모르면 휴대폰으로 본다 */
+  device?: Device;
 }
 
 export interface ToolOutput {
@@ -46,6 +49,8 @@ export interface ApprovalPlan {
   refuseSources?: SourceChip[];
   /** refuse 로 되물을 때 보여 준 후보(이어서 “두 번째 거 …”로 고를 수 있게) */
   refuseList?: DialogItem[];
+  /** 무엇을 승인받는지 말로 할 문장. 없으면 "승인을 받고 진행할게요" */
+  ask?: string;
   /** 승인 카드와 함께 보낼 카드(예: 기다리지 않고 바로 할 수 있는 링크) */
   events?: ChatEvent[];
 }

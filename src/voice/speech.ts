@@ -3,6 +3,7 @@ import { modePolicyNow } from '@/lib/modes';
 import { face } from '@/face/controller';
 import { getCsrf } from '@/lib/api';
 import { speechParts } from './spoken';
+import { continueSaid, quietAfter } from './pause';
 import { joinResults, matchWakeAny } from './wake';
 
 interface RecognitionResultLike {
@@ -99,43 +100,79 @@ export function startDictation(handlers: { onInterim: (t: string) => void; onFin
   // 안드로이드는 마이크를 한 곳만 쓸 수 있어, 음량 재기가 브라우저 음성 인식의 소리를 가로챈다 → 물결 없이 받아쓴다
   if (!Ctor || !/Android/i.test(navigator.userAgent)) void startMeter();
   if (Ctor) {
-    const rec = new Ctor();
-    rec.lang = 'ko-KR';
-    rec.continuous = true;
-    rec.interimResults = true;
     // 확정되지 않은 채 인식이 끝나는 일이 있어, 마지막으로 화면에 보인 말을 그대로 쓴다
     let heard = '';
+    let carry = ''; // 앞 인식기가 끝나기 전에 들은 말
     let cancelled = false;
     let failed = false;
-    rec.onresult = (e) => {
-      heard = joinResults(Array.from(e.results, (r) => r[0]!.transcript));
-      handlers.onInterim(heard);
-    };
-    rec.onerror = (e) => {
-      if (e.error === 'aborted') return;
-      failed = true;
-      if (e.error !== 'no-speech' || !heard) handlers.onError(DICTATION_ERROR[e.error] ?? '음성 인식에 실패했습니다.');
-    };
-    rec.onend = () => {
+    let released = false; // 손을 뗐다
+    let empty = 0;
+    let again: ReturnType<typeof setTimeout> | null = null;
+    let rec: RecognitionLike;
+    const finish = () => {
       stopMeter();
       handlers.onEnd?.();
       if (cancelled) return;
       if (heard.trim()) handlers.onFinal(heard.trim());
       else if (!failed) handlers.onError(DICTATION_ERROR['no-speech']!);
     };
+    const open = () => {
+      const r = new Ctor();
+      r.lang = 'ko-KR';
+      r.continuous = true;
+      r.interimResults = true;
+      const startedAt = Date.now();
+      let got = false;
+      r.onresult = (e) => {
+        got = true;
+        empty = 0;
+        heard = continueSaid(carry, joinResults(Array.from(e.results, (x) => x[0]!.transcript)));
+        handlers.onInterim(heard);
+      };
+      r.onerror = (e) => {
+        // 누르고 있는 동안의 조용함은 오류가 아니다. 다시 듣는다(D-89)
+        if (e.error === 'aborted' || (e.error === 'no-speech' && !released)) return;
+        failed = true;
+        if (e.error !== 'no-speech' || !heard) handlers.onError(DICTATION_ERROR[e.error] ?? '음성 인식에 실패했습니다.');
+      };
+      r.onend = () => {
+        // 안드로이드는 잠깐만 쉬어도 인식을 끝낸다. 아직 누르고 있으면 들은 말을 두고 이어 듣는다
+        if (!got && Date.now() - startedAt < 1000) empty++;
+        if (released || cancelled || failed || empty >= 5) return finish();
+        carry = heard;
+        again = setTimeout(() => {
+          again = null;
+          try {
+            open();
+          } catch {
+            finish();
+          }
+        }, 150);
+      };
+      rec = r;
+      r.start();
+    };
     try {
-      rec.start();
+      open();
     } catch {
       stopMeter();
       handlers.onEnd?.();
       handlers.onError('음성 인식에 실패했습니다.');
       return null;
     }
+    const release = (then: () => void) => {
+      released = true;
+      if (again === null) return then();
+      // 다시 켜려고 쉬는 사이에 손을 뗐다
+      clearTimeout(again);
+      again = null;
+      finish();
+    };
     return {
-      stop: () => rec.stop(),
+      stop: () => release(() => rec.stop()),
       cancel: () => {
         cancelled = true;
-        rec.abort();
+        release(() => rec.abort());
       },
     };
   }
@@ -228,6 +265,11 @@ let followUntil = 0;
 let fails = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let statusTimer: ReturnType<typeof setTimeout> | null = null;
+/** 지금까지 들은 명령. 말이 끝날 때까지 모았다가 한 번에 보낸다(D-89) */
+let command = '';
+/** 그 뒤에 이어진, 아직 확정되지 않은 말 */
+let commandTail = '';
+let commandTimer: ReturnType<typeof setTimeout> | null = null;
 
 function setStatus(s: WakeStatus) {
   wakeHandlers?.onStatus?.(s);
@@ -264,7 +306,19 @@ function chime() {
   }
 }
 
+function dropCommand() {
+  if (commandTimer) clearTimeout(commandTimer);
+  commandTimer = null;
+  command = commandTail = '';
+}
+/** 조용해지면 보낸다. 더 들릴 때마다 다시 기다린다 */
+function sendWhenQuiet() {
+  if (commandTimer) clearTimeout(commandTimer);
+  commandTimer = setTimeout(() => deliver(continueSaid(command, commandTail)), quietAfter(continueSaid(command, commandTail), !commandTail));
+}
+
 function deliver(text: string) {
+  dropCommand();
   armedUntil = 0;
   followUntil = 0;
   setStatus('listening');
@@ -286,20 +340,31 @@ function startRec() {
     armedUntil = Date.now() + ARMED_MS;
     statusFor('armed', ARMED_MS);
     setTimeout(() => {
-      if (Date.now() >= armedUntil && face.current() === 'listening') face.rest();
+      if (Date.now() >= armedUntil && !command && face.current() === 'listening') face.rest();
     }, ARMED_MS + 100);
   };
   rec.onresult = (e) => {
     fails = 0;
     if (pauseCount > 0) return;
+    commandTail = '';
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i]!;
       const text = r[0]!.transcript.trim();
       const now = Date.now();
       const m = matchWakeAny(Array.from(r, (a) => a.transcript));
+      const said = m.matched ? m.command || (command ? '' : text) : text;
+      // 명령을 듣는 중: 쉬었다가 이은 말도 같은 명령이다
+      if (command) {
+        if (r.isFinal) command = continueSaid(command, said);
+        else commandTail = continueSaid(commandTail, said);
+        continue;
+      }
       // 대화 모드·호출 직후에는 호출어 없이 받는다(호출어를 또 말해도 떼고 받는다)
       if (now < followUntil || now < armedUntil) {
-        if (r.isFinal && text) deliver(m.matched ? m.command || text : text);
+        if (!text) continue;
+        if (r.isFinal) command = said;
+        else if (now < armedUntil) armedUntil = now + ARMED_MS; // 말하는 중에 기다리는 시간이 끝나지 않게
+        else followUntil = now + FOLLOW_UP_MS;
         continue;
       }
       if (m.matched && !woke) {
@@ -314,10 +379,11 @@ function startRec() {
           if (face.current() === 'listening') face.rest();
           continue;
         }
-        if (m.command) deliver(m.command);
+        if (m.command) command = m.command;
         else arm();
       }
     }
+    if (command) sendWhenQuiet();
   };
   rec.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
@@ -336,6 +402,9 @@ function startRec() {
     if (!current || !wakeWanted || stalled || pauseCount > 0) return;
     // "랭"까지만 듣고 인식이 끝나 버렸으면 부른 것으로 보고 명령을 기다린다
     if (woke) arm();
+    // 확정되지 않은 채 끝난 뒷말도 명령의 일부다
+    command = continueSaid(command, commandTail);
+    commandTail = '';
     if (!errored && Date.now() - startedAt >= STABLE_MS) fails = 0;
     if (fails >= MAX_FAILS) {
       stalled = 'unstable';
@@ -399,6 +468,7 @@ export function startWakeWord(handlers: WakeHandlers): boolean {
 export function stopWakeWord() {
   wakeWanted = false;
   armedUntil = followUntil = 0;
+  dropCommand();
   if (retryTimer) clearTimeout(retryTimer);
   if (statusTimer) clearTimeout(statusTimer);
   document.removeEventListener('visibilitychange', onVisibility);
@@ -414,6 +484,7 @@ export function stopWakeWord() {
 /** 랭이 말하는 동안·누르고 말하기 동안 호출어 듣기를 쉰다(한 번에 인식기 하나만 쓸 수 있고, 자기 목소리를 듣지 않게) */
 export function pauseWake() {
   pauseCount++;
+  dropCommand();
   if (retryTimer) clearTimeout(retryTimer);
   wakeRec?.abort();
   wakeRec = null;

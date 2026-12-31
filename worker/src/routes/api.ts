@@ -1,4 +1,5 @@
 // 로그인 뒤 API: 대화(SSE)·판독값·작업·기억·설정·보유 종목·푸시·음성·카카오 연결
+import { deviceOf } from '../../../shared/openApp';
 import { voiceApprovalCheck, VOICE_REFUSAL_TEXT, VOICE_WINDOW_MS } from '../../../shared/voice';
 import { logSafe } from '../privacy/policy';
 import { Hono } from 'hono';
@@ -111,7 +112,7 @@ export function apiRoutes(deps: AppDeps) {
       const stamp = () =>
         origin ? run(c.env.DB, `UPDATE tasks SET origin_session = ? WHERE origin_session IS NULL AND status = 'awaiting_approval' AND created_at >= ?`, origin, chatStarted).catch(() => undefined) : undefined;
       try {
-        for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings, session: origin })) {
+        for await (const ev of runAgent(c.env, deps, { text: input.text, voice: input.voice ?? false, settings, session: origin, device: deviceOf(c.req.header('user-agent')) })) {
           if (ev.type === 'approval') await stamp();
           const mute = ev.type === 'done' && !(await modePolicy(c.env, deps.now())).tts;
           await stream.writeSSE({ data: JSON.stringify(mute ? { ...ev, mute } : ev) });

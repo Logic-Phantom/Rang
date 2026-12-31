@@ -169,7 +169,7 @@ describe('위젯에 말로 하는 일정 명령', () => {
     for (const q of ['캘린더에 치과 추가해줘', '주말 2시에 영화 일정 추가해줘', '캘린더에 2월 30일 파티 추가해줘']) {
       const r = await say(q);
       expect(r.task).toBeUndefined();
-      expect(r.text).toContain('시각을 이해하지 못했어요');
+      expect(r.text).toMatch(/시각을 이해하지 못했어요|일정을 언제 넣을까요\?/);
     }
     expect(cal.state.events).toHaveLength(0);
   });

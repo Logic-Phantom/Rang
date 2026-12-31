@@ -94,6 +94,8 @@ export const COPY = {
     me: 'YOU',
     rang: 'RANG',
     pending: '응답 중',
+    tabBlocked: '브라우저가 새 탭을 막아 열지 못했습니다. 아래 버튼을 누르면 열립니다.',
+    tabBlockedHow: '주소창 오른쪽의 팝업 차단 표시를 누르고 랭을 허용하면, 다음부터는 말만 해도 열립니다.',
     noWake: '이 브라우저는 호출어 듣기를 지원하지 않습니다. 마이크 버튼을 누르고 말하세요.',
     readouts: '오늘 판독값',
     sources: '근거',

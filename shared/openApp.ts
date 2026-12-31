@@ -1,6 +1,7 @@
 // "배민 앱 열어줘"에서 앱 이름 꺼내기(D-82). 위젯 앱(android/…/AppNames.kt)과 같은 규칙이고
 // tests/fixtures/open-app.ko.json 을 양쪽 시험이 함께 쓴다. 이름표는 appNames.json 하나를 나눠 쓴다.
 import APP_NAMES from './appNames.json';
+import WEB_SITES from './webSites.json';
 
 export interface OpenAppRequest {
   name: string;
@@ -49,6 +50,77 @@ export function knownApp(name: string): { name: string; common: boolean } | null
   const k = key(name);
   const hit = APP_NAMES.apps.find((a) => a.names.some((n) => key(n) === k));
   return hit ? { name: hit.names[0]!, common: 'common' in hit } : null;
+}
+
+// ---------------- 컴퓨터에서 열기(D-90) ----------------
+/** 랭에게 말한 기기. 컴퓨터와 iPhone 은 위젯 앱이 없어 웹 주소로 연다 */
+export type Device = 'android' | 'widget' | 'ios' | 'desktop';
+export function deviceOf(userAgent: string | undefined): Device {
+  const ua = userAgent ?? '';
+  if (/^RangWidget/i.test(ua)) return 'widget';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+  return /Windows NT|Macintosh|X11|CrOS/i.test(ua) && !/Android/i.test(ua) ? 'desktop' : 'android';
+}
+
+const SITE_WORD = /\s*(?:웹\s*사이트|사이트|홈페이지|홈피|웹)$/;
+/** 이름으로 찾은 공식 웹 주소. site 는 앱이 아니라 웹을 가리킨 말("네이버 메일", "유튜브 사이트") */
+export function siteOf(name: string): { name: string; web: string; site: boolean } | null {
+  const bare = name.replace(SITE_WORD, '').trim();
+  const only = WEB_SITES.sites.find((s) => s.names.some((n) => key(n) === key(bare)));
+  if (only) return { name: only.names[0]!, web: only.web, site: true };
+  const app = knownApp(bare);
+  const web = app && (WEB_SITES.apps as Record<string, string>)[app.name];
+  return web ? { name: app.name, web, site: bare !== name } : null;
+}
+const SAY = '\\s*(?:해|하|봐)?\\s*(?:줘|주세요|줄래|봐|봐줘)?(?:요)?[\\s.!~?]*$';
+const FIND = '(?:검색|찾아|틀어|재생|들려|쳐)';
+const SEARCH_FORMS = [
+  // "유튜브에서 침착맨 보여줘"
+  new RegExp(`^(.{2,12}?)에서\\s+(.{1,60}?)\\s*보여${SAY}`),
+  // "유튜브에서 아이유 노래 틀어줘", "구글에 맛집 검색해"
+  new RegExp(`^(.{2,12}?)(?:에서|에다가|에다|에|으로|로)\\s+(.{1,60}?)\\s*${FIND}${SAY}`),
+  // "유튜브 열어서 아이유 노래 틀어줘"
+  new RegExp(`^(.{2,12}?)(?:을|를)?\\s*(?:열고|열어서|켜고|켜서|틀고|들어가서|가서)\\s+(.{1,60}?)\\s*${FIND}${SAY}`),
+  // "유튜브 아이유 노래 틀어줘"
+  new RegExp(`^(\\S{2,8})\\s+(.{2,60}?)\\s*(?:검색|틀어|재생)${SAY}`),
+];
+/** 그 사이트의 검색 결과로 여는 주소. 이름표에 검색 주소가 있는 사이트만 */
+export function searchUrl(site: string, query: string): string | null {
+  const base = (WEB_SITES.search as Record<string, string>)[site];
+  return base ? base + encodeURIComponent(query) : null;
+}
+export function parseSiteSearch(text: string): { name: string; query: string } | null {
+  for (const re of SEARCH_FORMS) {
+    const m = re.exec(text.trim());
+    const site = m && siteOf(m[1]!);
+    if (!m || !site || !searchUrl(site.name, '')) continue;
+    const query = m[2]!.replace(/\s*(?:을|를|좀|한\s*번)$/, '').trim();
+    // "유튜브 뮤직 틀어줘"는 앱 이름이고, "구글에서 온 메일 찾아줘"는 내 메일이다
+    if (!query || siteOf(`${m[1]} ${query}`) || /^(?:좀|다시|빨리|얼른|지금|바로|뭐|그거|이거|저거|내|내가|본|봤던|저장한|산|샀던|주문한)(?:\s|$)|(?:메일|문자|일정|주문|영수증)$/.test(query)) return null;
+    return { name: site.name, query };
+  }
+  return null;
+}
+
+/** 랭의 화면 */
+export const SCREEN_NAMES = ['설정', '작업함', '기억', '생활', '기록', '오늘', '운영'] as const;
+export const SCREEN_PATHS: Record<(typeof SCREEN_NAMES)[number], string> = { 설정: '/settings', 작업함: '/tasks', 기억: '/memory', 생활: '/life', 기록: '/history', 오늘: '/today', 운영: '/ops' };
+/** "설정 열어줘", "작업함 화면 보여줘". "기억 보여줘"·"작업 보여줘"는 내용을 묻는 말이라 받지 않는다 */
+export function parseScreen(text: string): (typeof SCREEN_NAMES)[number] | null {
+  const m = new RegExp(`^(?:랭\\s*)?(${SCREEN_NAMES.join('|')})(\\s*(?:화면|페이지|메뉴|탭))?(?:을|를|으로|로)?\\s*(?:좀\\s*)?(열어|띄워|들어가|이동|보여)${SAY}`).exec(text.trim());
+  return m && (m[2] || m[1] === '작업함' || (m[3] !== '보여' && m[1] !== '오늘')) ? (m[1] as (typeof SCREEN_NAMES)[number]) : null;
+}
+
+/** 웹으로는 열 수 없는 컴퓨터 프로그램 */
+const PROGRAMS = new Set('계산기 메모장 그림판 탐색기 파인더 포토샵 일러스트레이터 일러스트 프리미어 파워쉘 터미널 이클립스 인텔리제이 작업관리자 제어판 크롬 엣지 사파리 스팀 한글'.split(' ').map(key));
+export const isProgram = (name: string) => PROGRAMS.has(key(name)) || (!!knownApp(name) && !knownApp(name)!.common && !siteOf(name));
+export const webSearch = (name: string) => `https://www.google.com/search?q=${encodeURIComponent(name)}`;
+
+const WEB_PLACE = /(?:^|\s)(?:(?:컴퓨터|피씨|pc|데스크\s*[탑톱]|노트북|브라우저|웹|인터넷)(?:에서|으로|로)|새\s*(?:탭|창)(?:에서|으로|에|로)?)(?=\s)/gi;
+/** "컴퓨터에서 유튜브 열어", "새 탭으로 네이버 열어줘": 어디서 열지 말한 것을 떼고, 웹으로 열라는 뜻인지 함께 준다 */
+export function webPlace(text: string): { text: string; web: boolean } {
+  const rest = text.replace(WEB_PLACE, ' ').replace(/\s+/g, ' ').trim();
+  return { text: rest, web: rest !== text.replace(/\s+/g, ' ').trim() };
 }
 
 /** 이름표에 없어도 앱 이름으로 볼까(“크림 열어줘”). “루틴·사이트·불”처럼 앱이 아닌 말과 긴 문장은 뺀다 */

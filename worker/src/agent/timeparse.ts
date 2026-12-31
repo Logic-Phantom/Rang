@@ -105,6 +105,28 @@ export function parseSpan(raw: string, now: Date): { start: Date; end: Date; all
   return end ? { start: from.at, end, allDay: false } : null;
 }
 
+/** 저녁에 하는 일. "예매·준비"는 그 일을 하는 시각이 아니다 */
+const EVENING_EVENT = /((?<!조조\s*)영화|뮤지컬|연극|콘서트|오페라|공연(?!장)|회식(?!비)|저녁\s*(?:약속|식사|모임))(?!.{0,6}(?:예매|티켓팅|티케팅|오픈|준비|연습|리허설))/;
+const BARE_EVENING_HOUR = /(?<!(?:새벽|아침|오전|오후|낮|점심|저녁|밤)\s*)(?<![\d가-힣])(7|8|9|일곱|여덟|아홉)\s*시(?!간)/;
+/** "내일 뮤지컬 7시 30분": 오전·오후를 말하지 않은 저녁 일정은 저녁으로 본다(D-89). 카드에 시각이 보인다 */
+export function eveningHour(raw: string): string {
+  const text = normalizeWhen(raw);
+  return EVENING_EVENT.test(text) ? text.replace(BARE_EVENING_HOUR, '저녁 $&') : raw;
+}
+
+const WAKE = /(기상|깨워|일어나|모닝\s*콜)/;
+const BARE_WAKE_HOUR = /(?<!(?:새벽|아침|오전|오후|낮|점심|저녁|밤)\s*)(?<![\d가-힣])(4|5|6|7|8|9|10|11|네|다섯|여섯|일곱|여덟|아홉|열|열한)\s*시(?!간)/;
+/** "내일 6시 반 기상 알람": 오전·오후를 말하지 않은 깨우는 시각은 아침이다(D-91). 날을 말하지 않았으면 다음에 오는 그 시각 */
+export function wakeHour(raw: string, now: Date): string {
+  const text = normalizeWhen(raw);
+  const m = WAKE.test(text) ? BARE_WAKE_HOUR.exec(text) : null;
+  if (!m) return raw;
+  const h = Number(m[1]) || ({ 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 열한: 11 } as Record<string, number>)[m[1]!]!;
+  const at = kstParts(now).h;
+  const evening = /오늘/.test(text) || !saysDay(text) ? at >= h && at < h + 12 : false;
+  return text.replace(BARE_WAKE_HOUR, `${evening ? '오후' : '오전'} $&`);
+}
+
 export interface ParsedTime {
   at: Date;
   /** 사용자가 말한 시각 표현(근거 칩·확인 문구용) */
@@ -248,6 +270,9 @@ export function parseWhen(raw: string, now: Date): ParsedTime | null {
     // "7시"인데 이미 지났으면: 오전 시각이고 오후가 남았으면 오후, 아니면 내일
     const pm = h > 0 && h < 12 && !mer ? fromKst(y, m, d, h + 12, min) : null;
     at = pm && pm > now ? pm : fromKst(y, m, d + 1, h, min);
+  } else if (at <= now && !mer && h > 0 && h < 12 && dayWord?.[1] === '오늘' && d === p.d) {
+    // 낮에 말한 "오늘 7시 30분"은 지나간 오전이 아니라 저녁이다(D-89). 오전이라고 했으면 바꾸지 않는다
+    at = fromKst(y, m, d, h + 12, min);
   }
   if (at <= now) return null;
   return { at, phrase: [dayPhrase, hm[0].trim()].filter(Boolean).join(' ') };

@@ -213,6 +213,8 @@ export function parseRoutineKo(text: string, now: Date, tz = DEFAULT_TZ): Parsed
         .replace(/(기|리|시|지|치|가|나|다|사|자|타|파|오|보|소|와|서|어|켜|꺼|써|두|주|추|우|내|래|해|쉬|뛰|끄|쓰)라고$/, '$1기')
         .replace(/라고$/, '')
         .trim() || '알림';
+    // "매일 7시에 깨워줘": 부탁하는 말이 아니라 알릴 내용을 적는다
+    if (/^(?:좀\s*)?(?:깨워|일어나게)\s*(?:해)?\s*(?:줘|주세요)?[.!~]*$/.test(message)) message = '일어날 시간';
   }
   const LABEL: Record<RoutineAction, string> = { message: message ?? '알림', daily_plan: '오늘 할 일 정리', week_plan: '이번 주 확인할 것', briefing: '아침 브리핑', calendar_week: /다음\s*주/.test(t) ? '다음 주 일정 정리' : '이번 주 일정 정리', automation_report: '자동화 결과 정리', reminders_review: '리마인더 확인', fixedcost_check: '고정비 확인' };
   return { schedule, action, title: LABEL[action].slice(0, 60), message };
