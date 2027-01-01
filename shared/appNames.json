@@ -177,7 +177,7 @@
     { "names": ["위버스", "weverse"], "packages": [] },
     { "names": ["마이크로소프트 엑셀", "엑셀", "excel", "microsoft excel"], "packages": [] },
     { "names": ["마이크로소프트 워드", "워드", "word", "microsoft word"], "packages": [] },
-    { "names": ["파워포인트", "피피티", "powerpoint", "microsoft powerpoint"], "packages": [] },
+    { "names": ["파워포인트", "피피티", "ppt", "powerpoint", "microsoft powerpoint"], "packages": [] },
     { "names": ["코파일럿", "copilot", "microsoft copilot"], "packages": [] },
     { "names": ["카메라", "camera", "사진기"], "packages": ["com.sec.android.app.camera"], "common": true },
     { "names": ["갤러리", "gallery", "사진첩", "앨범"], "packages": ["com.sec.android.gallery3d"], "common": true },

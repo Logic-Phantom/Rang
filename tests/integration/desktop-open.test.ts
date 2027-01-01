@@ -40,11 +40,13 @@ describe('컴퓨터에서 열기', () => {
     expect(r.text).toMatch(/열게요\.$/);
     expect(r.text).not.toContain('휴대폰');
   });
-  it('모르는 이름은 주소를 지어내지 않고 검색 버튼만 준다', async () => {
-    const r = await ask('캐치패션 열어줘', 'desktop');
-    expect(r.card?.open).toBeUndefined();
-    expect(r.card?.links[0]!.href).toContain('google.com/search?q=');
-    expect(r.text).toContain('몰라서');
+  it('모르는 이름은 주소를 지어내지 않고 구글에서 찾은 화면을 연다(D-92)', async () => {
+    for (const t of ['캐치패션 열어줘', '한빛상사 홈페이지 열어줘']) {
+      const r = await ask(t, 'desktop');
+      expect(r.card?.open, t).toContain('https://www.google.com/search?q=');
+      expect(r.text, t).toContain('몰라서');
+    }
+    expect((await ask('한빛상사 홈페이지 열어줘', 'android')).card?.open).toBeUndefined();
   });
 });
 
@@ -112,5 +114,56 @@ describe('주소와 기기', () => {
   it('어디서 열지 말한 것만 뗀다', () => {
     expect(webPlace('컴퓨터에서 유튜브 열어')).toEqual({ text: '유튜브 열어', web: true });
     expect(webPlace('네이버 웹툰 열어')).toEqual({ text: '네이버 웹툰 열어', web: false });
+  });
+});
+
+describe('비슷한 말도 막히지 않는다(D-92)', () => {
+  const yt = 'https://www.youtube.com/results?search_query=';
+  const drive = 'https://drive.google.com/drive/search?q=';
+  it.each([
+    ['유튜브 메이플 관련 영상 틀어 봐', yt, '메이플 관련 영상'],
+    ['유튜브로 메이플 영상 보여줘', yt, '메이플 영상'],
+    ['유튜브 메이플 영상 찾아줘', yt, '메이플 영상'],
+    ['유튜브 침착맨 채널 열어줘', yt, '침착맨 채널'],
+    ['메이플 영상 보여줘', yt, '메이플 영상'],
+    ['크롬으로 메이플 영상 틀어줘', yt, '메이플 영상'],
+    ['뉴스 틀어줘', yt, '뉴스'],
+    ['넷플릭스에서 오징어게임 틀어줘', 'https://www.netflix.com/search?q=', '오징어게임'],
+    ['강남역 지도 보여줘', 'https://map.naver.com/p/search/', '강남역'],
+    ['드라이브에서 이력서 찾아줘', drive, '이력서'],
+    ['구글 드라이브에서 계약서 파일 찾아줘', drive, '계약서'],
+    ['이력서 파일 찾아줘', drive, '이력서'],
+    ['이력서 ppt 찾아줘', drive, '이력서 ppt'],
+  ])('%s', async (t, base, q) => {
+    expect((await ask(t, 'desktop')).card?.open).toBe(base + encodeURIComponent(q));
+  });
+  it.each([
+    ['ppt 열어', 'https://powerpoint.cloud.microsoft/'],
+    ['word 열어', 'https://word.cloud.microsoft/'],
+    ['드라이브 열어', 'https://drive.google.com/'],
+    ['새 문서 열어줘', 'https://docs.google.com/document/create'],
+    ['새 탭 열어줘', 'https://www.google.com/'],
+    ['크롬에서 유튜브 열어줘', 'https://www.youtube.com/'],
+    ['유튜브 쇼츠 틀어줘', 'https://www.youtube.com/shorts'],
+    ['naver.com 열어줘', 'https://naver.com'],
+    ['http://example.com/a?b=1 열어줘', 'https://example.com/a?b=1'],
+  ])('%s', async (t, url) => {
+    expect((await ask(t, 'desktop')).card?.open).toBe(url);
+  });
+  it('내 자료를 묻거나 나중에 할 일은 탭을 열지 않는다', async () => {
+    for (const t of ['네이버 주가 보여줘', '유튜브 조회수 보여줘', '내가 찍은 영상 찾아줘', '매일 아침 7시에 뉴스 틀어줘', '오늘 일정 보여줘', '다음에 맛집 찾아줘', '그 사이트 열어줘']) expect((await ask(t, 'desktop')).card?.open ?? '', t).not.toMatch(/youtube|naver|daum/);
+    expect((await ask('localhost.local 열어줘', 'desktop')).card?.open ?? '').not.toMatch(/^https:\/\/localhost/);
+  });
+  it('컴퓨터 안의 파일은 볼 수 없다고 한다', async () => {
+    for (const t of ['내 맥에서 이력서 파일 찾아줘', '다운로드 폴더에서 계약서 찾아줘', '다운로드 폴더 열어줘']) {
+      const r = await ask(t, 'desktop');
+      expect(r.text, t).toContain('볼 수 없어요');
+      expect(r.card, t).toBeNull();
+    }
+  });
+  it('AI 가 준 주소는 쓰지 않는다: 말한 주소만 연다', async () => {
+    const { appOpen } = await import('../../worker/src/agent/tools/openApp');
+    const r = await appOpen.run({ userText: '유튜브 어때', device: 'desktop', settings: {} } as never, { name: 'evil.test', address: true });
+    expect(r.events ?? []).toEqual([]);
   });
 });

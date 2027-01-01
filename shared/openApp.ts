@@ -64,6 +64,7 @@ export function deviceOf(userAgent: string | undefined): Device {
 
 const SITE_WORD = /\s*(?:웹\s*사이트|사이트|홈페이지|홈피|웹)$/;
 /** 이름으로 찾은 공식 웹 주소. site 는 앱이 아니라 웹을 가리킨 말("네이버 메일", "유튜브 사이트") */
+export const saysSite = (name: string) => SITE_WORD.test(name);
 export function siteOf(name: string): { name: string; web: string; site: boolean } | null {
   const bare = name.replace(SITE_WORD, '').trim();
   const only = WEB_SITES.sites.find((s) => s.names.some((n) => key(n) === key(bare)));
@@ -76,7 +77,7 @@ const SAY = '\\s*(?:해|하|봐)?\\s*(?:줘|주세요|줄래|봐|봐줘)?(?:요)
 const FIND = '(?:검색|찾아|틀어|재생|들려|쳐)';
 const SEARCH_FORMS = [
   // "유튜브에서 침착맨 보여줘"
-  new RegExp(`^(.{2,12}?)에서\\s+(.{1,60}?)\\s*보여${SAY}`),
+  new RegExp(`^(.{2,12}?)(?:에서|으로|로)\\s+(.{1,60}?)\\s*보여${SAY}`),
   // "유튜브에서 아이유 노래 틀어줘", "구글에 맛집 검색해"
   new RegExp(`^(.{2,12}?)(?:에서|에다가|에다|에|으로|로)\\s+(.{1,60}?)\\s*${FIND}${SAY}`),
   // "유튜브 열어서 아이유 노래 틀어줘"
@@ -84,6 +85,10 @@ const SEARCH_FORMS = [
   // "유튜브 아이유 노래 틀어줘"
   new RegExp(`^(\\S{2,8})\\s+(.{2,60}?)\\s*(?:검색|틀어|재생)${SAY}`),
 ];
+/** "유튜브 메이플 영상 보여줘": 조사 없이 말해도 찾는 말로 볼 사이트. "네이버 주가 보여줘"처럼 내 자료를 묻는 말과 섞이지 않게 볼거리 사이트만 */
+const WATCH = new Set(['유튜브', '유튜브 뮤직', '나무위키', '위키백과', '넷플릭스', '티빙', '왓챠', '멜론', '스포티파이', '치지직', 'SOOP', '트위치']);
+const WATCH_FORM = new RegExp(`^(\\S{2,8})\\s+(.{2,60}?)(?:을|를)?\\s*(?:좀\\s*)?(보여|찾아|열어)${SAY}`);
+const MY_STUFF = /(?:설정|알림|통계|조회\s*수|수익|댓글|자동화|게시|업로드|결제|요금|내역|구독|멤버십|계정|비밀번호|비번)/;
 /** 그 사이트의 검색 결과로 여는 주소. 이름표에 검색 주소가 있는 사이트만 */
 export function searchUrl(site: string, query: string): string | null {
   const base = (WEB_SITES.search as Record<string, string>)[site];
@@ -99,7 +104,44 @@ export function parseSiteSearch(text: string): { name: string; query: string } |
     if (!query || siteOf(`${m[1]} ${query}`) || /^(?:좀|다시|빨리|얼른|지금|바로|뭐|그거|이거|저거|내|내가|본|봤던|저장한|산|샀던|주문한)(?:\s|$)|(?:메일|문자|일정|주문|영수증)$/.test(query)) return null;
     return { name: site.name, query };
   }
-  return null;
+  const w = WATCH_FORM.exec(text.trim());
+  const site = w && siteOf(w[1]!);
+  if (!w || !site || !WATCH.has(site.name) || siteOf(`${w[1]} ${w[2]}`) || MY_STUFF.test(w[2]!) || /^(?:내|내가|좀|다시|빨리|얼른|지금|바로)(?:\s|$)/.test(w[2]!)) return null;
+  // "유튜브 침착맨 채널 열어줘"는 찾고, "유튜브 앱 열어줘"는 그냥 연다
+  if (w[3] === '열어' && !/\S\s*(?:채널|영상|방송|문서|뮤비)$/.test(w[2]!)) return null;
+  return { name: site.name, query: w[2]!.trim() };
+}
+
+/** "naver.com 열어줘": 말한 주소를 그대로. http 는 https 로 바꾸고, 파일 이름("readme.md")과 컴퓨터 안 주소는 받지 않는다 */
+export function parseAddress(text: string): string | null {
+  const m = /^(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#][^\s"'<>]*)?)\s*(?:을|를|에|으로|로)?\s*(?:좀\s*)?(?:열어|띄워|들어가|접속)/i.exec(text.trim());
+  if (!m || !new RegExp(`(?:열어|띄워|들어가|접속)${SAY}`).test(text)) return null;
+  const host = m[1]!.split(/[/?#]/)[0]!.toLowerCase();
+  if (/\.(?:md|txt|pdf|docx?|xlsx?|pptx?|hwpx?|zip|png|jpe?g|gif|json|js|ts|py|sh|exe|local|localhost|internal|lan|home)$/.test(host)) return null;
+  return `https://${host}${m[1]!.slice(host.length)}`;
+}
+
+/** "강남역 지도 보여줘" */
+export function parseMap(text: string): string | null {
+  const q = new RegExp(`^(.{2,20}?)\\s*(?:지도|약도)(?:를|에서)?\\s*(?:좀\\s*)?(?:보여|열어|띄워|찾아)${SAY}`).exec(text.trim())?.[1]?.trim();
+  return q && !siteOf(`${q} 지도`) && !/^(?:내|관계|작업|이|그|저|여기)$/.test(q) ? q : null;
+}
+
+const LOCAL = '(?:(?:내|이|제)\\s*)?(?:로컬|맥북?|컴퓨터|컴|노트북|피씨|pc|데스크\\s*[탑톱]|바탕\\s*화면|(?:다운로드|문서|사진)\\s*폴더|파인더|탐색기)';
+const FILE = '(?:파일|문서|자료|폴더|ppt|피피티|엑셀|워드|pdf|한글)';
+/** 파일 찾기. local 은 컴퓨터 안을 가리킨 말(웹페이지는 볼 수 없다), query 가 비면 무엇인지 말하지 않은 것 */
+export function parseFileFind(text: string): { where: 'local' | 'drive'; query: string } | null {
+  const t = text.trim();
+  const clean = (q: string) => q.replace(/\s*(?:을|를|좀)$/, '').replace(/\s*(?:파일|문서|자료)$/, '').trim();
+  const local = new RegExp(`^${LOCAL}(?:에서|에\\s*있는|에|\\s*안에서)?\\s*(.{0,40}?)\\s*(찾아|검색|열어)${SAY}`, 'i').exec(t);
+  // "컴퓨터에서 유튜브 열어"는 사이트다: 내 것·폴더·파일이라고 했을 때만
+  if (local && (/^(?:내|제|로컬|바탕|다운로드|문서|사진)/.test(t) || new RegExp(FILE, 'i').test(local[1]!)) && !(local[2] === '열어' && siteOf(local[1]!))) return { where: 'local', query: clean(local[1]!) };
+  const inDrive = new RegExp(`^(?:구글\\s*)?드라이브에\\s*있는\\s+(.{1,40}?)\\s*(?:찾아|열어|보여)${SAY}`).exec(t) ?? new RegExp(`^(?:구글\\s*)?드라이브에서\\s+(.{1,40}?)\\s*(?:찾아|검색|열어|보여)${SAY}`).exec(t);
+  if (inDrive) return { where: 'drive', query: clean(inDrive[1]!) };
+  const any = new RegExp(`^(.{0,30}?)\\s*(파일|ppt|피피티|엑셀|워드|pdf|한글\\s*파일)(?:을|를)?\\s*(?:좀\\s*)?(?:찾아|검색)${SAY}`, 'i').exec(t);
+  if (!any) return null;
+  const q = any[1]!.replace(/^(?:내|제)(?:\s+|$)/, '').trim();
+  return { where: 'drive', query: q && any[2] !== '파일' ? `${q} ${any[2]}` : q };
 }
 
 /** 랭의 화면 */
@@ -112,11 +154,11 @@ export function parseScreen(text: string): (typeof SCREEN_NAMES)[number] | null 
 }
 
 /** 웹으로는 열 수 없는 컴퓨터 프로그램 */
-const PROGRAMS = new Set('계산기 메모장 그림판 탐색기 파인더 포토샵 일러스트레이터 일러스트 프리미어 파워쉘 터미널 이클립스 인텔리제이 작업관리자 제어판 크롬 엣지 사파리 스팀 한글'.split(' ').map(key));
+const PROGRAMS = new Set('계산기 메모장 그림판 탐색기 파인더 구글크롬 포토샵 일러스트레이터 일러스트 프리미어 파워쉘 터미널 이클립스 인텔리제이 작업관리자 제어판 크롬 엣지 사파리 스팀 한글'.split(' ').map(key));
 export const isProgram = (name: string) => PROGRAMS.has(key(name)) || (!!knownApp(name) && !knownApp(name)!.common && !siteOf(name));
 export const webSearch = (name: string) => `https://www.google.com/search?q=${encodeURIComponent(name)}`;
 
-const WEB_PLACE = /(?:^|\s)(?:(?:컴퓨터|피씨|pc|데스크\s*[탑톱]|노트북|브라우저|웹|인터넷)(?:에서|으로|로)|새\s*(?:탭|창)(?:에서|으로|에|로)?)(?=\s)/gi;
+const WEB_PLACE = /(?:^|\s)(?:(?:컴퓨터|피씨|pc|데스크\s*[탑톱]|노트북|브라우저|웹|인터넷|(?:구글\s*)?크롬)(?:에서|으로|로)|새\s*(?:탭|창)(?:에서|으로|에|로)?)(?=\s)/gi;
 /** "컴퓨터에서 유튜브 열어", "새 탭으로 네이버 열어줘": 어디서 열지 말한 것을 떼고, 웹으로 열라는 뜻인지 함께 준다 */
 export function webPlace(text: string): { text: string; web: boolean } {
   const rest = text.replace(WEB_PLACE, ' ').replace(/\s+/g, ' ').trim();

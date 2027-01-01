@@ -11,7 +11,7 @@ import { lifeIntent } from './intentsLife';
 import { parseRoute } from './route';
 import { shiftOf } from '../dialog/followup';
 import { everydayReply, type Reply } from './everyday';
-import { isProgram, knownApp, looksLikeApp, parseOpenApp, parseScreen, parseSiteSearch, siteOf, webPlace } from '../../../shared/openApp';
+import { isProgram, knownApp, looksLikeApp, parseAddress, parseFileFind, parseMap, parseOpenApp, parseScreen, parseSiteSearch, saysSite, siteOf, webPlace } from '../../../shared/openApp';
 import { approvalTarget } from '../../../shared/voice';
 import { topicJosa } from '../../../shared/life';
 
@@ -381,11 +381,23 @@ function parseOne(text: string, now: Date): Parsed {
   if (screen) return { kind: 'tool', tool: 'screen_open', args: { name: screen }, intent: 'screen_open' };
   const own = /^(?:내|나의|제)\s*(블로그|포트폴리오|깃허브)(?:를|을|로|에)?\s*(?:좀\s*)?(?:열어|띄워|켜|들어가|가)\s*(?:줘|주세요|봐|자)?[\s.!~]*$/.exec(place.text)?.[1];
   if (own) return openTool({ name: own, mine: own === '블로그' ? 'blog' : own === '깃허브' ? 'github' : 'portfolio' });
+  // 말한 주소, 파일 찾기, 지도(D-92)
+  if (/^(?:브라우저\s*)?새\s*(?:탭|창)(?:을|를)?\s*(?:하나\s*|좀\s*)?(?:열어|띄워|켜)\s*(?:줘|주세요|봐)?[\s.!~]*$/.test(text)) return openTool({ name: '구글', web: true });
+  const address = parseAddress(place.text);
+  if (address) return openTool({ name: new URL(address).hostname.slice(0, 30), address: true });
+  const file = parseFileFind(text);
+  if (file?.where === 'local') return { kind: 'clarify', question: '컴퓨터 안의 파일과 폴더는 제가 볼 수 없어요. 드라이브에 있는 파일이면 찾을 수 있어요. (예: “드라이브에서 이력서 찾아줘”)', intent: 'local_file' };
+  if (file) return file.query ? openTool({ name: '구글 드라이브', query: file.query }) : { kind: 'clarify', question: '어떤 파일을 찾을까요? (예: “드라이브에서 이력서 찾아줘”)', intent: 'file_find' };
+  const map = parseMap(place.text);
+  if (map) return openTool({ name: '네이버 지도', query: map });
   // "유튜브에서 아이유 노래 틀어줘", "구글에 맛집 검색해"
   const search = parseSiteSearch(place.text);
   if (search) return openTool({ name: search.name, query: search.query });
-  const play = /^(.{2,30}?(?:노래|음악|뮤비|뮤직\s*비디오|플레이리스트|플리|OST|영상))(?:을|를)?\s*(?:좀\s*)?(?:틀어|재생|들려)\s*(?:해)?\s*(?:줘|주세요|봐)?[\s.!~]*$/i.exec(text)?.[1];
-  if (play && !/^(?:다른|아무|좋은|그|이|저)\s/.test(play)) return openTool({ name: '유튜브', query: play });
+  const play = /^(.{2,30}?(?:노래|음악|뮤비|뮤직\s*비디오|플레이리스트|플리|OST|영상|뉴스|방송|라이브|강의|예고편|직캠|하이라이트|ASMR))(?:을|를)?\s*(?:좀\s*)?(?:틀어|재생|들려)\s*(?:해)?\s*(?:줘|주세요|봐)?[\s.!~]*$/i.exec(place.text)?.[1]
+    ?? /^(뉴스|라디오|ASMR)(?:를|을)?\s*(?:좀\s*)?(?:틀어|재생|들려)\s*(?:줘|주세요|봐)?[\s.!~]*$/i.exec(place.text)?.[1]
+    // "메이플 영상 보여줘". 내가 찍거나 올린 영상은 유튜브에서 찾지 않는다
+    ?? /^(?!.*(?:내가|우리|가족|찍은|찍었|올린|올렸|저장|만든|보낸|받은))(?!(?:내|제)\s)(.{2,30}?(?:영상|뮤비|뮤직\s*비디오|예고편|직캠))(?:을|를)?\s*(?:좀\s*)?(?:보여|찾아)\s*(?:줘|주세요|봐)?[\s.!~]*$/.exec(place.text)?.[1];
+  if (play && !siteOf(play) && !ROUTINE_RE.test(text) && !/^(?:다른|아무|좋은|그|이|저)\s/.test(play)) return openTool({ name: '유튜브', query: play });
   if (/^(?:(?:아무|좋은|신나는)\s*)?(?:노래|음악|영상|동영상)(?:이나|을|를)?\s*(?:좀\s*|하나\s*)?(?:틀어|재생|들려)\s*(?:해)?\s*(?:줘|주세요|봐)?[\s.!~]*$/.test(text)) return { kind: 'clarify', question: '무엇을 틀까요? (예: “유튜브에서 아이유 노래 틀어줘”)', intent: 'play' };
   // "캘린더 열어줘", "메일함 열어": 쓰고 있는 구글 것으로
   const google = /^(?:내\s*)?(?:(캘린더|달력)|메일함?|이메일)(?:을|를)?\s*(?:좀\s*)?(?:열어|띄워|켜|들어가)\s*(?:줘|주세요|봐|자)?[\s.!~]*$/.exec(place.text);
@@ -528,6 +540,8 @@ function parseOne(text: string, now: Date): Parsed {
   if (stated) return { kind: 'tool', tool: 'calendar_create', args: stated, intent: 'calendar' };
   // 이름표에 없는 앱(“크림 열어줘”): 랭의 기능이 아닌 것이 확인된 뒤에. AI 에게 물으면 앱을 여는 대신 설명을 한다
   if (open && looksLikeApp(open) && !/(?:열|켜|틀)고\s/.test(open.name)) return { kind: 'tool', tool: 'app_open', args: { name: open.name }, intent: 'app_open' };
+  // "한빛상사 홈페이지 열어줘": 모르는 사이트
+  if (open && saysSite(open.name) && !/^(?:내|제|우리|그|이|저|아까|방금|다른|아무)\s/.test(open.name)) return openTool({ name: open.name, web: true });
   // 랭에는 할 일 목록이 없다. 알아듣지 못한 척하지 않고 할 수 있는 것으로 이어 준다
   if (/^(?:할\s*일|해야\s*할\s*일|장\s*보기|장바구니|쇼핑|살\s*거)\s*(?:목록|리스트)?(?:에|을|를|에다)?\s*.{0,30}(?:추가|넣어|적어|등록)/.test(text)) return { kind: 'clarify', question: '할 일 목록은 따로 없어요. 시각을 말해 주시면 알림으로 맞출게요. (예: “저녁 7시에 우유 사라고 알려줘”)', intent: 'todo' };
   const add = /^(.{2,25}?)(?:을|를|도)?\s*(?:좀\s*)?(?:추가|등록)\s*(?:해)?\s*(?:줘|주세요)[\s.!~]*$/.exec(text)?.[1];

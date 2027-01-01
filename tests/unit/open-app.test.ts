@@ -44,7 +44,10 @@ describe('랭 서버의 판단', () => {
   });
 
   it('위젯과 같은 말을 앱 열기로 보지 않는다', () => {
-    for (const t of [...phone.talk, '아침 브리핑 열어줘', '좋은 앱', '오늘 뭐 먹을지 알려줘']) expect(intent(t), t).not.toBe('app_open');
+    // 앱을 여는 것이 아니라 그 사이트 안에서 찾는 말이다(D-92)
+    const find = '무신사에서 신발 찾아줘';
+    expect(parseIntent(find, NOW)).toMatchObject({ tool: 'app_open', args: { name: '무신사', query: '신발' } });
+    for (const t of [...phone.talk.filter((x) => x !== find), '아침 브리핑 열어줘', '좋은 앱', '오늘 뭐 먹을지 알려줘']) expect(intent(t), t).not.toBe('app_open');
   });
 
   it('랭 자신의 기능을 켜거나 돌리는 말은 그대로 둔다', () => {
