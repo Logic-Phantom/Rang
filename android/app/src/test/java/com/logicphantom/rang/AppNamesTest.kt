@@ -51,6 +51,17 @@ class AppNamesTest {
     }
 
     @Test
+    fun `내꺼라고 해도 그 앱을 연다`() {
+        val drive = app("Drive", "com.google.android.apps.docs")
+        val said = listOf("구글 드라이브 내꺼 열어줘", "구글드라이브 내 거 열어봐", "Google 드라이브 내 꺼 열어 봐", "내 구글 드라이브 열어줘", "내 계정으로 구글 드라이브 열어줘", "구글 드라이버 열어줘")
+        for (t in said) assertEquals(t, OpenResult.Launch(drive), opens(t, phone + drive))
+        assertEquals(OpenResult.Launch(youtube), opens("유튜브 내 계정으로 열어줘"))
+        // 이름에 "내꺼"가 들어간 앱이 있으면 그것이 먼저다
+        val own = app("네이버 내꺼", "own")
+        assertEquals(OpenResult.Launch(own), opens("네이버 내꺼 열어줘", phone + own))
+    }
+
+    @Test
     fun `이름 끝의 로는 조사로 떼지 않는다`() {
         val uniqlo = app("유니클로", "com.uniqlo.kr")
         assertEquals(OpenResult.Launch(uniqlo), opens("유니클로 들어가줘", phone + uniqlo))

@@ -46,6 +46,12 @@ class AppNames(private val aliases: List<AppAlias>, notApps: List<String>) {
             val whole = find(req.copy(name = req.name + p), apps, taught)
             if (whole is OpenResult.Launch) return whole
         }
+        // "구글 드라이브 내꺼": 그런 이름의 앱이 없으면 "내꺼"를 떼고 찾는다(D-95)
+        val bare = withoutMine(req.name)
+        if (bare.isNotEmpty() && bare != req.name) {
+            val whole = find(req, apps, taught)
+            return if (whole is OpenResult.Launch) whole else find(req.copy(name = bare), apps, taught)
+        }
         return find(req, apps, taught)
     }
 
@@ -182,6 +188,12 @@ class AppNames(private val aliases: List<AppAlias>, notApps: List<String>) {
             val weak = only != null || verb.startsWith("가") || verb == "보여" || (!explicit && listOf("켜", "켤", "키", "틀어").any { verb.startsWith(it) })
             return OpenRequest(bare, explicit, weak)
         }
+
+        private val MINE_LAST = Regex("""(?<=\S{2})\s*(?:에서\s*|에\s*있는\s*)?(?:내|나의|제)\s*(?:꺼|거|것|계정)(?:으로|로|를|을)?$""")
+        private val MINE_FIRST = Regex("""^(?:(?:내|나의|제)\s*)?(?:꺼|거|것|계정)(?:으로|로|에서|에|의)?\s+(?=\S)""")
+
+        /** shared/openApp.ts 의 withoutMine 과 같다 */
+        fun withoutMine(name: String): String = name.replaceFirst(MINE_LAST, "").replaceFirst(MINE_FIRST, "").trim()
 
         fun key(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().replace(NOT_KEY, "")
 
