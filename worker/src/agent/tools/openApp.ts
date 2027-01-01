@@ -2,7 +2,7 @@
 // 홈 화면 위젯에서 말한 것은 여기까지 오지 않는다(폰 안에서 바로 연다). 위젯이 모르는 것(랭의 화면, 검색)만 버튼으로 준다.
 import { z } from 'zod';
 import { topicJosa } from '../../../../shared/life';
-import { isProgram, openAppLink, SCREEN_NAMES, SCREEN_PATHS, searchUrl, siteOf, webSearch } from '../../../../shared/openApp';
+import { webPlace, isProgram, openAppLink, parseAddress, saysSite, SCREEN_NAMES, SCREEN_PATHS, searchUrl, siteOf, webSearch } from '../../../../shared/openApp';
 import { getSources } from '../../knowledge/knowledge';
 import { say, type ToolContext, type ToolDef, type ToolOutput } from './types';
 
@@ -11,6 +11,8 @@ const args = z.object({
   web: z.boolean().optional(),
   /** 그 사이트에서 찾을 말("유튜브에서 아이유 노래 틀어줘") */
   query: z.string().trim().min(1).max(80).optional(),
+  /** 말한 주소로 연다. 주소는 인자로 받지 않고 사용자의 말에서만 꺼낸다(AI 가 지어낼 수 없게) */
+  address: z.boolean().optional(),
   /** 설정에 적어 둔 내 주소 */
   mine: z.enum(['blog', 'portfolio', 'github']).optional(),
 });
@@ -35,7 +37,11 @@ function onWeb(ctx: ToolContext, name: string): ToolOutput {
   const s = siteOf(name);
   if (s) return goTo(ctx, s.name, s.web, s.name);
   if (ctx.device === 'desktop' && isProgram(name)) return only(say(ctx, `${name}${topicJosa(name)} 컴퓨터에 설치한 프로그램이라 제가 열 수 없어요. 웹사이트는 열 수 있어요.`, `${name}${topicJosa(name)} 컴퓨터에 설치한 프로그램이라 내가 못 열어. 웹사이트는 열 수 있어.`));
-  // 주소를 지어내지 않는다
+  // 주소를 지어내지 않고 검색 결과를 연다(D-92)
+  if (ctx.device === 'desktop') {
+    const url = webSearch(name);
+    return card(name, say(ctx, `“${name}”${topicJosa(name)} 웹 주소를 몰라서 구글에서 찾은 화면을 열게요.`, `“${name}”${topicJosa(name)} 웹 주소를 몰라서 구글에서 찾은 화면을 열게.`), say(ctx, '새 탭이 안 보이면 아래 버튼을 누르세요.', '새 탭이 안 보이면 아래 버튼을 눌러.'), { label: `${name} 검색`, href: url }, url);
+  }
   return card(
     name,
     say(ctx, `“${name}”${topicJosa(name)} 웹 주소를 몰라서 바로 열지 못했어요. 아래에서 찾아볼 수 있어요.`, `“${name}”${topicJosa(name)} 웹 주소를 몰라서 바로 못 열었어. 아래에서 찾아볼 수 있어.`),
@@ -61,9 +67,14 @@ export const appOpen: ToolDef<z.infer<typeof args>> = {
       if (!url) return { ...only(say(ctx, `${MINE[a.mine]} 주소를 아직 몰라요. 설정 → 내 정보 출처에 적어 주시면 열 수 있어요.`, `${MINE[a.mine]} 주소를 아직 몰라. 설정 → 내 정보 출처에 적어 주면 열 수 있어.`)), sources: [{ label: '설정·내 정보 출처', href: '/settings' }] };
       return goTo(ctx, MINE[a.mine], url, MINE[a.mine]);
     }
+    if (a.address) {
+      const url = parseAddress(webPlace(ctx.userText).text);
+      return url ? goTo(ctx, a.name, url, a.name) : only(say(ctx, '열 주소를 찾지 못했어요. 주소를 다시 말해 주세요.', '열 주소를 못 찾았어. 주소를 다시 말해 줘.'));
+    }
     const found = a.query && siteOf(a.name) && searchUrl(siteOf(a.name)!.name, a.query);
     if (found) return goTo(ctx, siteOf(a.name)!.name, found, `${siteOf(a.name)!.name}에서 “${a.query}” 찾은 화면`);
     if (ctx.device === 'desktop' || ctx.device === 'ios' || ((a.web || siteOf(a.name)?.site) && siteOf(a.name))) return onWeb(ctx, a.name);
+    if (a.web && saysSite(a.name)) return onWeb(ctx, a.name);
     return card(
       a.name,
       say(ctx, `아래 버튼을 누르면 휴대폰에서 “${a.name}” 앱이 열려요.`, `아래 버튼을 누르면 휴대폰에서 “${a.name}” 앱이 열려.`),
