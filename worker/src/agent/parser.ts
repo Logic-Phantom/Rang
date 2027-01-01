@@ -381,6 +381,7 @@ function parseOne(text: string, now: Date): Parsed {
   if (screen) return { kind: 'tool', tool: 'screen_open', args: { name: screen }, intent: 'screen_open' };
   const own = /^(?:내|나의|제)\s*(블로그|포트폴리오|깃허브)(?:를|을|로|에)?\s*(?:좀\s*)?(?:열어|띄워|켜|들어가|가)\s*(?:줘|주세요|봐|자)?[\s.!~]*$/.exec(place.text)?.[1];
   if (own) return openTool({ name: own, mine: own === '블로그' ? 'blog' : own === '깃허브' ? 'github' : 'portfolio' });
+  if (/^(?:내|나의|제)\s*네이버\s*블로그(?:를|로|에)?\s*(?:좀\s*)?(?:열어|띄워|켜|들어가|가)\s*(?:줘|주세요|봐|자)?[\s.!~]*$/.test(place.text)) return openTool({ name: '네이버 내 블로그', web: true });
   // 말한 주소, 파일 찾기, 지도(D-92)
   if (/^(?:브라우저\s*)?새\s*(?:탭|창)(?:을|를)?\s*(?:하나\s*|좀\s*)?(?:열어|띄워|켜)\s*(?:줘|주세요|봐)?[\s.!~]*$/.test(text)) return openTool({ name: '구글', web: true });
   const address = parseAddress(place.text);

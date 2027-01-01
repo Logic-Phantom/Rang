@@ -1,3 +1,4 @@
+import { opensKnown } from '@shared/openApp';
 import { approvalTarget } from '@shared/voice';
 // 호출어 "랭" 판정. 순수 함수라 브라우저 없이 테스트한다(tests/unit/wake.test.ts).
 // 기준(docs/DECISIONS.md D-06):
@@ -7,7 +8,9 @@ import { approvalTarget } from '@shared/voice';
 //  3) 음성 인식이 영문으로 받아 적는 경우("Rang", "Lang")도 같은 규칙으로 본다.
 //  4) "랭"은 흔한 낱말이 아니라 "렝·냉·랑·랜"으로 잘못 적히기 쉽다. "렝"은 그대로, 나머지는 부르는 말끝 "아/야"가 붙을 때만 받는다
 //     ("냉 커피", "랜 선" ✕).
-const WAKE = /^\s*(?:[랭렝](?:아|야)?|[냉랑랜](?:아|야)|rang|lang)(?=$|[\s,.!?~…·])[\s,.!?~…·]*/i;
+//  5) "야 랭", "헤이 랭"처럼 앞에 붙여 부르는 말과 "랭이야·랭님"도 받는다(D-95).
+//  6) 그 밖에 비슷한 소리("냉 유튜브 열어줘")나 앞에 다른 말이 섞인 것은, 뒤가 아는 것을 여는 말일 때만 받는다(D-95).
+const WAKE = /^\s*(?:(?:야|헤이|하이|저기|어이|안녕|오케이|hey|hi|ok|okay)[\s,]+)?(?:[랭렝](?:\s?[아야]|이야|님|씨)?|[냉랑랜](?:아|야)|rang|lang)(?=$|[\s,.!?~…·])[\s,.!?~…·]*/i;
 
 export interface WakeMatch {
   matched: boolean;
@@ -15,11 +18,24 @@ export interface WakeMatch {
   command: string;
 }
 
+const LIKE = /(?:^|\s)(?:[랭렝](?:아|야|한|하)?[\s,.!?~…·]*|(?:[냉넹랑랜렌램앵행뱅맹링](?:아|야)?|r[ae]ng|l[ae]ng)[\s,.!?~…·]+)(?=\S)/gi;
+
 export function matchWake(transcript: string): WakeMatch {
   const m = WAKE.exec(transcript);
-  if (!m) return { matched: false, command: '' };
+  if (!m) {
+    for (const l of transcript.matchAll(LIKE)) {
+      const command = transcript.slice(l.index + l[0].length).trim();
+      if (opensKnown(command)) return { matched: true, command };
+    }
+    return { matched: false, command: '' };
+  }
   return { matched: true, command: transcript.slice(m[0].length).trim() };
 }
+
+/** "랭"만 불렀는데 비슷한 한 글자로 적힌 것. 말이 끝날 때까지 이것뿐이면 부른 것으로 본다(맥용 랭) */
+export const maybeWake = (t: string) => /^\s*(?:[냉넹랑랜렌앵])[\s.,!?~…]*$/.test(t);
+/** 그렇게 깬 뒤 이어진 말에서 앞 글자를 뗀다 */
+export const dropMaybe = (t: string) => t.replace(/^\s*[냉넹랑랜렌앵](?:$|[\s.,!?~…]+)/, '').trim();
 
 /** 인식 후보 여러 개 중 하나라도 호출이면 인정한다(앞 후보 우선) */
 export function matchWakeAny(transcripts: string[]): WakeMatch {

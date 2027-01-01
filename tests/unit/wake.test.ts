@@ -53,4 +53,19 @@ describe('호출어 판정', () => {
     expect(m.matched).toBe(true);
     expect(m.command).toBe(command);
   });
+
+  it.each([
+    ['냉 유튜브 열어줘', '유튜브 열어줘'],
+    ['랭유튜브 열어줘', '유튜브 열어줘'],
+    ['야 랭 네이버 열어줘', '네이버 열어줘'],
+    ['아 그래서 랭 네이버 열어줘', '네이버 열어줘'],
+    ['랭 아 드라이브 열어줘', '드라이브 열어줘'],
+    ['헤이 랭', ''],
+    ['랭님 지메일 열어줘', '지메일 열어줘'],
+  ])('비슷하게 적힌 “%s” 도 여는 말이면 받는다(D-95)', (input, command) => {
+    expect(matchWake(input)).toEqual({ matched: true, command });
+  });
+  it('비슷한 소리라도 아는 것을 여는 말이 아니면 받지 않는다(D-95)', () => {
+    for (const t of ['냉', '냉장고 열어줘', '은행 열어줘', '랭크 유튜브 열어줘', '프랭크 유튜브 열어줘', '유튜브 열어줘', '야 랭킹 보여줘', '행 창문 열어줘']) expect(matchWake(t).matched, t).toBe(false);
+  });
 });

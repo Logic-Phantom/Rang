@@ -139,7 +139,10 @@ describe('비슷한 말도 막히지 않는다(D-92)', () => {
   it.each([
     ['ppt 열어', 'https://powerpoint.cloud.microsoft/'],
     ['word 열어', 'https://word.cloud.microsoft/'],
-    ['드라이브 열어', 'https://drive.google.com/'],
+    ['드라이브 열어', 'https://drive.google.com/drive/my-drive'],
+    ['Google 드라이브 내꺼 열어줘', 'https://drive.google.com/drive/my-drive'],
+    ['유튜브에서 내 채널 열어줘', 'https://www.youtube.com/profile'],
+    ['쿠팡 주문내역 열어줘', 'https://mc.coupang.com/ssr/desktop/order/list'],
     ['새 문서 열어줘', 'https://docs.google.com/document/create'],
     ['새 탭 열어줘', 'https://www.google.com/'],
     ['크롬에서 유튜브 열어줘', 'https://www.youtube.com/'],
