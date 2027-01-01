@@ -386,8 +386,8 @@ function parseOne(text: string, now: Date): Parsed {
   const address = parseAddress(place.text);
   if (address) return openTool({ name: new URL(address).hostname.slice(0, 30), address: true });
   const file = parseFileFind(text);
-  if (file?.where === 'local') return { kind: 'clarify', question: '컴퓨터 안의 파일과 폴더는 제가 볼 수 없어요. 드라이브에 있는 파일이면 찾을 수 있어요. (예: “드라이브에서 이력서 찾아줘”)', intent: 'local_file' };
-  if (file) return file.query ? openTool({ name: '구글 드라이브', query: file.query }) : { kind: 'clarify', question: '어떤 파일을 찾을까요? (예: “드라이브에서 이력서 찾아줘”)', intent: 'file_find' };
+  if (file && !file.query && !file.openFolder) return { kind: 'clarify', question: '어떤 파일을 찾을까요? (예: “내 맥에서 이력서 찾아줘”, “드라이브에서 이력서 찾아줘”)', intent: 'file_find' };
+  if (file) return openTool({ name: file.where === 'local' ? '맥' : '구글 드라이브', file: file.where, ...(file.query ? { query: file.query } : {}), ...(file.folder ? { folder: file.folder } : {}), ...(file.kind ? { fileKind: file.kind } : {}) });
   const map = parseMap(place.text);
   if (map) return openTool({ name: '네이버 지도', query: map });
   // "유튜브에서 아이유 노래 틀어줘", "구글에 맛집 검색해"

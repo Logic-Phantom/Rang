@@ -1762,6 +1762,19 @@ a.readout:hover .r-value {
   align-items: end;
   margin-top: 48px;
 }
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.file-list li + li {
+  margin-top: 16px;
+}
+.file-name,
+.file-list .note {
+  overflow-wrap: anywhere;
+}
+
 .card-fields {
   display: flex;
   flex-wrap: wrap;

@@ -129,19 +129,38 @@ export function parseMap(text: string): string | null {
 
 const LOCAL = '(?:(?:내|이|제)\\s*)?(?:로컬|맥북?|컴퓨터|컴|노트북|피씨|pc|데스크\\s*[탑톱]|바탕\\s*화면|(?:다운로드|문서|사진)\\s*폴더|파인더|탐색기)';
 const FILE = '(?:파일|문서|자료|폴더|ppt|피피티|엑셀|워드|pdf|한글)';
-/** 파일 찾기. local 은 컴퓨터 안을 가리킨 말(웹페이지는 볼 수 없다), query 가 비면 무엇인지 말하지 않은 것 */
-export function parseFileFind(text: string): { where: 'local' | 'drive'; query: string } | null {
+export type MacFolder = 'Downloads' | 'Documents' | 'Desktop' | 'Pictures';
+export type FileKind = 'ppt' | 'excel' | 'word' | 'pdf' | 'hwp';
+export interface FileFind {
+  /** local: 컴퓨터 안, drive: 드라이브, any: 어디인지 말하지 않음 */
+  where: 'local' | 'drive' | 'any';
+  /** 비면 무엇인지 말하지 않은 것 */
+  query: string;
+  folder?: MacFolder;
+  kind?: FileKind;
+  /** "다운로드 폴더 열어줘" */
+  openFolder?: boolean;
+}
+const KINDS: [RegExp, FileKind][] = [[/\s*(?:ppt|피피티)$/i, 'ppt'], [/\s*엑셀$/, 'excel'], [/\s*워드$/, 'word'], [/\s*pdf$/i, 'pdf'], [/\s*한글$/, 'hwp']];
+const folderOf = (t: string): MacFolder | undefined => (/^(?:(?:내|제)\s*)?(?:(?:맥북?|컴퓨터)(?:에서|의)?\s*)?(?:다운로드)/.test(t) ? 'Downloads' : /문서\s*폴더/.test(t) ? 'Documents' : /바탕\s*화면|데스크\s*[탑톱]\s*폴더/.test(t) ? 'Desktop' : /사진\s*폴더/.test(t) ? 'Pictures' : undefined);
+/** "이력서 ppt 파일" → 이력서 + ppt */
+function fileName(raw: string): { query: string; kind?: FileKind } {
+  const q = raw.replace(/\s*(?:을|를|좀)$/, '').replace(/\s*(?:파일|문서|자료)$/, '').trim();
+  const kind = KINDS.find(([re]) => re.test(q));
+  const rest = kind ? q.replace(kind[0], '').trim() : q;
+  return kind && rest ? { query: rest, kind: kind[1] } : { query: q };
+}
+export function parseFileFind(text: string): FileFind | null {
   const t = text.trim();
-  const clean = (q: string) => q.replace(/\s*(?:을|를|좀)$/, '').replace(/\s*(?:파일|문서|자료)$/, '').trim();
+  const folder = folderOf(t);
+  if (folder && new RegExp(`폴더(?:를|을)?\\s*(?:좀\\s*)?(?:열어|띄워|보여)${SAY}`).test(t)) return { where: 'local', query: '', folder, openFolder: true };
   const local = new RegExp(`^${LOCAL}(?:에서|에\\s*있는|에|\\s*안에서)?\\s*(.{0,40}?)\\s*(찾아|검색|열어)${SAY}`, 'i').exec(t);
   // "컴퓨터에서 유튜브 열어"는 사이트다: 내 것·폴더·파일이라고 했을 때만
-  if (local && (/^(?:내|제|로컬|바탕|다운로드|문서|사진)/.test(t) || new RegExp(FILE, 'i').test(local[1]!)) && !(local[2] === '열어' && siteOf(local[1]!))) return { where: 'local', query: clean(local[1]!) };
+  if (local && (/^(?:내|제|로컬|맥|바탕|다운로드|문서|사진)/.test(t) || new RegExp(FILE, 'i').test(local[1]!)) && !(local[2] === '열어' && siteOf(local[1]!))) return { where: 'local', ...fileName(local[1]!), ...(folder ? { folder } : {}) };
   const inDrive = new RegExp(`^(?:구글\\s*)?드라이브에\\s*있는\\s+(.{1,40}?)\\s*(?:찾아|열어|보여)${SAY}`).exec(t) ?? new RegExp(`^(?:구글\\s*)?드라이브에서\\s+(.{1,40}?)\\s*(?:찾아|검색|열어|보여)${SAY}`).exec(t);
-  if (inDrive) return { where: 'drive', query: clean(inDrive[1]!) };
-  const any = new RegExp(`^(.{0,30}?)\\s*(파일|ppt|피피티|엑셀|워드|pdf|한글\\s*파일)(?:을|를)?\\s*(?:좀\\s*)?(?:찾아|검색)${SAY}`, 'i').exec(t);
-  if (!any) return null;
-  const q = any[1]!.replace(/^(?:내|제)(?:\s+|$)/, '').trim();
-  return { where: 'drive', query: q && any[2] !== '파일' ? `${q} ${any[2]}` : q };
+  if (inDrive) return { where: 'drive', ...fileName(inDrive[1]!) };
+  const any = new RegExp(`^((?:.{0,30}?\\s*)(?:파일|ppt|피피티|엑셀|워드|pdf))(?:을|를)?\\s*(?:좀\\s*)?(?:찾아|검색)${SAY}`, 'i').exec(t);
+  return any ? { where: 'any', ...fileName(any[1]!.replace(/^(?:내|제)\s+/, '')) } : null;
 }
 
 /** 랭의 화면 */

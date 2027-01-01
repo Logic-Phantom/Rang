@@ -13,6 +13,7 @@ import type { ChatMessage } from './useChat';
 import { AgentTaskCard } from '@/app/AgentTasks';
 import { useTyping } from './typing';
 import { messageUrls } from './urls';
+import { openMacFile, type MacFile } from '@/lib/macFiles';
 import { publicLabel } from '@/live/draft';
 
 export function Message({
@@ -65,6 +66,7 @@ export function Message({
       {m.agentTask && <AgentTaskCard task={m.agentTask} />}
       {m.approval && <ApprovalCard task={m.approval} onEdit={onEdit} onDone={(task) => onUpdate((x) => ({ ...x, approval: task }))} />}
       {m.memory && <MemoryCard memory={m.memory} onDone={() => onUpdate((x) => ({ ...x, memory: undefined }))} />}
+      {m.files && <FilesCard files={m.files} />}
       {m.handoff && (
         <div className="card">
           <div className="band mono">{COPY.handoff.title(m.handoff.title)}</div>
@@ -83,6 +85,48 @@ export function Message({
               ) : null,
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 이 맥에서 찾은 파일(D-93) */
+function FilesCard({ files }: { files: NonNullable<ChatMessage['files']> }) {
+  const [err, setErr] = useState('');
+  const open = async (f: MacFile, reveal: boolean) => setErr((await openMacFile(f.id, reveal)) ? '' : COPY.chat.filesOpenFailed);
+  return (
+    <div className="card" role="group" aria-label={COPY.chat.filesTitle}>
+      <div className="band band-quiet mono">{COPY.chat.filesTitle}</div>
+      <ul className="file-list">
+        {files.items.map((f) => (
+          <li key={f.id}>
+            <div className="file-name">{f.name}</div>
+            <div className="mono note">
+              {f.folder}
+              {f.modifiedAt ? ` · ${kstDate(f.modifiedAt)}` : ''}
+            </div>
+            <div className="actions">
+              {f.canOpen && (
+                <button type="button" className="btn btn-sm" aria-label={`${f.name} ${COPY.chat.filesOpen}`} onClick={() => void open(f, false)}>
+                  {COPY.chat.filesOpen}
+                </button>
+              )}
+              <button type="button" className="btn btn-sm" aria-label={`${f.name} ${COPY.chat.filesReveal}`} onClick={() => void open(f, true)}>
+                {COPY.chat.filesReveal}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {err && (
+        <p className="alert-line" role="alert">
+          <span className="mono">!</span> {err}
+        </p>
+      )}
+      {files.drive && (
+        <div className="actions">
+          <HandoffLink label={COPY.chat.filesDrive} href={files.drive} />
         </div>
       )}
     </div>

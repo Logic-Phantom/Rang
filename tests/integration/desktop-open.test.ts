@@ -132,8 +132,7 @@ describe('비슷한 말도 막히지 않는다(D-92)', () => {
     ['강남역 지도 보여줘', 'https://map.naver.com/p/search/', '강남역'],
     ['드라이브에서 이력서 찾아줘', drive, '이력서'],
     ['구글 드라이브에서 계약서 파일 찾아줘', drive, '계약서'],
-    ['이력서 파일 찾아줘', drive, '이력서'],
-    ['이력서 ppt 찾아줘', drive, '이력서 ppt'],
+    ['드라이브에서 이력서 ppt 찾아줘', drive, '이력서 ppt'],
   ])('%s', async (t, base, q) => {
     expect((await ask(t, 'desktop')).card?.open).toBe(base + encodeURIComponent(q));
   });
@@ -153,13 +152,6 @@ describe('비슷한 말도 막히지 않는다(D-92)', () => {
   it('내 자료를 묻거나 나중에 할 일은 탭을 열지 않는다', async () => {
     for (const t of ['네이버 주가 보여줘', '유튜브 조회수 보여줘', '내가 찍은 영상 찾아줘', '매일 아침 7시에 뉴스 틀어줘', '오늘 일정 보여줘', '다음에 맛집 찾아줘', '그 사이트 열어줘']) expect((await ask(t, 'desktop')).card?.open ?? '', t).not.toMatch(/youtube|naver|daum/);
     expect((await ask('localhost.local 열어줘', 'desktop')).card?.open ?? '').not.toMatch(/^https:\/\/localhost/);
-  });
-  it('컴퓨터 안의 파일은 볼 수 없다고 한다', async () => {
-    for (const t of ['내 맥에서 이력서 파일 찾아줘', '다운로드 폴더에서 계약서 찾아줘', '다운로드 폴더 열어줘']) {
-      const r = await ask(t, 'desktop');
-      expect(r.text, t).toContain('볼 수 없어요');
-      expect(r.card, t).toBeNull();
-    }
   });
   it('AI 가 준 주소는 쓰지 않는다: 말한 주소만 연다', async () => {
     const { appOpen } = await import('../../worker/src/agent/tools/openApp');
