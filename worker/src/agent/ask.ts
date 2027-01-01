@@ -46,7 +46,8 @@ export function before(turns: Turn[]): Turn[] {
 /** Claude 에게 보낼 글: 지금 시각 + 앞 대화 + 질문. 질문은 늘 맨 끝 */
 export function withContext(now: Date, turns: Turn[], dest: Destination, question: string): string {
   const open = openTurns(before(turns), dest);
-  return [`지금 시각: ${fmtKst(now)} (한국)`, ...(open.length ? ['앞 대화(참고만):', ...open.map((t) => `${t.role === 'user' ? '사용자' : '랭'}: ${t.text}`)] : []), `질문: ${question}`].join('\n');
+  const live = dest !== 'gemini' && needsLive(question) ? [LIVE_NOTE] : [];
+  return [`지금 시각: ${fmtKst(now)} (한국)`, ...live, ...(open.length ? ['앞 대화(참고만):', ...open.map((t) => `${t.role === 'user' ? '사용자' : '랭'}: ${t.text}`)] : []), `질문: ${question}`].join('\n');
 }
 
 // ---------------- 밖에 물어볼 질문인가 ----------------
@@ -56,13 +57,27 @@ const QUESTION =
 /** 랭이 가진 자료·도구로 답하는 주제. 밖에 묻지 않고 도구가 있는 쪽으로 보낸다 */
 const RANG_DATA = /(고정비|카드\s*값|계좌|평단|보유|수익률|손익|기억|일정|알림|HQ|브리핑|청약|자동화|워크플로|workflow|루틴|작업함|할\s*일|승인|변화\s*(감지|기록)|SOX|포트폴리오|블로그|깃허브|github|저장소|레포|repo|보관함|내\s*(목표|프로젝트))/i;
 
+/** "등촌역 주변 문 연 가게 체크해 봐", "환율 확인해줘": 찾아보라는 부탁도 밖에 물을 말이다(D-96). 무엇을 볼지 말했을 때만 */
+const LOOK_UP = /\S{2,}.*(?:체크|확인|조회|검색|조사|알아|살펴|훑어|찾아)\s*(?:좀\s*)?(?:해|하고)?\s*(?:봐|보고|줘|주세요|줄래|보자|볼래)/;
+const PLACES = '(?:가게|식당|음식점|맛집|카페|커피숍|빵집|술집|병원|의원|약국|마트|편의점|백화점|시장|미용실|헬스장|은행|우체국|주유소|주차장|도서관|영화관|매장|상점|곳|데)';
+/** 답이 그때그때 달라져서 지금 찾아봐야 하는 말. 못 찾으면 작은 모델이 지어내게 하지 않는다(D-96) */
+const LIVE = new RegExp(
+  [
+    `(?:문\\s*(?:을\\s*)?(?:연|여는|열린|열었|여나|열어|닫)|영업|휴무|(?:오늘|지금|현재|이\\s*시간|주말|새벽|공휴일).{0,12}(?:하는|여는|열린)).{0,20}${PLACES}`,
+    `${PLACES}.{0,20}(?:문\\s*(?:을\\s*)?(?:연|여는|열|닫)|영업|휴무)`,
+    '(?:오늘|지금|현재)\\s*.{0,20}(?:문\\s*(?:을\\s*)?열(?:었|어)|영업\\s*(?:해|하|중))',
+    '실시간|환율|(?:기름|휘발유|금|비트코인|코인)\\s*(?:값|시세|가격)|경기\\s*(?:결과|일정|스코어)|(?:오늘|어제|지금|방금).{0,15}(?:이겼|졌|몇\\s*대\\s*몇|뉴스|속보)|(?:\\d호선|지하철|버스|도로|기차|비행기|항공편).{0,12}(?:지연|막혀|막히|운행|사고|결항)|(?:재고|예매|상영).{0,12}(?:있|시간|남|가능)',
+  ].join('|'),
+);
+const LIVE_NOTE = '이 질문은 지금 정보가 필요하다. 아는 것으로 답하지 말고 웹에서 찾아 확인한다. 장소라면 이름·위치·오늘 영업 시간을 적는다. 여러 페이지를 보고, 공휴일·임시 휴무로 다를 수 있는 것과 확인하지 못한 것은 그렇다고 적는다.';
+export const needsLive = (text: string) => LIVE.test(text) && !RANG_DATA.test(text);
 export const isQuestion = (text: string) => QUESTION.test(text);
 export const isSmallTalk = (text: string) => SMALL_TALK.test(text.trim());
 
 /** Claude 에게 물어볼 말인가. 방금 Claude 와 이어지던 대화("아니 도착이 2시 20분이야")면 질문 꼴이 아니어도 된다 */
 export function askable(text: string, recent: Turn[]): boolean {
   if (text.trim().length < 3 || isSmallTalk(text) || RANG_DATA.test(text)) return false;
-  return QUESTION.test(text) || inOpenTalk(recent);
+  return QUESTION.test(text) || LOOK_UP.test(text) || needsLive(text) || inOpenTalk(recent);
 }
 
 /** 바로 앞 답이 밖에서 온 답(또는 길 찾기 되묻기)이었나 */

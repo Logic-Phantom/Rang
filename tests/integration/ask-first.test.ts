@@ -77,6 +77,50 @@ describe('PC 가 꺼져 있어도 질문에 답한다', () => {
     expect(t.asked[0]).toContain(`질문: ${q}`);
   });
 
+  it.each([
+    '등촌역 주변에 오늘 문연 가게 체크 해 봐',
+    '등촌역 근처 지금 영업하는 약국',
+    '오늘 문 여는 빵집 어디야',
+    '이마트 가양점 오늘 영업해?',
+    '지금 환율 확인해줘',
+    '어제 손흥민 경기 결과',
+    '9호선 지금 지연됐는지 봐줘',
+    '강서구 이번 주 행사 확인해봐',
+    '아이폰 가격 조회해줘',
+  ])('지금 정보는 웹에서 찾아 답한다(D-96): %s', async (q) => {
+    const t = await setup({ cloud: '찾은 답' });
+    expect(answerText(await t.say(q))).toBe('찾은 답');
+    expect(t.asked[0]).toMatch(new RegExp(`질문: ${q.replace(/[?]/g, '\\?')}$`));
+  });
+
+  it('지금 정보라는 것을 Claude 에게 알리고, 못 물으면 지어내지 않는다(D-96)', async () => {
+    const q = '등촌역 주변에 오늘 문연 가게 체크 해 봐';
+    const t = await setup();
+    await t.say(q);
+    expect(t.asked[0]).toContain('웹에서 찾아 확인한다');
+    await t.say('블랙홀은 왜 검은색이야?');
+    expect(t.asked[1]).not.toContain('웹에서 찾아 확인한다');
+    // 클라우드도 못 쓰고 Gemini 키만 있을 때: Gemini 를 부르면 mockFetch 가 실패시킨다
+    const off = await setup({ env: { CLAUDE_ROUTINE_TOKEN: '', GEMINI_API_KEY: 'k' } });
+    const ev = await off.say(q);
+    expect(answerText(ev)).toContain('지어내지 않고');
+    expect(chips(ev)[0]!.href).toContain('search.naver.com');
+  });
+
+  it('개인정보 규칙에 막힌 말은 보내지 않고 이유를 말한다(D-96)', async () => {
+    const t = await setup();
+    const ev = await t.say('오늘 문 여는 병원 어디야');
+    expect(answerText(ev)).toContain('생활 정보가 있어');
+    expect(t.asked).toEqual([]);
+    expect(JSON.stringify(ev)).not.toContain(encodeURIComponent('병원'));
+  });
+
+  it('내 자료를 확인해 달라는 말은 밖에 묻지 않는다(D-96)', async () => {
+    const t = await setup();
+    for (const q of ['내일 일정 확인해줘', '고정비 확인해줘', '청약 체크해줘', '내 할 일 확인해봐']) await t.say(q);
+    expect(t.asked).toEqual([]);
+  });
+
   it('"클로드한테 물어봐"만 말하면 바로 앞 질문을 묻는다', async () => {
     const t = await setup();
     await t.remember('화장실 청소는 주 1회');

@@ -42,10 +42,9 @@ if (process.argv.includes('--uninstall')) {
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundleDevelopmentRegion</key><string>ko</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>“랭아”라고 부르는 말을 듣습니다. 소리는 이 맥 밖으로 나가지 않습니다.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>들은 말을 이 맥 안에서 글자로 바꿉니다.</string>
 </dict></plist>
 `,
   );
@@ -55,14 +54,18 @@ if (process.argv.includes('--uninstall')) {
     build({ entryPoints: [join(root, 'mac', 'main.ts')], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile: join(res, 'brain.mjs'), alias: { '@shared': join(root, 'shared') }, logLevel: 'error' }),
     new Promise((ok) => ok(execFileSync('swiftc', ['-O', join(root, 'mac', 'Rang.swift'), '-o', join(bin, 'Rang')], { stdio: 'inherit' }))),
   ]);
-  execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', ID, app], { stdio: 'inherit' });
+  // 개발자 인증서가 있으면 그것으로 서명한다. 없이 서명하면 다시 만들 때마다 맥이 마이크 허용을 또 묻는다
+  const cert = /[0-9A-F]{40}(?= "Apple Development)/.exec(execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' }))?.[0] ?? '-';
+  execFileSync('/usr/bin/codesign', ['--force', '--sign', cert, '--identifier', ID, app], { stdio: 'inherit' });
   console.log(`만들었습니다: ${app}`);
   if (process.argv.includes('--install')) {
     quit();
     mkdirSync(join(homedir(), 'Applications'), { recursive: true });
     rmSync(target, { recursive: true, force: true });
     cpSync(app, target, { recursive: true });
+    // 막 끈 앱이 다 내려가기 전에 켜면 실패한다(-600)
+    await new Promise((ok) => setTimeout(ok, 1500));
     execFileSync('/usr/bin/open', [target]);
-    console.log('설치하고 켰습니다. 마이크와 음성 인식을 물으면 허용하세요.');
+    console.log('설치하고 켰습니다. 마이크를 물으면 허용하세요.');
   }
 }

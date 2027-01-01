@@ -1,6 +1,6 @@
 // 에이전트 루프: ① 규칙 파서 → ② 기억·내 자료 → ③ Claude(PC·클라우드) → ④ 예비 LLM 계획(함수 호출, 최대 4단계) → 정책 → 금고 치환 → 근거 검증 → 스트리밍.
 // LLM 한도가 끝나거나 오류가 나도 ①의 규칙 경로로는 항상 답한다.
-import type { Device } from '../../../shared/openApp';
+import { searchUrl, type Device } from '../../../shared/openApp';
 import { modePolicy } from '../personal/modes';
 import { observeTurn } from '../personal/observe';
 import { handleFollowUp, rememberCard, rememberList } from '../dialog/engine';
@@ -14,7 +14,7 @@ import { ground } from './grounding';
 import { bareTime, carryOver, fixLast } from './carry';
 import { parseIntent } from './parser';
 import { approvalPolicyFor } from './policy';
-import { askable, before, inOpenTalk, isQuestion, isSmallTalk, memoryAnswer, onlyIKnow, openTurns, recentTurns, withContext, type Turn } from './ask';
+import { askable, before, inOpenTalk, isQuestion, isSmallTalk, memoryAnswer, needsLive, onlyIKnow, openTurns, recentTurns, withContext, type Turn } from './ask';
 import { mapUrl, parseRoute, placeFromMemories, type RoutePlan } from './route';
 import { geminiAnswer, isGeneralQuestion } from './providers/gemini';
 import { estimateNeurons, workersAiChat, type LlmMessage, type LlmTool } from './providers/workersAi';
@@ -227,6 +227,14 @@ export async function* runAgent(env: Env, deps: AppDeps, input: AgentInput): Asy
     const r = yield* askClaude(ctx, input.text, recent);
     if (r.ok) return;
     missed = r.why;
+    // 지금 정보를 묻는데 웹을 찾아보지 못했다: 검색을 못 하는 예비 AI 가 지어내게 하지 않는다(D-96)
+    if (needsLive(input.text)) {
+      const why = r.why ? `${r.why.replace(/[.\s]+$/, '')}. ` : '';
+      // 개인정보 규칙에 막힌 말은 검색 주소에도 넣지 않는다
+      const text = r.blocked ? `${why}${say(ctx, '웹에서 직접 찾아봐 주세요.', '웹에서 직접 찾아봐 줘.')}` : `${why}${say(ctx, '지금 정보는 웹에서 찾아봐야 하는데, 지금은 Claude 에게 맡기지 못했어요. 확인하지 않은 것을 지어내지 않고 검색 화면을 드릴게요.', '지금 정보는 웹에서 찾아봐야 하는데, 지금은 Claude 한테 못 맡겼어. 확인 안 한 걸 지어내지 않고 검색 화면을 줄게.')}`;
+      yield* finish(ctx, text, r.blocked ? [] : [{ label: '네이버에서 보기', href: searchUrl('네이버', claudePrompt(input.text))! }], 'claude_failed', 'rules', [askLinkEvent(input.text)]);
+      return;
+    }
   }
   if (isGeneralQuestion(input.text) && !budget.geminiSaving && env.GEMINI_API_KEY) {
     const g = await geminiAnswer(env, deps, input.text, styleLine(input.settings), withContext(now, recent, 'gemini', input.text));

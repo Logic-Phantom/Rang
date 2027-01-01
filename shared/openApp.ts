@@ -42,7 +42,7 @@ export function parseOpenApp(text: string): OpenAppRequest | null {
   return { name: bare, explicit, weak: !tail || /^(?:가|보여)/.test(verb) || (!explicit && /^(?:켜|켤|키|틀어)/.test(verb)) };
 }
 
-const key = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const key = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const NOT_APPS = new Set(APP_NAMES.notApps.map(key));
 
 /** 이름표에 있는 앱이면 대표 이름. common 은 "설정·메모"처럼 앱 말고 다른 뜻으로도 쓰는 말 */
@@ -64,10 +64,18 @@ export function deviceOf(userAgent: string | undefined): Device {
 
 const SITE_WORD = /\s*(?:웹\s*사이트|사이트|홈페이지|홈피|웹)$/;
 /** 이름으로 찾은 공식 웹 주소. site 는 앱이 아니라 웹을 가리킨 말("네이버 메일", "유튜브 사이트") */
+/** "구글 드라이브 내꺼", "내 계정으로 구글 드라이브" → "구글 드라이브". 로그인한 브라우저가 열므로 여는 주소는 같다(D-95) */
+export const withoutMine = (name: string) =>
+  name
+    .replace(/(?<=\S{2})\s*(?:에서\s*|에\s*있는\s*)?(?:내|나의|제)\s*(?:꺼|거|것|계정)(?:으로|로|를|을)?$/, '')
+    .replace(/^(?:(?:내|나의|제)\s*)?(?:꺼|거|것|계정)(?:으로|로|에서|에|의)?\s+(?=\S)/, '')
+    .trim();
 export const saysSite = (name: string) => SITE_WORD.test(name);
 export function siteOf(name: string): { name: string; web: string; site: boolean } | null {
-  const bare = name.replace(SITE_WORD, '').trim();
-  const only = WEB_SITES.sites.find((s) => s.names.some((n) => key(n) === key(bare)));
+  const bare = withoutMine(name.replace(SITE_WORD, '').trim());
+  const at = (k: string) => WEB_SITES.sites.find((s) => s.names.some((n) => key(n) === k));
+  // "유튜브에서 내 채널", "깃허브 내 저장소": 그 사이트의 내 화면(D-95)
+  const only = at(key(bare)) ?? at(key(bare.replace(/(?<=\S{2})(?:에서|에|의)\s+/, ' ').replace(/\s(?:내|나의|제)\s+/, ' ')));
   if (only) return { name: only.names[0]!, web: only.web, site: true };
   const app = knownApp(bare);
   const web = app && (WEB_SITES.apps as Record<string, string>)[app.name];
@@ -190,6 +198,15 @@ export function looksLikeApp(r: OpenAppRequest): boolean {
   if (r.explicit) return true;
   const last = r.name.split(/\s+/).at(-1)!;
   return key(r.name).length >= 2 && r.name.length <= 15 && r.name.split(/\s+/).length <= 3 && !NOT_APPS.has(key(r.name)) && !NOT_APPS.has(key(last));
+}
+
+/** 아는 것을 여는 말인가. 호출어를 잘못 받아 적었을 때("냉 유튜브 열어줘") 부른 것으로 볼지 정한다(D-95) */
+export function opensKnown(text: string): boolean {
+  const t = webPlace(text).text;
+  const file = parseFileFind(text);
+  if (parseAddress(t) || parseSiteSearch(t) || parseScreen(text) || (file && (file.query || file.openFolder))) return true;
+  const r = parseOpenApp(t);
+  return !!r && (!!siteOf(r.name) || isProgram(r.name) || knownApp(r.name)?.common === false);
 }
 
 /** 웹에서 누르면 위젯 앱이 그 앱을 연다. 위젯 앱이 없으면 Play 스토어 검색(설치된 앱은 거기서 "열기") */
