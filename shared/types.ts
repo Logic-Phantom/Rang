@@ -100,6 +100,8 @@ export type ChatEvent =
   | { type: 'approval'; task: TaskDto }
   | { type: 'memory_confirm'; kind: MemoryKind; text: string; category?: MemoryCategory; importance?: MemoryImportance; expiresAt?: string | null; conflict?: { id: string; text: string } | null }
   | { type: 'handoff'; title: string; links: SourceChip[]; checklist: string[]; /** 카드 첫 문장(없으면 기본 문구) */ lead?: string; /** 바로 열 것: 새 탭으로 열 https 주소, 또는 랭의 화면(/settings …)(D-90) */ open?: string }
+  // 맥 파일 찾기(D-93): 브라우저가 맥의 도우미에 묻는다. query 가 비면 folder 를 연다. drive 는 맥에 없을 때 열 드라이브 검색 주소
+  | { type: 'files'; query: string; folder?: import('./openApp').MacFolder; kind?: import('./openApp').FileKind; drive?: string }
   | { type: 'budget'; saving: boolean }
   | { type: 'done'; provider: string; /** 지금 모드에서는 소리로 읽지 않는다(회의·수면·프라이버시). 모드를 모르는 위젯 앱이 본다(D-87) */ mute?: boolean }
   // 랭 3.0: 장기 작업 카드(진행 단계·현재 상태). 기존 이벤트는 그대로

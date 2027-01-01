@@ -13,6 +13,10 @@ const args = z.object({
   query: z.string().trim().min(1).max(80).optional(),
   /** 말한 주소로 연다. 주소는 인자로 받지 않고 사용자의 말에서만 꺼낸다(AI 가 지어낼 수 없게) */
   address: z.boolean().optional(),
+  /** 파일 찾기(D-92, D-93) */
+  file: z.enum(['local', 'drive', 'any']).optional(),
+  folder: z.enum(['Downloads', 'Documents', 'Desktop', 'Pictures']).optional(),
+  fileKind: z.enum(['ppt', 'excel', 'word', 'pdf', 'hwp']).optional(),
   /** 설정에 적어 둔 내 주소 */
   mine: z.enum(['blog', 'portfolio', 'github']).optional(),
 });
@@ -50,6 +54,21 @@ function onWeb(ctx: ToolContext, name: string): ToolOutput {
   );
 }
 
+/** 파일 찾기. 맥 안은 서버가 볼 수 없다 → 랭을 연 브라우저가 맥의 도우미에 묻고, 결과는 서버로 오지 않는다(D-93) */
+function findFile(ctx: ToolContext, a: z.infer<typeof args>): ToolOutput {
+  const words = [a.query, a.fileKind && { ppt: 'ppt', excel: 'xlsx', word: 'docx', pdf: 'pdf', hwp: 'hwp' }[a.fileKind]].filter(Boolean).join(' ');
+  const drive = a.query ? searchUrl('구글 드라이브', words)! : undefined;
+  if (a.file === 'drive' || (a.file === 'any' && ctx.device !== 'desktop')) return goTo(ctx, '구글 드라이브', drive!, `구글 드라이브에서 “${a.query}” 찾은 화면`);
+  if (ctx.device !== 'desktop') return only(say(ctx, '맥 안의 파일은 그 맥에서 랭을 열고 물어보셔야 찾을 수 있어요. 드라이브에 있으면 “드라이브에서 찾아줘”라고 해 주세요.', '맥 안의 파일은 그 맥에서 나를 열고 물어봐야 찾을 수 있어. 드라이브에 있으면 “드라이브에서 찾아줘”라고 해 줘.'));
+  return {
+    facts: { local: true },
+    sensitive: [],
+    text: a.query ? say(ctx, '맥에서 찾아볼게요.', '맥에서 찾아볼게.') : say(ctx, '폴더를 열게요.', '폴더를 열게.'),
+    sources: [],
+    events: [{ type: 'files', query: a.query ?? '', ...(a.folder ? { folder: a.folder } : {}), ...(a.fileKind ? { kind: a.fileKind } : {}), ...(a.file === 'any' ? { drive } : {}) }],
+  };
+}
+
 const MINE = { blog: '블로그', portfolio: '포트폴리오', github: '깃허브' } as const;
 
 export const appOpen: ToolDef<z.infer<typeof args>> = {
@@ -67,6 +86,7 @@ export const appOpen: ToolDef<z.infer<typeof args>> = {
       if (!url) return { ...only(say(ctx, `${MINE[a.mine]} 주소를 아직 몰라요. 설정 → 내 정보 출처에 적어 주시면 열 수 있어요.`, `${MINE[a.mine]} 주소를 아직 몰라. 설정 → 내 정보 출처에 적어 주면 열 수 있어.`)), sources: [{ label: '설정·내 정보 출처', href: '/settings' }] };
       return goTo(ctx, MINE[a.mine], url, MINE[a.mine]);
     }
+    if (a.file && (a.query || a.folder)) return findFile(ctx, a);
     if (a.address) {
       const url = parseAddress(webPlace(ctx.userText).text);
       return url ? goTo(ctx, a.name, url, a.name) : only(say(ctx, '열 주소를 찾지 못했어요. 주소를 다시 말해 주세요.', '열 주소를 못 찾았어. 주소를 다시 말해 줘.'));

@@ -7,6 +7,7 @@ import type { AgentTaskDto, ChatEvent, MemoryCategory, MemoryImportance, MemoryK
 import { face } from '@/face/controller';
 import { api, ApiError, streamChat } from '@/lib/api';
 import { COPY } from '@/copy';
+import { findMacFiles, openMacFolder, type MacFile } from '@/lib/macFiles';
 import { openTab } from '@/lib/openTab';
 import { navigate } from '@/lib/router';
 import { FOLLOW_UP_MS, lastSpokenText, speak, wakeActive, type SpeakResult } from '@/voice/speech';
@@ -22,6 +23,8 @@ export interface ChatMessage {
   approval?: TaskDto;
   memory?: { kind: MemoryKind; text: string; category?: MemoryCategory; importance?: MemoryImportance; expiresAt?: string | null; conflict?: { id: string; text: string } | null };
   handoff?: { title: string; links: SourceChip[]; checklist: string[]; lead?: string };
+  /** 이 맥에서 찾은 파일(D-93). 화면에만 있고 서버로 보내지 않는다 */
+  files?: { items: MacFile[]; drive?: string };
   /** 랭 3.0: 여러 단계 작업 카드 */
   agentTask?: AgentTaskDto;
   pending?: boolean;
@@ -47,6 +50,20 @@ export function useSavingMode() {
     },
     () => savingNow,
   );
+}
+
+/** 맥의 도우미에 묻고 답을 만든다. 맥에 없고 어디인지 말하지 않았으면 드라이브를 연다 */
+async function lookInMac(e: Extract<ChatEvent, { type: 'files' }>): Promise<Pick<ChatMessage, 'text' | 'files' | 'handoff'>> {
+  const C = COPY.chat;
+  if (!e.query) return { text: e.folder && (await openMacFolder(e.folder)) ? C.filesFolder : C.filesOff };
+  const r = await findMacFiles(e.query, e.folder, e.kind);
+  if (r?.files.length) return { text: C.filesFound(r.total, r.files[0]!.name), files: { items: r.files, drive: e.drive } };
+  if (!e.drive) return { text: r ? C.filesNone(e.query) : C.filesOff };
+  const opened = openTab(e.drive);
+  return {
+    text: opened ? C.filesToDrive : C.tabBlocked,
+    handoff: { title: '구글 드라이브', links: [{ label: C.filesDrive, href: e.drive }], checklist: [], lead: opened ? (r ? C.filesNone(e.query) : C.filesOff) : C.tabBlockedHow },
+  };
 }
 
 let seq = 0;
@@ -126,6 +143,7 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
       let asking = false; // Claude 의 답을 기다리는 중
       let told = false;
       let goTo: string | null = null; // 답을 다 받은 뒤에 옮겨 갈 랭의 화면
+      let look: Extract<ChatEvent, { type: 'files' }> | null = null; // 이 맥에서 찾을 파일
       const aloud = () => (opt.talk ? opt.talk() : voice && opts.tts && !opt.quiet);
       if (voice) voiceCardRef.current = null;
       try {
@@ -174,6 +192,9 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
                   patch(rid, (m) => ({ ...m, text, handoff: m.handoff && { ...m.handoff, lead: COPY.chat.tabBlockedHow } }));
                 }
                 break;
+              case 'files':
+                look = e;
+                break;
               case 'agent_task':
                 patch(rid, (m) => ({ ...m, agentTask: e.task }));
                 break;
@@ -198,6 +219,13 @@ export function useChat(opts: { tts: boolean; onNotice?: (msg: string) => void }
           },
           ac.signal,
         );
+        const want = look as Extract<ChatEvent, { type: 'files' }> | null;
+        if (want) {
+          patch(rid, (m) => ({ ...m, text: '', pending: true, doing: COPY.chat.filesLooking }));
+          const r = await lookInMac(want);
+          full = r.text;
+          patch(rid, (m) => ({ ...m, ...r, doing: undefined }));
+        }
         patch(rid, (m) => ({ ...m, pending: false }));
         if (goTo) navigate(goTo);
         const c = card as TaskDto | null;

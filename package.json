@@ -29,6 +29,8 @@
     "secret:keygen": "node scripts/gen-key.mjs",
     "secret:vapid": "node scripts/gen-vapid.mjs",
     "deploy": "npm run build && wrangler d1 migrations apply rang --remote && wrangler deploy",
+    "mac:files": "node scripts/mac-files.mjs",
+    "mac:app": "node scripts/mac-app.mjs",
     "runner": "node scripts/claude-runner.mjs",
     "android": "powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1",
     "android:test": "powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 testDebugUnitTest",
